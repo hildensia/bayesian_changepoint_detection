@@ -20,6 +20,7 @@ multivariate series.
 
 - 🔭 **Online detection**: the run-length posterior after every observation (Adams & MacKay 2007), for streams and for measuring how quickly a change would have been noticed
 - 🔍 **Offline detection**: the exact posterior probability of a changepoint at every position given the whole series (Fearnhead 2006)
+- 🧭 **Learned hyperparameters**: fit the hazard and the prior of the online model to your data by maximizing its evidence (Turner, Saatci & Rasmussen 2009), with exact float64 gradients from autograd
 - 🎯 **Calibrated outputs**: probabilities you can threshold, MAP segment starts, and the single most probable segmentation (`viterbi_changepoints`)
 - 📐 **Conjugate likelihoods**: Student-t predictive for univariate data (unknown mean and variance), multivariate-t for vector data (unknown mean and covariance), independent-features and covariance-only variants, Gamma-Poisson for counts, and Normal with known variance for mean changes at a known noise level
 - 🧮 **Verified mathematics**: closed forms checked against `scipy` and against exhaustive enumeration of segmentations; every pinned number in the test suite says where it comes from
@@ -204,6 +205,26 @@ The two detectors use different index conventions: online reports the first
 point of the new segment (50), offline the last point of the old one (49).
 See the [FAQ](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/README.md#-faq).
 
+### Learning the hyperparameters
+
+Instead of guessing `lam`, `alpha`, `beta`, `kappa` and `mu`, fit them to a
+training series by maximizing the online model's log evidence (Turner,
+Saatci & Rasmussen 2009); the result plugs straight into the detectors.
+Univariate `StudentT`, `Poisson` and `NormalKnownVariance` with a constant
+hazard are covered.
+
+```python
+from bayesian_changepoint_detection import fit_online_hyperparameters, online_likelihoods
+
+fit = fit_online_hyperparameters(data, online_likelihoods.StudentT)
+R, map_run_lengths = online_changepoint_detection(data, fit.hazard, fit.make_likelihood())
+print(fit.lam, fit.hyperparameters)  # plain floats, for StudentT(**...) and constant_hazard
+```
+
+It always finds a model that predicts the data better; on the real series
+of TCPD that model detects changes *worse* than the defaults, so read the
+measurements before relying on it. Method, gains, costs and limits: [Learning the hyperparameters](https://estcarisimo.github.io/bayesian_changepoint_detection/learning/).
+
 ### Multivariate data
 
 Pass a `[T, d]` tensor, one row per observation, and a multivariate
@@ -253,6 +274,8 @@ and how much memory the tables need: [docs/devices.md](https://github.com/hilden
 | `segment_statistics(data, starts)` | per-segment mean and std, change in mean and z-score at each changepoint |
 | `OnlineChangepointDetector(hazard, likelihood, max_run_length=None)` | streaming detector: `update(x)`, `run_length_posterior`, `map_run_length`, `changepoint_probability(lag)` |
 | `offline_changepoint_detection(data, prior, likelihood)` | `Q` (log evidence), `P` (segment log likelihoods), `Pcp` (log probability of the j-th changepoint at t) |
+| `fit_online_hyperparameters(data, likelihood_class)` | an `OnlineFit`: fitted `lam` and prior hyperparameters (floats), the evidence before and after, `hazard` and `make_likelihood()` |
+| `online_log_evidence(data, likelihood_class, lam, **hyperparameters)` | the online model's log marginal likelihood, float64, differentiable |
 | `constant_hazard(lam, r)` | hazard `1 / lam` for every run length |
 | `negative_binomial_hazard(k, p, r)` | hazard of negative binomial segment lengths (mean `k / p`); the online counterpart of `negative_binomial_prior` |
 | `const_prior`, `geometric_prior`, `negative_binomial_prior` | log prior on segment length for the offline detector |
@@ -275,6 +298,7 @@ bayesian_changepoint_detection/
 ├── __init__.py             # Public API and __version__ (from package metadata)
 ├── bayesian_models.py      # The two detectors, viterbi_changepoints, and the R helpers
 ├── streaming.py            # OnlineChangepointDetector: the online recursion one observation at a time
+├── learning.py             # online_log_evidence, fit_online_hyperparameters: hyperparameter learning (Turner et al. 2009)
 ├── segments.py             # segment_statistics: mean, spread and direction of each change
 ├── online_likelihoods.py   # Online StudentT and MultivariateT: per-run-length predictive densities
 ├── offline_likelihoods.py  # Offline StudentT, MultivariateT, IndependentFeatures, FullCovariance: segment marginals

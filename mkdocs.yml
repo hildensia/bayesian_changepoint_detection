@@ -35,6 +35,7 @@ nav:
   - Installation: installation.md
   - Usage: usage.md
   - Devices: devices.md
+  - Learning hyperparameters: learning.md
   - Performance: performance.md
   - FAQ: faq.md
   - API reference:
@@ -44,6 +45,7 @@ nav:
       - Online likelihoods: api/online_likelihoods.md
       - Offline likelihoods: api/offline_likelihoods.md
       - Hazard functions: api/hazard_functions.md
+      - Learning: api/learning.md
       - Priors: api/priors.md
       - Devices: api/device.md
       - Synthetic data: api/generate_data.md

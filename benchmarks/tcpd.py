@@ -33,6 +33,12 @@ licenses. Protocol, following TCPDBench:
   (hazard 10, 50, 100, 200; alpha, beta, kappa each 0.01, 0.1, 1, 10, 100:
   500 settings), keeping the best F1 and the best cover per series
   separately, as TCPDBench does;
+- ``online, learned``: the same two readouts with the hazard and the prior
+  fitted to each univariate series by ``fit_online_hyperparameters``
+  (maximum evidence, Turner et al. 2009), started from those defaults. The
+  fit sees the series but not its annotations, so unlike the oracle it is a
+  setting a user can reach (not part of TCPDBench); ``learned prior`` fits
+  only the likelihood's prior and keeps ``lambda = 100``;
 - ``offline, default``: ``offline_likelihoods.StudentT()`` and
   ``const_prior(1 / (n + 1))``; changepoints are the peaks of the runs where
   the marginal changepoint probability exceeds 0.5 (not part of TCPDBench,
@@ -54,6 +60,7 @@ import json
 import os
 import platform
 import sys
+import time
 import urllib.request
 from functools import partial
 from itertools import product
@@ -142,10 +149,10 @@ def load_tcpd():
     return series
 
 
-def _online_likelihood(dims, alpha, beta, kappa):
+def _online_likelihood(dims, alpha, beta, kappa, mu=0.0):
     if dims == 1:
         return online_likelihoods.StudentT(
-            alpha=alpha, beta=beta, kappa=kappa, mu=0.0, device="cpu"
+            alpha=alpha, beta=beta, kappa=kappa, mu=mu, device="cpu"
         )
     return online_likelihoods.MultivariateT(dims=dims, device="cpu")
 
@@ -154,23 +161,23 @@ def _series_tensor(data):
     return torch.as_tensor(data if data.shape[1] > 1 else data[:, 0])
 
 
-def online_cps(data, lam=100, alpha=1.0, beta=1.0, kappa=1.0):
+def online_cps(data, lam=100, alpha=1.0, beta=1.0, kappa=1.0, mu=0.0):
     """Filtering readout: forward moves of the MAP-implied segment start."""
     R, _ = bcd.online_changepoint_detection(
         _series_tensor(data),
         partial(bcd.constant_hazard, lam),
-        _online_likelihood(data.shape[1], alpha, beta, kappa),
+        _online_likelihood(data.shape[1], alpha, beta, kappa, mu),
         device="cpu",
     )
     return [int(c) for c in bcd.get_map_changepoints(R)]
 
 
-def viterbi_cps(data, lam=100, alpha=1.0, beta=1.0, kappa=1.0):
+def viterbi_cps(data, lam=100, alpha=1.0, beta=1.0, kappa=1.0, mu=0.0):
     """MAP segmentation under the same model."""
     _, changepoints = bcd.viterbi_changepoints(
         _series_tensor(data),
         partial(bcd.constant_hazard, lam),
-        _online_likelihood(data.shape[1], alpha, beta, kappa),
+        _online_likelihood(data.shape[1], alpha, beta, kappa, mu),
         device="cpu",
     )
     return [int(c) for c in changepoints]
@@ -227,6 +234,46 @@ def run(oracle):
         entry["online_default"] = _scores(annotations, online_cps(data), n_obs)
         entry["viterbi_default"] = _scores(annotations, viterbi_cps(data), n_obs)
         entry["offline_default"] = _scores(annotations, offline_cps(data), n_obs)
+        if n_dim == 1:
+            start = time.perf_counter()
+            fit = bcd.fit_online_hyperparameters(
+                data[:, 0],
+                online_likelihoods.StudentT,
+                100.0,
+                alpha=1.0,
+                beta=1.0,
+                kappa=1.0,
+                mu=0.0,
+            )
+            settings = {"lam": fit.lam, **fit.hyperparameters}
+            learned = {
+                "setting": settings,
+                "fit_seconds": time.perf_counter() - start,
+                "converged": fit.converged,
+                "log_evidence": [fit.initial_log_evidence, fit.log_evidence],
+            }
+            entry["viterbi_learned"] = {
+                **_scores(annotations, viterbi_cps(data, **settings), n_obs),
+                **learned,
+            }
+            entry["online_learned"] = _scores(
+                annotations, online_cps(data, **settings), n_obs
+            )
+            prior_only = bcd.fit_online_hyperparameters(
+                data[:, 0],
+                online_likelihoods.StudentT,
+                100.0,
+                alpha=1.0,
+                beta=1.0,
+                kappa=1.0,
+                mu=0.0,
+                fixed=("lam",),
+            )
+            settings = {"lam": 100.0, **prior_only.hyperparameters}
+            entry["viterbi_learned_prior"] = {
+                **_scores(annotations, viterbi_cps(data, **settings), n_obs),
+                "setting": settings,
+            }
         if oracle:
             best_f1 = best_cover = None
             settings = (
@@ -327,6 +374,21 @@ def markdown(report):
         ),
         ("this library, offline, default", lambda e, m: e["offline_default"][m]),
     ]
+    if all("viterbi_learned" in rows[n] for n in common):
+        columns += [
+            (
+                "this library, online, MAP segmentation (Viterbi), learned",
+                lambda e, m: e["viterbi_learned"][m],
+            ),
+            (
+                "this library, online, filtered MAP run length, learned",
+                lambda e, m: e["online_learned"][m],
+            ),
+            (
+                "this library, online, MAP segmentation (Viterbi), learned prior, lambda = 100",
+                lambda e, m: e["viterbi_learned_prior"][m],
+            ),
+        ]
     if report["environment"]["oracle"]:
         columns += [
             (

@@ -141,6 +141,25 @@ What this shows:
 The oracle rows use the best setting per series and metric, chosen on the
 evaluation data itself, so they are an upper bound, not an achievable score.
 
+## Hyperparameter learning
+
+`benchmarks/learning.py` measures `fit_online_hyperparameters`: `--gain`
+fits on one series and scores an independent one from the same source
+(held-out log evidence per observation, and F1 of the Viterbi segmentation)
+with default, fitted and, for data drawn from the model, true settings,
+over 30 seeds; `--cost` times one evidence-and-gradient evaluation, one fit
+and one detection call per length in a fresh process and records the peak
+RSS increase. `tcpd.py` has the matching real-data rows (`learned`,
+`learned prior`). Results and their reading:
+[`docs/learning.md`](../docs/learning.md),
+[`results/2026-12-08-apple-m1-cpu-learning.json`](results/2026-12-08-apple-m1-cpu-learning.json),
+[`results/2026-12-08-tcpd.json`](results/2026-12-08-tcpd.json).
+
+```bash
+python benchmarks/learning.py --gain --cost --output benchmarks/results/<file>.json
+python benchmarks/learning.py --report benchmarks/results/<file>.json
+```
+
 ## Reference datasets
 
 TCPD is the reference quality benchmark (above). The synthetic series in

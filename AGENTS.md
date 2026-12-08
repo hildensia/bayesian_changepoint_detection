@@ -70,6 +70,7 @@ Two things that surprise people:
 | --- | --- |
 | `bayesian_changepoint_detection/bayesian_models.py` | Both detection algorithms |
 | `bayesian_changepoint_detection/segments.py` | `segment_statistics`: per-segment summaries and the direction of each change |
+| `bayesian_changepoint_detection/learning.py` | `online_log_evidence` and `fit_online_hyperparameters`: hyperparameter learning for the online model, a separate float64 path |
 | `bayesian_changepoint_detection/streaming.py` | `OnlineChangepointDetector`, the online recursion one observation at a time |
 | `bayesian_changepoint_detection/offline_likelihoods.py` | Segment likelihoods for the offline algorithm |
 | `bayesian_changepoint_detection/online_likelihoods.py` | Predictive likelihoods for the online algorithm |
@@ -193,6 +194,13 @@ change one:
    bar. A test that only compares the new code against itself proves nothing.
 3. Say plainly in the PR whether outputs change numerically, and if so whether
    detected changepoint locations move.
+
+The univariate online models exist twice: as the stateful classes in
+`online_likelihoods.py` and as closed-form segment marginals in
+`learning.py` (pure functions of tensors, so autograd can differentiate
+them). A change to an online likelihood's prior or predictive must be made
+in both; `tests/test_learning.py` checks the `learning.py` side against
+`scipy.stats` predictives.
 
 Vectorizing is usually the right performance fix. The algorithms are O(n²)
 in the number of segments by nature; the historical bottleneck has been

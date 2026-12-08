@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Hyperparameter learning for the online model (#9), after Turner, Saatci
+  & Rasmussen (2009). `online_log_evidence` returns the exact log marginal
+  likelihood of a series under the online model (their eq. 3), in float64
+  and differentiable in the hazard and the prior hyperparameters;
+  `fit_online_hyperparameters` maximizes it with autograd and L-BFGS and
+  returns an `OnlineFit` whose values go straight into the existing
+  classes. Univariate `StudentT`, `Poisson` and `NormalKnownVariance` with
+  `constant_hazard`. Additive: the detectors, the likelihood classes and
+  their outputs are unchanged. See `docs/learning.md`.
+
 ### Fixed
 
 Found on the first run of the library on a CUDA GPU (TITAN Xp, torch
