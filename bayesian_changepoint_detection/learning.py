@@ -22,6 +22,7 @@ Supported: the univariate online likelihoods ``StudentT``, ``Poisson`` and
 import functools
 import inspect
 import math
+import numbers
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Callable, Optional, Union
@@ -72,14 +73,36 @@ class _Segments:
 
 def _gaussian_statistics(x: torch.Tensor, segments: _Segments) -> dict:
     """Length, mean and within-segment sum of squares of every segment.
+
     The data are centered first (both models are translation-equivariant:
-    shifting the data and ``mu`` together leaves the marginal unchanged)."""
+    shifting the data and ``mu`` together leaves the marginal unchanged).
+    The sum of squares is accumulated with Welford's update, growing every
+    segment by one point per step, rather than as a difference of prefix
+    sums: a prefix-sum difference loses the within-segment variance when
+    the levels of a series are far apart compared with its noise (levels
+    1e6 apart with noise 0.01 put the error at 0.1 nats). Data only, so
+    this runs once per fit; ``T`` steps of vector operations."""
+    T = segments.T
     shift = x.mean()
     d = x - shift
-    n = segments.length
-    mean = segments.sums(d) / n
-    sum_sq = (segments.sums(d * d) - n * mean * mean).clamp(min=0.0)
-    return {"n": n, "mean": mean, "sum_sq": sum_sq, "shift": shift}
+    mean = torch.empty_like(segments.length)
+    sum_sq = torch.empty_like(segments.length)
+    starts = torch.arange(T, device=x.device)
+    running_mean = torch.zeros(T, dtype=x.dtype, device=x.device)
+    running_sq = torch.zeros(T, dtype=x.dtype, device=x.device)
+    for length in range(1, T + 1):
+        # Segments [s, s + length) for s = 0 .. T - length.
+        count = T - length + 1
+        s = starts[:count]
+        new = d[length - 1 :]
+        delta = new - running_mean[:count]
+        running_mean = running_mean[:count] + delta / length
+        running_sq = running_sq[:count] + delta * (new - running_mean)
+        end = s + length
+        flat = end * (end - 1) // 2 + s
+        mean[flat] = running_mean
+        sum_sq[flat] = running_sq
+    return {"n": segments.length, "mean": mean, "sum_sq": sum_sq, "shift": shift}
 
 
 def _log_gamma_ratio(a: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
@@ -96,10 +119,20 @@ def _log_gamma_ratio(a: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
     def s(z):
         return 1 / (12 * z) - 1 / (360 * z**3) + 1 / (1260 * z**5) - 1 / (1680 * z**7)
 
+    large = a > 20
+    # Each branch sees only arguments valid for it, so the branch torch.where
+    # discards cannot overflow and put a NaN into the gradient.
+    a_large = torch.where(large, a, 21.0)
+    a_small = torch.where(large, 1.0, a)
     stirling = (
-        (a - 0.5) * torch.log1p(h / a) + h * torch.log(a + h) - h + s(a + h) - s(a)
+        (a_large - 0.5) * torch.log1p(h / a_large)
+        + h * torch.log(a_large + h)
+        - h
+        + s(a_large + h)
+        - s(a_large)
     )
-    return torch.where(a > 20, stirling, torch.lgamma(a + h) - torch.lgamma(a))
+    direct = torch.lgamma(a_small + h) - torch.lgamma(a_small)
+    return torch.where(large, stirling, direct)
 
 
 def _student_t_marginal(stats: dict, alpha, beta, kappa, mu) -> torch.Tensor:
@@ -174,6 +207,7 @@ class _Model:
     real: tuple  # unconstrained location hyperparameters
     statistics: Callable[[torch.Tensor, _Segments], dict]
     marginal: Callable[..., torch.Tensor]
+    shape: tuple = ()  # Gamma shapes, bounded by max_shape when fitted
 
     @property
     def names(self) -> tuple:
@@ -186,6 +220,7 @@ _MODELS = {
         ("mu",),
         _gaussian_statistics,
         _student_t_marginal,
+        ("alpha",),
     ),
     online_likelihoods.NormalKnownVariance: _Model(
         ("variance", "prior_variance"),
@@ -194,7 +229,7 @@ _MODELS = {
         _normal_known_variance_marginal,
     ),
     online_likelihoods.Poisson: _Model(
-        ("alpha", "beta"), (), _poisson_statistics, _poisson_marginal
+        ("alpha", "beta"), (), _poisson_statistics, _poisson_marginal, ("alpha",)
     ),
 }
 
@@ -349,6 +384,8 @@ def online_log_evidence(
 
     Notes
     -----
+    The value is defined for ``1 <= lam <= inf``; the gradient with respect
+    to ``lam`` is not, at the ends (``lam = 1`` gives NaN).
     Time and memory are ``O(T^2)``, and autograd keeps the graph of every
     segment: see the documentation page on hyperparameter learning for
     measured costs. The marginal likelihoods are the closed forms of Murphy
@@ -452,6 +489,7 @@ def fit_online_hyperparameters(
     lam: float = 100.0,
     *,
     fixed: Iterable[str] = (),
+    max_shape: float = 100.0,
     max_iter: int = 100,
     device: Optional[Union[str, torch.device]] = None,
     **initial: float,
@@ -463,7 +501,8 @@ def fit_online_hyperparameters(
     Maximizes ``online_log_evidence`` with L-BFGS, the gradients coming
     from autograd. The optimizer works on unconstrained values: ``lam = 1 +
     exp(u)`` keeps the hazard a probability, positive hyperparameters are
-    ``exp(u)``, and ``mu`` is ``mean + std * u`` in units of the data.
+    ``exp(u)``, the shape ``alpha`` is ``exp(u)`` bounded smoothly by
+    ``max_shape``, and ``mu`` is ``mean + std * u`` in units of the data.
 
     Parameters
     ----------
@@ -473,10 +512,22 @@ def fit_online_hyperparameters(
         ``online_likelihoods.StudentT``, ``online_likelihoods.Poisson`` or
         ``online_likelihoods.NormalKnownVariance``.
     lam : float, optional
-        Starting expected run length (default 100); above 1 and finite.
+        Starting expected run length (default 100); above 1 and finite,
+        or any value from 1 to ``inf`` if ``"lam"`` is in ``fixed``.
     fixed : iterable of str, optional
         Names to hold at their starting values, ``"lam"`` included; for
         example ``fixed=("variance",)`` when the noise level is known.
+    max_shape : float, optional
+        Upper bound on the fitted Gamma shape ``alpha`` of ``StudentT`` and
+        ``Poisson`` (default 100). Without it the fit often drifts towards
+        the known-variance (or known-rate) limit, ``alpha`` near 1e9 and
+        beyond, where the evidence computed here stays exact but the
+        float32 likelihood classes lose all accuracy: their log predictive
+        is off by about 2e-5 nats per observation at ``alpha = 100``, 3e-4
+        at 1 000 and 4e-2 at 1e5 (measured). At ``alpha = 100`` the Student
+        t predictive has 200 degrees of freedom and is practically Normal,
+        so the bound gives up little evidence. Raise it only if you use the
+        values with float64 code of your own.
     max_iter : int, optional
         Maximum L-BFGS iterations (default 100).
     device : str, torch.device, or None, optional
@@ -496,8 +547,8 @@ def fit_online_hyperparameters(
     ------
     TypeError, ValueError
         As ``online_log_evidence``; also for an unknown name in ``fixed``,
-        when nothing is left to fit, or for a starting ``lam`` that is not
-        above 1 and finite.
+        when nothing is left to fit, for a starting ``lam`` that is not
+        above 1 and finite, or a starting ``alpha`` not below ``max_shape``.
 
     Examples
     --------
@@ -518,10 +569,15 @@ def fit_online_hyperparameters(
     Notes
     -----
     The evidence is not concave in the hyperparameters, so L-BFGS finds a
-    local maximum near the start. If the evidence becomes non-finite during
-    the search (for continuous models, data with exactly repeated values can
-    make it unbounded as the prior variance goes to 0), the best finite
-    point seen is returned with ``converged=False``.
+    local maximum near the start. If the evidence or its gradient becomes
+    non-finite during the search, the best finite point seen is returned
+    with ``converged=False``. For the continuous models, data with exactly
+    repeated values make the evidence unbounded (a segment of identical
+    points has unbounded density as its prior variance goes to 0); the
+    search can then head into that corner, with ``beta`` and ``kappa``
+    falling by many orders of magnitude, and still report
+    ``converged=True``. ``converged`` says only that L-BFGS stopped on its
+    tolerances; check that the fitted values are sensible.
     """
     model = _model(likelihood)
     device = _float64_device(device)
@@ -531,13 +587,28 @@ def fit_online_hyperparameters(
     unknown = fixed - set(model.names) - {"lam"}
     if unknown:
         raise ValueError(f"unknown name(s) in fixed: {sorted(unknown)}")
-    if not 1 < lam < math.inf:
+    if "lam" in fixed:
+        if not lam >= 1:
+            raise ValueError(f"lam must be at least 1, got {lam}")
+    elif not 1 < lam < math.inf:
         raise ValueError(f"the starting lam must be above 1 and finite, got {lam}")
     free = [name for name in ("lam",) + model.names if name not in fixed]
     if not free:
         raise ValueError("every parameter is fixed: nothing to fit")
-    if not (isinstance(max_iter, int) and max_iter >= 1):
+    if isinstance(max_iter, bool) or not (
+        isinstance(max_iter, numbers.Integral) and max_iter >= 1
+    ):
         raise ValueError(f"max_iter must be a positive integer, got {max_iter}")
+    max_iter = int(max_iter)
+    if not max_shape > 0:
+        raise ValueError(f"max_shape must be positive, got {max_shape}")
+    for name in model.shape:
+        if name in free and not float(start[name]) < max_shape:
+            raise ValueError(
+                f"the starting {name} ({float(start[name])}) must be below "
+                f"max_shape ({max_shape})"
+            )
+    log_max_shape = math.log(max_shape)
 
     # Unconstrained coordinates: each free value is a function of one
     # optimizer variable u, built so that u = 0 is a sensible scale.
@@ -547,6 +618,12 @@ def fit_online_hyperparameters(
     def to_value(name, u):
         if name == "lam":
             return 1 + torch.exp(u)
+        if name in model.shape:
+            # log alpha = log max - softplus(log max - u): about u well below
+            # the bound, and never above it.
+            return torch.exp(
+                log_max_shape - torch.nn.functional.softplus(log_max_shape - u)
+            )
         if name in model.positive:
             return torch.exp(u)
         return center + spread * u
@@ -554,6 +631,10 @@ def fit_online_hyperparameters(
     def to_u(name, value):
         if name == "lam":
             return math.log(value - 1)
+        if name in model.shape:
+            # Inverse of the above: softplus^-1(y) = log(expm1(y)).
+            gap = log_max_shape - math.log(value)
+            return log_max_shape - math.log(math.expm1(gap))
         if name in model.positive:
             return math.log(value)
         return float((value - center) / spread)
@@ -582,12 +663,9 @@ def fit_online_hyperparameters(
             log_hazard = -torch.nn.functional.softplus(u["lam"])
             log_survival = -torch.nn.functional.softplus(-u["lam"])
         else:
-            log_hazard = -math.log(plain["lam"])
-            log_survival = math.log1p(-1 / plain["lam"])
-            log_hazard, log_survival = (
-                torch.tensor(v, dtype=torch.float64, device=device)
-                for v in (log_hazard, log_survival)
-            )
+            lam_value = torch.tensor(plain["lam"], dtype=torch.float64, device=device)
+            log_hazard = -torch.log(lam_value)  # -inf for lam = inf
+            log_survival = torch.log1p(-1 / lam_value)  # -inf for lam = 1
         return _log_evidence(segments, stats, model, params, log_hazard, log_survival)
 
     def snapshot():
@@ -621,19 +699,22 @@ def fit_online_hyperparameters(
         nonlocal diverged
         optimizer.zero_grad()
         loss = -evidence() * scale
-        value = -loss.item() / scale
-        if math.isfinite(value):
-            if value > best["evidence"]:
-                best["evidence"] = value
-                best["values"] = snapshot()
+        current = -loss.item() / scale
+        if math.isfinite(current):
             loss.backward()
-        else:
-            diverged = True
-            # A non-finite loss makes L-BFGS stop; the best point is kept.
-            loss = loss.detach().new_tensor(math.inf)
-        return loss
+            if all(bool(torch.isfinite(v.grad)) for v in u.values()):
+                if current > best["evidence"]:
+                    best["evidence"] = current
+                    best["values"] = snapshot()
+                return loss
+        # A non-finite loss or gradient: report an infinite loss with a zero
+        # gradient, which makes L-BFGS stop; the best point is kept.
+        diverged = True
+        optimizer.zero_grad(set_to_none=False)
+        return loss.detach().new_tensor(math.inf)
 
     optimizer.step(closure)
+    # torch's LBFGS keeps its whole state under its first parameter.
     state = optimizer.state[u[free[0]]]
     iterations = state["n_iter"]
     hit_limit = iterations >= max_iter or state["func_evals"] >= max_eval

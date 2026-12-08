@@ -493,3 +493,91 @@ def test_fitted_hazard_is_the_constant_hazard():
     model = fit.make_likelihood("cpu")
     assert isinstance(model, online_likelihoods.Poisson)
     assert (model.alpha0, model.beta0) == (2.0, 0.5)
+
+
+def class_log_evidence(x, lam, likelihood):
+    """Adams & MacKay with the library's own float32 online class: the sum
+    of the log normalizers, accumulated in float64."""
+    H = 1.0 / lam
+    log_R = np.array([0.0])
+    total = 0.0
+    for value in x:
+        value = torch.tensor(float(value))
+        joint = log_R + likelihood.pdf(value).double().numpy()
+        step = logsumexp(joint)
+        total += step
+        log_R = np.concatenate([[math.log(H)], joint - step + math.log1p(-H)])
+        likelihood.update_theta(value)
+    return total
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("case, which", CASE_PARAMETERS)
+def test_evidence_matches_the_online_likelihood_classes(case, which):
+    """The closed forms here and the stateful classes are two copies of the
+    same model; this keeps them from drifting apart (to float32 accuracy)."""
+    likelihood, _ = CASES[case]
+    params = PARAMETERS[case][which]
+    x = series(case, 120, seed=20 + which)
+    expected = class_log_evidence(x, 30.0, likelihood(**params, device="cpu"))
+    got = online_log_evidence(x, likelihood, 30.0, **params)
+    assert got.item() == pytest.approx(expected, rel=1e-5)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("case", ["student_t", "poisson"])
+def test_fitted_values_are_usable_by_the_float32_classes(case):
+    """Unbounded, the fit drifts towards the known-variance (known-rate)
+    limit on homogeneous data, alpha near 1e9 and beyond, where the float32
+    classes compute garbage. With the default max_shape the fitted model is
+    the one the classes run."""
+    likelihood, _ = CASES[case]
+    rng = np.random.default_rng(30)
+    x = rng.poisson(4.0, 300) if case == "poisson" else rng.normal(0.0, 1.0, 300)
+    fit = fit_online_hyperparameters(x, likelihood)
+    assert fit.hyperparameters["alpha"] <= 100.0
+    detected = class_log_evidence(x, fit.lam, fit.make_likelihood("cpu"))
+    assert detected == pytest.approx(fit.log_evidence, rel=1e-5)
+
+
+@pytest.mark.math
+@pytest.mark.parametrize("scale, noise", [(1e6, 0.01), (1e7, 0.1)])
+def test_evidence_is_accurate_when_levels_dwarf_the_noise(scale, noise):
+    """Levels 0, scale, 0 with small noise: prefix-sum differences lose the
+    within-segment variance here; the sequential NumPy reference does not."""
+    rng = np.random.default_rng(31)
+    x = np.concatenate([np.zeros(15), np.full(15, scale), np.zeros(15)])
+    x = x + rng.normal(0, noise, 45)
+    params = dict(alpha=2.0, beta=noise**2, kappa=1e-12, mu=scale / 2)
+    expected = run_length_log_evidence(x, 10.0, StudentTPredictive(**params))
+    got = online_log_evidence(x, online_likelihoods.StudentT, 10.0, **params)
+    assert got.item() == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("case", ["student_t", "poisson"])
+def test_gradient_is_finite_for_tiny_shape(case):
+    likelihood, _ = CASES[case]
+    alpha = torch.tensor(1e-25, dtype=torch.float64, requires_grad=True)
+    online_log_evidence(series(case, 20, seed=0), likelihood, alpha=alpha).backward()
+    assert bool(torch.isfinite(alpha.grad))
+
+
+@pytest.mark.behavior
+def test_fit_argument_edge_cases():
+    x = series("poisson", 60, seed=1)
+    fit = fit_online_hyperparameters(
+        x, online_likelihoods.Poisson, max_iter=np.int64(3)
+    )
+    assert fit.iterations <= 3
+    for lam in (1.0, math.inf):
+        fit = fit_online_hyperparameters(
+            x, online_likelihoods.Poisson, lam, fixed=("lam",), max_iter=5
+        )
+        assert fit.lam == lam and math.isfinite(fit.log_evidence)
+    with pytest.raises(ValueError):
+        fit_online_hyperparameters(x, online_likelihoods.Poisson, max_iter=True)
+    with pytest.raises(ValueError):
+        fit_online_hyperparameters(x, online_likelihoods.Poisson, max_shape=0.0)
+    with pytest.raises(ValueError):
+        fit_online_hyperparameters(x, online_likelihoods.Poisson, alpha=200.0)
