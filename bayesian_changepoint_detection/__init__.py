@@ -20,7 +20,7 @@ except PackageNotFoundError:  # running from a source tree without an install
     except PackageNotFoundError:
         __version__ = "unknown"
 
-from . import generate_data, offline_likelihoods, online_likelihoods
+from . import generate_data, learning, offline_likelihoods, online_likelihoods
 from .bayesian_models import (
     changepoint_probabilities,
     compute_run_length_posterior,
@@ -31,6 +31,7 @@ from .bayesian_models import (
 )
 from .device import ensure_tensor, get_device, get_device_info, to_tensor
 from .hazard_functions import constant_hazard, negative_binomial_hazard
+from .learning import OnlineFit, fit_online_hyperparameters, online_log_evidence
 from .online_likelihoods import MultivariateT, StudentT
 from .priors import const_prior, geometric_prior, negative_binomial_prior
 from .segments import SegmentStatistics, segment_statistics
@@ -48,6 +49,9 @@ __all__ = [
     "compute_run_length_posterior",
     "viterbi_changepoints",
     "OnlineChangepointDetector",
+    "online_log_evidence",
+    "fit_online_hyperparameters",
+    "OnlineFit",
     "segment_statistics",
     "SegmentStatistics",
     "constant_hazard",
@@ -59,5 +63,6 @@ __all__ = [
     "MultivariateT",
     "online_likelihoods",
     "offline_likelihoods",
+    "learning",
     "generate_data",
 ]
