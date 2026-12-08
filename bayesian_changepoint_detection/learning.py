@@ -82,19 +82,44 @@ def _gaussian_statistics(x: torch.Tensor, segments: _Segments) -> dict:
     return {"n": n, "mean": mean, "sum_sq": sum_sq, "shift": shift}
 
 
+def _log_gamma_ratio(a: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
+    """``lgamma(a + h) - lgamma(a)`` for ``a > 0``, ``h >= 0``, without the
+    cancellation of the direct difference when ``a`` is large (at ``a =
+    1e17`` each ``lgamma`` is near 4e18 and float64 rounding alone is
+    hundreds of nats). Above ``a = 20`` it uses Stirling's series,
+
+    ``(a - 1/2) log1p(h / a) + h log(a + h) - h + s(a + h) - s(a)``,
+
+    ``s(z) = 1/(12 z) - 1/(360 z^3) + 1/(1260 z^5) - 1/(1680 z^7)``, whose
+    truncation error is below 1e-14 there."""
+
+    def s(z):
+        return 1 / (12 * z) - 1 / (360 * z**3) + 1 / (1260 * z**5) - 1 / (1680 * z**7)
+
+    stirling = (
+        (a - 0.5) * torch.log1p(h / a) + h * torch.log(a + h) - h + s(a + h) - s(a)
+    )
+    return torch.where(a > 20, stirling, torch.lgamma(a + h) - torch.lgamma(a))
+
+
 def _student_t_marginal(stats: dict, alpha, beta, kappa, mu) -> torch.Tensor:
-    """Normal-Gamma marginal likelihood (Murphy 2007, eq. 95)."""
+    """Normal-Gamma marginal likelihood (Murphy 2007, eq. 95),
+
+    ``lgamma(alpha_n) - lgamma(alpha) + alpha log(beta) - alpha_n log(beta_n)
+    + 1/2 log(kappa / kappa_n) - n/2 log(2 pi)``,
+
+    written with ``beta_n = beta + growth`` as ``-alpha log1p(growth /
+    beta) - n/2 log(beta_n)`` and ``kappa_n = kappa + n`` as ``-1/2
+    log1p(n / kappa)``, so it stays accurate as ``alpha``, ``beta`` and
+    ``kappa`` grow (the limit of a known variance and mean)."""
     n = stats["n"]
     deviation = stats["mean"] - (mu - stats["shift"])
-    kappa_n = kappa + n
-    alpha_n = alpha + n / 2
-    beta_n = beta + stats["sum_sq"] / 2 + kappa * n * deviation**2 / (2 * kappa_n)
+    growth = stats["sum_sq"] / 2 + kappa * n * deviation**2 / (2 * (kappa + n))
     return (
-        torch.lgamma(alpha_n)
-        - torch.lgamma(alpha)
-        + alpha * torch.log(beta)
-        - alpha_n * torch.log(beta_n)
-        + 0.5 * (torch.log(kappa) - torch.log(kappa_n))
+        _log_gamma_ratio(alpha, n / 2)
+        - alpha * torch.log1p(growth / beta)
+        - n / 2 * torch.log(beta + growth)
+        - 0.5 * torch.log1p(n / kappa)
         - n / 2 * _LOG_2PI
     )
 
@@ -104,14 +129,16 @@ def _normal_known_variance_marginal(
 ) -> torch.Tensor:
     """Normal marginal with the mean integrated out: the segment is jointly
     Normal with covariance ``variance I + prior_variance 1 1^T`` (Murphy
-    2007, section 2)."""
+    2007, section 2); with ``c = variance + n prior_variance``,
+
+    ``-n/2 log(2 pi variance) - 1/2 log1p(n prior_variance / variance)
+    - sum_sq / (2 variance) - n (mean - mu)^2 / (2 c)``."""
     n = stats["n"]
     deviation = stats["mean"] - (mu - stats["shift"])
     c = variance + n * prior_variance
     return (
-        -n / 2 * _LOG_2PI
-        - (n - 1) / 2 * torch.log(variance)
-        - 0.5 * torch.log(c)
+        -n / 2 * (_LOG_2PI + torch.log(variance))
+        - 0.5 * torch.log1p(n * prior_variance / variance)
         - stats["sum_sq"] / (2 * variance)
         - n * deviation**2 / (2 * c)
     )
@@ -130,11 +157,13 @@ def _poisson_statistics(x: torch.Tensor, segments: _Segments) -> dict:
 def _poisson_marginal(stats: dict, alpha, beta) -> torch.Tensor:
     """Gamma-Poisson marginal likelihood (Gelman et al. 2013, section 2.6)."""
     total = stats["total"]
+    n = stats["n"]
+    # lgamma(alpha + S) - lgamma(alpha) + alpha log(beta)
+    # - (alpha + S) log(beta + n), arranged as for the Student-t marginal.
     return (
-        torch.lgamma(alpha + total)
-        - torch.lgamma(alpha)
-        + alpha * torch.log(beta)
-        - (alpha + total) * torch.log(beta + stats["n"])
+        _log_gamma_ratio(alpha, total)
+        - alpha * torch.log1p(n / beta)
+        - total * torch.log(beta + n)
         - stats["log_factorials"]
     )
 

@@ -95,12 +95,17 @@ PARAMETERS = {
     "student_t": [
         dict(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0),
         dict(alpha=2.5, beta=0.7, kappa=0.05, mu=1.3),
+        dict(alpha=24.0, beta=60.0, kappa=3.0, mu=0.5),  # Stirling branch
     ],
     "normal_known_variance": [
         dict(variance=1.0, mu=0.0, prior_variance=1.0),
         dict(variance=0.3, mu=-0.8, prior_variance=12.0),
     ],
-    "poisson": [dict(alpha=1.0, beta=1.0), dict(alpha=6.0, beta=0.4)],
+    "poisson": [
+        dict(alpha=1.0, beta=1.0),
+        dict(alpha=6.0, beta=0.4),
+        dict(alpha=25.0, beta=5.0),  # Stirling branch
+    ],
 }
 
 
@@ -162,9 +167,15 @@ def run_length_log_evidence(x, lam, predictive):
 # --- math -----------------------------------------------------------------
 
 
+CASE_PARAMETERS = [
+    pytest.param(case, which, id=f"{case}-{which}")
+    for case, sets in PARAMETERS.items()
+    for which in range(len(sets))
+]
+
+
 @pytest.mark.math
-@pytest.mark.parametrize("case", CASES)
-@pytest.mark.parametrize("which", [0, 1])
+@pytest.mark.parametrize("case, which", CASE_PARAMETERS)
 @pytest.mark.parametrize("lam", [1.0, 1.6, 7.0, 250.0])
 def test_evidence_equals_sum_over_all_segmentations(case, which, lam):
     likelihood, predictive = CASES[case]
@@ -176,8 +187,7 @@ def test_evidence_equals_sum_over_all_segmentations(case, which, lam):
 
 
 @pytest.mark.math
-@pytest.mark.parametrize("case", CASES)
-@pytest.mark.parametrize("which", [0, 1])
+@pytest.mark.parametrize("case, which", CASE_PARAMETERS)
 def test_evidence_equals_run_length_recursion(case, which):
     likelihood, predictive = CASES[case]
     params = PARAMETERS[case][which]
@@ -202,6 +212,42 @@ def test_gradient_matches_finite_differences(case):
         for v in PARAMETERS[case][1].values()
     ]
     assert torch.autograd.gradcheck(evidence, inputs, eps=1e-6, atol=1e-5, rtol=1e-6)
+
+
+@pytest.mark.math
+@pytest.mark.parametrize(
+    "likelihood, params, expected",
+    [
+        # alpha, beta -> inf with alpha / beta = 1 / 0.7 fixes the precision;
+        # kappa -> inf fixes the mean: every point is N(1.3, 0.7).
+        (
+            online_likelihoods.StudentT,
+            dict(alpha=1e12, beta=0.7e12, kappa=1e12, mu=1.3),
+            lambda x: stats.norm.logpdf(x, 1.3, math.sqrt(0.7)).sum(),
+        ),
+        (
+            online_likelihoods.NormalKnownVariance,
+            dict(variance=0.7, mu=1.3, prior_variance=1e-12),
+            lambda x: stats.norm.logpdf(x, 1.3, math.sqrt(0.7)).sum(),
+        ),
+        # alpha, beta -> inf with alpha / beta = 4 fixes the rate.
+        (
+            online_likelihoods.Poisson,
+            dict(alpha=4e12, beta=1e12),
+            lambda x: stats.poisson.logpmf(x, 4.0).sum(),
+        ),
+    ],
+    ids=["student_t", "normal_known_variance", "poisson"],
+)
+def test_evidence_reaches_the_known_parameter_limit(likelihood, params, expected):
+    """With the prior collapsed onto one value, every segment has the same
+    i.i.d. distribution, the segmentation no longer matters, and the evidence
+    is the plain log likelihood: whatever the hazard. Large hyperparameters
+    are where a direct lgamma difference loses all its digits."""
+    case = "poisson" if likelihood is online_likelihoods.Poisson else "student_t"
+    x = series(case, 200, seed=9)
+    got = online_log_evidence(x, likelihood, 15.0, **params)
+    assert got.item() == pytest.approx(expected(x), rel=1e-9)
 
 
 # --- behavior -------------------------------------------------------------
