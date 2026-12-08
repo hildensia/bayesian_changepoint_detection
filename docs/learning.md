@@ -98,10 +98,12 @@ no run-length pruning. The tests check that equality to 1e-11.
   Stirling's series above 20, `log1p` elsewhere): the optimizer does move
   towards the known-variance limit, where the direct difference loses every
   digit.
-- **Precision.** float64 throughout. The data are centered before the
-  prefix sums, so offsets of 1e8 change the evidence by less than 1e-9
-  relative. On an MPS device, which has no float64, the computation runs on
-  the CPU.
+- **Precision.** float64 throughout. For the Gaussian models the data are
+  centered and each segment's mean and sum of squares are accumulated with
+  Welford's update rather than as differences of prefix sums, so offsets
+  of 1e8, and segment levels 1e6 apart with noise 0.01, still give the
+  evidence to 1e-9 relative. On an MPS device, which has no float64, the
+  computation runs on the CPU.
 - **Gradients.** Autograd through the recursion, where the paper
   propagated hand-written derivatives (its Algorithm 1). Checked against
   finite differences.
@@ -109,16 +111,21 @@ no run-length pruning. The tests check that equality to 1e-11.
   coordinates: `lam = 1 + exp(u)` (the hazard stays a probability and
   `lam > 1`), `exp(u)` for positive hyperparameters, and
   `mean + std * u` for `mu`. The Gamma shape `alpha` (`StudentT`,
-  `Poisson`) is also bounded by `max_shape`, 100 by default.
+  `Poisson`) is also bounded by `max_shape`, 100 by default. The objective
+  is the evidence per observation, so the tolerances mean the same for any
+  length.
 - **Why the shape bound.** On homogeneous stretches of data the evidence
   keeps rising towards the known-variance (or known-rate) limit, `alpha`
   near 1e9 and beyond. The evidence here stays exact there, but the online
-  likelihood classes run in float32, and their log-gamma terms are off by
-  about 2e-5 nats per observation at `alpha = 100`, 3e-4 at 1 000 and 4e-2
-  at 1e5 (measured): unbounded fitted values would make the detector run a
-  different model from the one that was fitted. At `alpha = 100` the
-  Student t predictive has 200 degrees of freedom, so little is given up. The objective is the evidence per observation,
-  so the tolerances mean the same for any length.
+  likelihood classes run in float32, and their log predictive is off by
+  roughly 1e-5 nats per observation at `alpha = 100`, 1e-4 at 1 000 and
+  1e-2 at 1e5 (spot checks against `scipy.stats`): unbounded fitted values
+  would make the detector run a different model from the one that was
+  fitted. At `alpha = 100` the Student t predictive has 200 degrees of
+  freedom, close to Normal; the evidence given up by the bound was not
+  measured. Very small `beta` or `kappa` (from ties, below) leave float32's
+  range at the other end; the fit warns when a fitted value leaves
+  `[1e-15, 1e15]`.
 
 ## What is covered
 
@@ -171,9 +178,9 @@ scored. Mean ± standard deviation over seeds:
 
 - *Drawn from the model* (expected segment length 50, segment means spread
   around 10, variances near 2; far from the defaults): the fit beats the
-  defaults on held-out evidence in 30 of 30 seeds and comes within 0.005
-  nats per observation of the true values on average (0.025 at worst); F1 rises in 22 seeds and falls
-  in 1.
+  defaults on held-out evidence in 30 of 30 seeds and comes within about
+  0.006 nats per observation of the true values on average (0.025 at
+  worst); F1 rises in 22 seeds and falls in 1.
 - *Timing workload* (four-level piecewise-constant mean, unit noise, not
   drawn from any prior): held-out evidence improves in 30 of 30 seeds;
   detection was already near perfect and stays so (F1 equal in 29 seeds,
@@ -200,10 +207,13 @@ rises on every series, but the fitted expected segment length falls below
 autocorrelation that a piecewise-constant model can only describe with
 many short segments, so the model that predicts the data best is not the
 segmentation an analyst would draw. Holding `lam` at 100 and learning only
-the prior still scores below the defaults. Two series (`bank`,
-`co2_canada`) also run into the ties limit above: `beta` below 1e-9 and an
-evidence that jumps by thousands of nats, with `converged=True` all the
-same.
+the prior still scores below the defaults. Two series also run into the
+ties limit above, with `beta` below 1e-9 and an evidence that jumps by
+thousands of nats: `co2_canada` reports `converged=True` all the same, and
+`bank` ends with `beta` near 1e-31, below what float32 can hold, so its
+learned rows do not run the fitted model (the fit now warns about this).
+Leaving both out does not change the picture: Viterbi F1 0.720 default,
+0.567 learned, 0.636 learned prior.
 
 **When to use it.** To get a calibrated predictive model of the data (the
 held-out evidence above), to compare models by their evidence, or for data
@@ -275,12 +285,18 @@ segmentations of 8-point series, and a NumPy run-length recursion over 160
 points, both scoring segments with one-step `scipy.stats` predictives
 (`t`, `norm`, `nbinom`) and conjugate updates written out in the test, for
 several hyperparameter sets and hazards from `lam = 1` to 250; the
-known-parameter limits against plain `scipy.stats` log likelihoods; and
-autograd gradients against finite differences. Agreement is 1e-11 relative.
-The `behavior` tests pin agreement with the offline detector's evidence
-under a matching geometric prior, translation equivariance at large
-offsets, the contract and input checks, the CPU fallback on MPS, and
-recovery of the generating hyperparameters over 20 synthetic seeds.
+known-parameter limits against plain `scipy.stats` log likelihoods;
+segment levels far apart compared with the noise against the same NumPy
+recursion; and autograd gradients against finite differences, on both
+branches of the log-gamma ratio. Agreement is 1e-11 relative (1e-9 for
+the limits and the level test). The `behavior` tests pin agreement with
+the library's own float32 online classes run through the same recursion
+(so the two copies of each model cannot drift apart), that fitted values
+reproduce their evidence in those classes, agreement with the offline
+detector's evidence under a matching geometric prior, translation
+equivariance at large offsets, the contract and input checks, the CPU
+fallback on MPS, and recovery of the generating hyperparameters over 20
+synthetic seeds.
 
 ## References
 

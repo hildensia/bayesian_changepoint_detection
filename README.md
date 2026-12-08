@@ -274,8 +274,8 @@ and how much memory the tables need: [docs/devices.md](https://github.com/hilden
 | `segment_statistics(data, starts)` | per-segment mean and std, change in mean and z-score at each changepoint |
 | `OnlineChangepointDetector(hazard, likelihood, max_run_length=None)` | streaming detector: `update(x)`, `run_length_posterior`, `map_run_length`, `changepoint_probability(lag)` |
 | `offline_changepoint_detection(data, prior, likelihood)` | `Q` (log evidence), `P` (segment log likelihoods), `Pcp` (log probability of the j-th changepoint at t) |
-| `fit_online_hyperparameters(data, likelihood_class)` | an `OnlineFit`: fitted `lam` and prior hyperparameters (floats), the evidence before and after, `hazard` and `make_likelihood()` |
-| `online_log_evidence(data, likelihood_class, lam, **hyperparameters)` | the online model's log marginal likelihood, float64, differentiable |
+| `fit_online_hyperparameters(data, likelihood)` | an `OnlineFit`: fitted `lam` and prior hyperparameters (floats), the evidence before and after, `hazard` and `make_likelihood()` |
+| `online_log_evidence(data, likelihood, lam, **hyperparameters)` | the online model's log marginal likelihood, float64, differentiable |
 | `constant_hazard(lam, r)` | hazard `1 / lam` for every run length |
 | `negative_binomial_hazard(k, p, r)` | hazard of negative binomial segment lengths (mean `k / p`); the online counterpart of `negative_binomial_prior` |
 | `const_prior`, `geometric_prior`, `negative_binomial_prior` | log prior on segment length for the offline detector |

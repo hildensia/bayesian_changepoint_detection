@@ -198,10 +198,10 @@ def test_evidence_equals_run_length_recursion(case, which):
 
 
 @pytest.mark.math
-@pytest.mark.parametrize("case", CASES)
-def test_gradient_matches_finite_differences(case):
+@pytest.mark.parametrize("case, which", CASE_PARAMETERS)
+def test_gradient_matches_finite_differences(case, which):
     likelihood, _ = CASES[case]
-    names = list(PARAMETERS[case][1])
+    names = list(PARAMETERS[case][which])
     x = torch.as_tensor(series(case, 30, seed=3), dtype=torch.float64)
 
     def evidence(lam, *values):
@@ -209,7 +209,7 @@ def test_gradient_matches_finite_differences(case):
 
     inputs = [torch.tensor(6.0, dtype=torch.float64, requires_grad=True)] + [
         torch.tensor(float(v), dtype=torch.float64, requires_grad=True)
-        for v in PARAMETERS[case][1].values()
+        for v in PARAMETERS[case][which].values()
     ]
     assert torch.autograd.gradcheck(evidence, inputs, eps=1e-6, atol=1e-5, rtol=1e-6)
 
@@ -440,7 +440,8 @@ def test_fit_returns_the_best_finite_point_when_the_evidence_is_unbounded():
     """Exactly repeated values make a continuous model's evidence grow
     without bound as the prior variance shrinks."""
     x = np.repeat([0.0, 3.0, 1.0], 20)
-    fit = fit_online_hyperparameters(x, online_likelihoods.StudentT, max_iter=50)
+    with pytest.warns(RuntimeWarning, match="float32 likelihood classes"):
+        fit = fit_online_hyperparameters(x, online_likelihoods.StudentT, max_iter=50)
     assert math.isfinite(fit.log_evidence)
     assert fit.log_evidence >= fit.initial_log_evidence
     assert not fit.converged
@@ -577,7 +578,10 @@ def test_fit_argument_edge_cases():
         assert fit.lam == lam and math.isfinite(fit.log_evidence)
     with pytest.raises(ValueError):
         fit_online_hyperparameters(x, online_likelihoods.Poisson, max_iter=True)
-    with pytest.raises(ValueError):
-        fit_online_hyperparameters(x, online_likelihoods.Poisson, max_shape=0.0)
+    for bad in (0.0, math.inf):
+        with pytest.raises(ValueError, match="max_shape"):
+            fit_online_hyperparameters(x, online_likelihoods.Poisson, max_shape=bad)
+    with pytest.raises(ValueError, match="string"):
+        fit_online_hyperparameters(x, online_likelihoods.Poisson, fixed="lam")
     with pytest.raises(ValueError):
         fit_online_hyperparameters(x, online_likelihoods.Poisson, alpha=200.0)

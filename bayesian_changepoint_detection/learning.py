@@ -23,6 +23,7 @@ import functools
 import inspect
 import math
 import numbers
+import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Callable, Optional, Union
@@ -36,6 +37,10 @@ from .hazard_functions import constant_hazard
 _LOG_2PI = math.log(2.0 * math.pi)
 
 Number = Union[float, torch.Tensor]
+
+# Positive hyperparameters this far inside float32's range (about 1.2e-38
+# to 3.4e38) keep their squares and products representable there.
+_FLOAT32_SAFE = (1e-15, 1e15)
 
 
 @dataclass(frozen=True)
@@ -577,12 +582,19 @@ def fit_online_hyperparameters(
     search can then head into that corner, with ``beta`` and ``kappa``
     falling by many orders of magnitude, and still report
     ``converged=True``. ``converged`` says only that L-BFGS stopped on its
-    tolerances; check that the fitted values are sensible.
+    tolerances; check that the fitted values are sensible. A
+    ``RuntimeWarning`` is issued when a fitted positive hyperparameter
+    leaves ``[1e-15, 1e15]``, where the float32 classes can no longer run
+    the fitted model.
     """
     model = _model(likelihood)
     device = _float64_device(device)
     x = _prepare_data(data, device)
     start = _hyperparameters(likelihood, initial, device)
+    if isinstance(fixed, str):
+        raise ValueError(
+            f"fixed must be a collection of names, got the string {fixed!r}"
+        )
     fixed = set(fixed)
     unknown = fixed - set(model.names) - {"lam"}
     if unknown:
@@ -600,8 +612,11 @@ def fit_online_hyperparameters(
     ):
         raise ValueError(f"max_iter must be a positive integer, got {max_iter}")
     max_iter = int(max_iter)
-    if not max_shape > 0:
-        raise ValueError(f"max_shape must be positive, got {max_shape}")
+    if not 0 < max_shape < math.inf:
+        raise ValueError(
+            f"max_shape must be positive and finite, got {max_shape} (for a "
+            "practically unbounded shape pass a large number such as 1e12)"
+        )
     for name in model.shape:
         if name in free and not float(start[name]) < max_shape:
             raise ValueError(
@@ -623,7 +638,7 @@ def fit_online_hyperparameters(
             # the bound, and never above it.
             return torch.exp(
                 log_max_shape - torch.nn.functional.softplus(log_max_shape - u)
-            )
+            ).clamp(max=max_shape)  # exp(log(max)) can round one ulp above
         if name in model.positive:
             return torch.exp(u)
         return center + spread * u
@@ -719,6 +734,21 @@ def fit_online_hyperparameters(
     iterations = state["n_iter"]
     hit_limit = iterations >= max_iter or state["func_evals"] >= max_eval
     values = best["values"]
+    outside = [
+        name
+        for name in model.positive
+        if not _FLOAT32_SAFE[0] <= values[name] <= _FLOAT32_SAFE[1]
+    ]
+    if outside:
+        warnings.warn(
+            f"fitted {', '.join(outside)} outside [{_FLOAT32_SAFE[0]:g}, "
+            f"{_FLOAT32_SAFE[1]:g}]: the float32 likelihood classes cannot "
+            "represent this model (values or their squares underflow or "
+            "overflow), so a detector built from this fit would not run it. "
+            "This usually means the data have exact ties; see the Notes.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return OnlineFit(
         likelihood=likelihood,
         lam=values["lam"],
