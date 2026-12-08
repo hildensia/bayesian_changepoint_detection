@@ -108,7 +108,16 @@ no run-length pruning. The tests check that equality to 1e-11.
 - **Optimizer.** L-BFGS with a strong-Wolfe line search on unconstrained
   coordinates: `lam = 1 + exp(u)` (the hazard stays a probability and
   `lam > 1`), `exp(u)` for positive hyperparameters, and
-  `mean + std * u` for `mu`. The objective is the evidence per observation,
+  `mean + std * u` for `mu`. The Gamma shape `alpha` (`StudentT`,
+  `Poisson`) is also bounded by `max_shape`, 100 by default.
+- **Why the shape bound.** On homogeneous stretches of data the evidence
+  keeps rising towards the known-variance (or known-rate) limit, `alpha`
+  near 1e9 and beyond. The evidence here stays exact there, but the online
+  likelihood classes run in float32, and their log-gamma terms are off by
+  about 2e-5 nats per observation at `alpha = 100`, 3e-4 at 1 000 and 4e-2
+  at 1e5 (measured): unbounded fitted values would make the detector run a
+  different model from the one that was fitted. At `alpha = 100` the
+  Student t predictive has 200 degrees of freedom, so little is given up. The objective is the evidence per observation,
   so the tolerances mean the same for any length.
 
 ## What is covered
@@ -162,8 +171,8 @@ scored. Mean ± standard deviation over seeds:
 
 - *Drawn from the model* (expected segment length 50, segment means spread
   around 10, variances near 2; far from the defaults): the fit beats the
-  defaults on held-out evidence in 30 of 30 seeds and gets within 0.005
-  nats per observation of the true values; F1 rises in 22 seeds and falls
+  defaults on held-out evidence in 30 of 30 seeds and comes within 0.005
+  nats per observation of the true values on average (0.025 at worst); F1 rises in 22 seeds and falls
   in 1.
 - *Timing workload* (four-level piecewise-constant mean, unit noise, not
   drawn from any prior): held-out evidence improves in 30 of 30 seeds;
@@ -179,10 +188,10 @@ README](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/
 |---|---|---|
 | no changepoints | 0.668 | 0.575 |
 | online, Viterbi, default (`lam = 100`, `a = b = k = 1`) | 0.694 | 0.637 |
-| online, Viterbi, learned | 0.549 | 0.415 |
+| online, Viterbi, learned | 0.549 | 0.417 |
 | online, Viterbi, learned prior, `lam = 100` held | 0.613 | 0.489 |
 | online, filtered MAP run length, default | 0.571 | 0.566 |
-| online, filtered MAP run length, learned | 0.410 | 0.357 |
+| online, filtered MAP run length, learned | 0.410 | 0.356 |
 | offline, default | 0.739 | 0.664 |
 
 Learning lowers both scores, below the do-nothing baseline. The evidence
@@ -193,7 +202,8 @@ many short segments, so the model that predicts the data best is not the
 segmentation an analyst would draw. Holding `lam` at 100 and learning only
 the prior still scores below the defaults. Two series (`bank`,
 `co2_canada`) also run into the ties limit above: `beta` below 1e-9 and an
-evidence that jumps by thousands of nats.
+evidence that jumps by thousands of nats, with `converged=True` all the
+same.
 
 **When to use it.** To get a calibrated predictive model of the data (the
 held-out evidence above), to compare models by their evidence, or for data
@@ -205,28 +215,31 @@ check, not an answer.
 ## What does it cost?
 
 Measured with `benchmarks/learning.py --cost`: one fresh process per
-length, a series drawn from the model, `StudentT`, Apple M1, CPU, 8
-threads. "Evidence + gradient" is the median of 3 evaluations; "fit" is one
+length, a series drawn from the model, `StudentT`, Apple M1, CPU, 4
+threads (torch's default there). "Evidence + gradient" is the median of 3 evaluations; "fit" is one
 run of `fit_online_hyperparameters` from the defaults; "detection" is one
 `online_changepoint_detection` call on the same series, for scale. Memory
 is the increase of the process's peak resident set size during the fit.
 
 | T | evidence + gradient | fit | L-BFGS iterations | peak memory increase | detection (float32) |
 |---|---|---|---|---|---|
-| 250 | 0.012 s | 0.31 s | 22 | 13 MiB | 0.033 s |
-| 500 | 0.028 s | 0.65 s | 19 | 51 MiB | 0.063 s |
-| 1 000 | 0.105 s | 2.63 s | 21 | 260 MiB | 0.146 s |
-| 2 000 | 0.373 s | 8.18 s | 22 | 501 MiB | 0.297 s |
-| 4 000 | 1.190 s | 35.8 s | 20 | 1 852 MiB | 0.973 s |
+| 250 | 0.020 s | 0.28 s | 19 | 14 MiB | 0.032 s |
+| 500 | 0.042 s | 0.63 s | 19 | 42 MiB | 0.063 s |
+| 1 000 | 0.133 s | 2.19 s | 20 | 187 MiB | 0.117 s |
+| 2 000 | 0.393 s | 9.58 s | 21 | 422 MiB | 0.304 s |
+| 4 000 | 1.507 s | 39.2 s | 20 | 1 736 MiB | 0.974 s |
 
 - **Time** is about 20 L-BFGS iterations of roughly 1.5 evaluations each.
-  An evaluation splits about evenly between the vectorized segment
+  The per-segment statistics depend on the data only and are computed
+  once per fit (0.2 s at 4 000 points; a standalone `online_log_evidence`
+  call, as timed in the table, pays them every time). An evaluation splits
+  about evenly between the vectorized segment
   marginals (one `O(T^2)` pass over all `T(T+1)/2` segments, bound by
   memory traffic) and the recursion (`T` sequential `logsumexp` steps),
   forward and backward alike (profiled at `T = 1000, 2000, 4000`).
 - **Memory** is the autograd graph of the segment marginals: about 230
-  bytes per segment, so `O(T^2)`; 1.85 GB at 4 000 points, and about
-  11 GB at 10 000 by extrapolation (not measured).
+  bytes per segment, so `O(T^2)`; 1.7 GiB at 4 000 points, and about
+  11 GiB at 10 000 by extrapolation (not measured).
 - **Pruning.** The paper prunes run lengths with small mass. Up to a few
   thousand points the exact computation fits in memory and takes seconds,
   so this version does not prune: the evidence stays exact and the proofs
@@ -239,7 +252,7 @@ is the increase of the process's peak resident set size during the fit.
 Not for the sizes above. This is *inferred* from the CPU measurements and
 the shape of the computation; it was not measured on a GPU.
 
-- The fit is a one-off cost of seconds (36 s at 4 000 points on a laptop
+- The fit is a one-off cost of seconds (39 s at 4 000 points on a laptop
   CPU), paid before detection, not per observation.
 - Half of each evaluation is the recursion: `T` sequential steps of a few
   small kernels, forward and backward. On a GPU each step costs at least a
