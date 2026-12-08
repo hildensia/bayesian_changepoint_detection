@@ -40,6 +40,12 @@ Found on the first run of the library on a CUDA GPU (TITAN Xp, torch
   torch does not define, so it installed the default wheel. The README's
   installation section says how to pick a CUDA wheel instead.
 
+### Documentation
+
+- `docs/devices.md` and the README publish the first CUDA timings (NVIDIA
+  TITAN Xp against an Intel i7-8700, torch 2.14.1+cu126; issue #43) and
+  correct the offline peak memory to the measured 48 bytes per `T²`.
+
 ## [1.2.2] — 2026-11-05
 
 ### Changed

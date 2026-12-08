@@ -460,11 +460,15 @@ O(T²) (vectorized per start point), and so, in practice, is the table of
 changepoint locations `Pcp`: it is O(J T²) for J rows, and rows stop once
 the probability of that many changepoints drops below `exp(-1000)` (about
 190 rows for a series with three clear changes, whatever its length; up
-to 19x faster than 1.1.0 at 4 000 points); memory is about
-`16 T²` bytes (see [docs/devices.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/docs/devices.md#memory)).
+to 19x faster than 1.1.0 at 4 000 points); its memory peaks at about
+`48 T²` bytes (see [docs/devices.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/docs/devices.md#memory)).
 
-Accelerators: see the FAQ; MPS is slower than the CPU on all of these, CUDA
-is unmeasured (issue #43). Only measured numbers appear in this README.
+Accelerators: see the FAQ; MPS is slower than the CPU on all of these. On
+an NVIDIA TITAN Xp against a six-core Intel i7-8700, CUDA ran the offline
+detector faster from about 1 000 points (10.8x at 10 000) and the online
+detector only from about 5 000 points in five dimensions and 10 000 in one;
+the streaming detector was slower at every size. The tables are in
+[docs/devices.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/docs/devices.md#cuda). Only measured numbers appear in this README.
 
 <!-- --8<-- [end:performance] -->
 
@@ -627,7 +631,9 @@ launch cost. Measured on an Apple M-series laptop
 The offline detector needs float64 and always runs on the CPU when MPS is
 selected. On 1.1.0 or earlier, pass `device="cpu"` to both the likelihood
 and the detector. Opt into an accelerator only after measuring on your
-hardware; CUDA has not been benchmarked (issue #43).
+hardware. On the one CUDA GPU measured, the offline detector paid off from
+about 1 000 points, the online detector only on long series, and the
+streaming detector never ([docs/devices.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/docs/devices.md#cuda)).
 
 <!-- --8<-- [end:faq] -->
 
