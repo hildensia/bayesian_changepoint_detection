@@ -1,8 +1,7 @@
 # Documentation site. Build it with `mkdocs build --strict` (the `docs`
-# extra has the dependencies); CI does that on every PR. Most pages include
-# sections of README.md through the snippet markers there, so the README and
-# the site cannot drift apart. The API pages are generated from the
-# docstrings.
+# extra has the dependencies); CI does that on every PR. The home and citing
+# pages include sections of README.md through the snippet markers there. The
+# API pages are generated from the docstrings.
 site_name: Bayesian Changepoint Detection
 site_url: https://estcarisimo.github.io/bayesian_changepoint_detection/
 site_description: Online and offline Bayesian changepoint detection on PyTorch tensors

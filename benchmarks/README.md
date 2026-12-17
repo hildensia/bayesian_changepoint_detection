@@ -84,8 +84,11 @@ clone has none; `git fetch --tags`).
 
 ## Results
 
-Result files live in [`results/`](results/). The tables in the project
-README come from the file named there.
+Result files live in [`results/`](results/). The speed table in
+[`docs/performance.md`](../docs/performance.md) comes from
+`2026-11-05-apple-m1-cpu.json` (1.2.2) and `2026-09-23-apple-m1-cpu.json` (the
+older versions). The CUDA table in [`docs/devices.md`](../docs/devices.md) comes
+from `2026-11-05-titan-xp-cuda.md`.
 
 ## Detection quality on real data (TCPD)
 

@@ -37,14 +37,17 @@ Found on the first run of the library on a CUDA GPU (TITAN Xp, torch
 ### Removed
 
 - The `gpu` extra in `pyproject.toml`: it asked for `torch[cuda]`, an extra
-  torch does not define, so it installed the default wheel. The README's
-  installation section says how to pick a CUDA wheel instead.
+  torch does not define, so it installed the default wheel.
+  `docs/installation.md` says how to pick a CUDA wheel instead.
 
 ### Documentation
 
-- `docs/devices.md` and the README publish the first CUDA timings (NVIDIA
-  TITAN Xp against an Intel i7-8700, torch 2.14.1+cu126; issue #43) and
-  correct the offline peak memory to the measured 48 bytes per `T²`.
+- `docs/devices.md` publishes the first CUDA timings (NVIDIA TITAN Xp
+  against an Intel i7-8700, torch 2.14.1+cu126; issue #43) and corrects the
+  offline peak memory to the measured 48 bytes per `T²`. The full tables are
+  in `benchmarks/results/2026-11-05-titan-xp-cuda.md`.
+- The README is a short front page. Usage, the FAQ, devices and performance
+  live on the documentation site, each topic on one page.
 
 ## [1.2.2] — 2026-11-05
 
