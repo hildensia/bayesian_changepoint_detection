@@ -80,7 +80,7 @@ Two things that surprise people:
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`); protocols in its README, results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
-| `docs/`, `mkdocs.yml` | Documentation site; most pages include `README.md` sections through `<!-- --8<-- [start:name] -->` markers, so keep those markers intact |
+| `docs/`, `mkdocs.yml` | Documentation site. Each topic lives on one page here, and `README.md` stays a short front page that links to it. `docs/index.md` and `docs/citing.md` include the README's `home` and `citation` sections through `<!-- --8<-- [start:name] -->` markers, so keep those markers intact |
 
 ## Things that are easy to get wrong
 

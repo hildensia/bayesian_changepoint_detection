@@ -1,14 +1,13 @@
-# Bayesian Changepoint Detection
+# Bayesian changepoint detection
 
---8<-- "README.md:intro"
-
-## Features
-
---8<-- "README.md:features"
+--8<-- "README.md:home"
 
 ## Where to go next
 
-- [Installation](installation.md): `pip install bayesian-changepoint`, and the older package names.
-- [Usage](usage.md): the online and offline detectors, multivariate data, and a table of the API.
-- [Devices](devices.md): CPU, CUDA and MPS, what has been measured, and memory.
-- [API reference](api/detectors.md): every public function and class, generated from the docstrings.
+- [Installation](installation.md) covers CUDA wheels, the `plot` extra, and
+  replacing the older `bayescd` package.
+- [Usage](usage.md) covers both detectors, streaming, and multivariate data.
+- [FAQ](faq.md) explains how to choose a likelihood and tune it to your data.
+- [Devices](devices.md) says when a GPU helps and how much memory you need.
+- [Performance](performance.md) has timings and accuracy on real series.
+- [API reference](api/detectors.md) lists every function and class.
