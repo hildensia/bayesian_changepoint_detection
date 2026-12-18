@@ -1,6 +1,14 @@
 # Bayesian changepoint detection
 
---8<-- "README.md:home"
+--8<-- "README.md:intro"
+
+## Features
+
+--8<-- "README.md:features"
+
+## Quick start
+
+--8<-- "README.md:quickstart"
 
 ## Where to go next
 

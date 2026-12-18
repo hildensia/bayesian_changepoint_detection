@@ -74,8 +74,8 @@ The site is in `docs/`, and `mkdocs.yml` configures it. Each topic lives on one
 page. The README is a short front page that links to the site, so put new material
 in `docs/`.
 
-The home and citing pages include the `home` and `citation` sections of
-`README.md`. HTML comments such as `--8<-- [start:home]` mark those sections. Keep
+The home and citing pages include sections of `README.md`. HTML comments such as
+`--8<-- [start:intro]` mark those sections. Keep
 the markers when you edit the README. The API pages come from the docstrings. The
 test suite runs the Python blocks in `README.md` and `docs/*.md`.
 

@@ -1,4 +1,4 @@
-# Bayesian changepoint detection
+# 📈 Bayesian changepoint detection
 
 [![CI](https://github.com/hildensia/bayesian_changepoint_detection/actions/workflows/ci.yml/badge.svg)](https://github.com/hildensia/bayesian_changepoint_detection/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/bayesian-changepoint.svg)](https://pypi.org/project/bayesian-changepoint/)
@@ -6,20 +6,33 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/LICENSE)
 
-<!-- --8<-- [start:home] -->
+<!-- --8<-- [start:intro] -->
 
 Find the points where a time series changes regime. This library computes the
 posterior probability of a change at each position, for univariate and
 multivariate series. It runs on PyTorch and has no other dependency.
 
-There are two detectors:
+<!-- --8<-- [end:intro] -->
 
-- **Online** (Adams & MacKay 2007) updates its answer after every observation.
-  Use it for streams.
-- **Offline** (Fearnhead 2006) reads the whole series at once. Use it for a
-  finished series, where it is usually more accurate.
+## ✨ Features
 
-## Install
+<!-- --8<-- [start:features] -->
+
+- **Online detection** (Adams & MacKay 2007) updates its answer after every
+  observation. Use it for streams.
+- **Offline detection** (Fearnhead 2006) reads the whole series at once. Use it
+  for a finished series, where it is usually more accurate.
+- **Streaming** in bounded memory, one observation at a time.
+- **Likelihoods** for real values, counts, and vectors.
+- **CPU, CUDA, or Apple MPS** through one `device` argument.
+- **Tested mathematics**: the closed forms are checked against `scipy` and
+  against exhaustive enumeration.
+
+<!-- --8<-- [end:features] -->
+
+## 🚀 Quick Start
+
+<!-- --8<-- [start:quickstart] -->
 
 ```bash
 pip install bayesian-changepoint
@@ -27,8 +40,6 @@ pip install bayesian-changepoint
 
 The import name is `bayesian_changepoint_detection`. You need Python 3.9 or
 later.
-
-## Example
 
 ```python
 from functools import partial
@@ -65,9 +76,9 @@ The online detector prints `tensor([ 50, 100])`, the first point of each new
 segment. The offline detector prints `tensor([49, 99])`, the last point of each
 old one.
 
-<!-- --8<-- [end:home] -->
+<!-- --8<-- [end:quickstart] -->
 
-## Documentation
+## 📖 Documentation
 
 - [Installation](https://estcarisimo.github.io/bayesian_changepoint_detection/installation/) covers CUDA wheels, the `plot` extra, and
   replacing the older `bayescd` package.
@@ -82,7 +93,7 @@ The [`examples/`](https://github.com/hildensia/bayesian_changepoint_detection/tr
 folder has scripts and notebooks. They need the `plot` extra:
 `pip install "bayesian-changepoint[plot]"`.
 
-## Contributing
+## 🤝 Contributing
 
 Read [CONTRIBUTING.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/CONTRIBUTING.md)
 for the development setup and the review process. Coding agents should also read
@@ -90,7 +101,7 @@ for the development setup and the review process. Coding agents should also read
 Report vulnerabilities as [SECURITY.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/SECURITY.md)
 describes.
 
-## Citation
+## 📝 Citation
 
 <!-- --8<-- [start:citation] -->
 
@@ -109,8 +120,11 @@ detector you used, Adams & MacKay (2007) or Fearnhead (2006).
 
 <!-- --8<-- [end:citation] -->
 
-## Credits and license
+## 🙏 Acknowledgements
 
 Johannes Kulick wrote the original NumPy implementation and owns this
-repository. Esteban Carisimo wrote the PyTorch version and maintains it. The
-code is under the [MIT License](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/LICENSE).
+repository. Esteban Carisimo wrote the PyTorch version and maintains it.
+
+## 📄 License
+
+[MIT](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/LICENSE).
