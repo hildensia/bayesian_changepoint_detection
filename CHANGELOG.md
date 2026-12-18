@@ -31,8 +31,8 @@ All notable changes to this project are documented here. The format follows
 - `benchmarks/tcpd.py` scores the offline detector by both readouts of the
   marginal probability (the table and `offline_changepoint_marginals`) and
   reports their difference per series: the same changepoints, F1 and cover on
-  31 of 31 TCPD series, probabilities within 3.2e-12, means 0.739 / 0.664 by
-  either (`benchmarks/results/2026-12-18-tcpd.json`).
+  31 of 31 TCPD series, probabilities within 3.2e-12, means over the 30
+  univariate series 0.739 / 0.664 by either (`benchmarks/results/2026-12-18-tcpd.json`).
 
 ### Fixed
 

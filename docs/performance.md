@@ -20,10 +20,10 @@ the original NumPy code, and 1.0.0 is the first PyTorch release.
 The 1.2.2 column comes from a later run, so compare it with the others only
 roughly. The offline code did not change between 1.2.0 and 1.2.2.
 
-Version 1.3.0 adds `offline_changepoint_marginals` (next section) and changes no
-code on the paths in this table, so it has no column: the Apple M1 was not
-available for the release. The same suite run with 1.3.0 on another machine
-(Intel i5-5257U, 2 threads) is in the results folder as
+Version 1.3.0 has no column: the Apple M1 was not available for the release.
+It adds `offline_changepoint_marginals` (next section) and changes nothing that
+affects the timings in this table. The same suite run on the 1.3.0 code on
+another machine (Intel i5-5257U, 2 threads) is in the results folder as
 `2026-12-18-intel-i5-5257u-cpu.json`; its times are not comparable with this
 table's.
 

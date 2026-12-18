@@ -87,8 +87,9 @@ clone has none; `git fetch --tags`).
 Result files live in [`results/`](results/). The speed table in
 [`docs/performance.md`](../docs/performance.md) comes from
 `2026-11-05-apple-m1-cpu.json` (1.2.2) and `2026-09-23-apple-m1-cpu.json` (the
-older versions); `2026-12-18-intel-i5-5257u-cpu.json` is the same suite on 1.3.0 on
-an Intel i5-5257U, a different machine, so it is not a column of that table. The
+older versions); `2026-12-18-intel-i5-5257u-cpu.json` is the same suite on the 1.3.0 code
+(`master` at 4151159 with the version bump uncommitted, hence `-dirty`) on an
+Intel i5-5257U, a different machine, so it is not a column of that table. The
 CUDA table in [`docs/devices.md`](../docs/devices.md) comes
 from `2026-11-05-titan-xp-cuda.md`.
 

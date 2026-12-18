@@ -47,7 +47,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -80,7 +80,7 @@
    "recall": 0.6666666666666666,
    "f1": 0.8,
    "correct": false,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -114,7 +114,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -148,7 +148,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -181,7 +181,7 @@
    "recall": 0.6666666666666666,
    "f1": 0.8,
    "correct": false,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -215,7 +215,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -249,7 +249,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -283,7 +283,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -317,7 +317,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -351,7 +351,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -386,7 +386,7 @@
    "recall": 1.0,
    "f1": 0.8571428571428571,
    "correct": false,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -420,7 +420,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -454,7 +454,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -488,7 +488,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -522,7 +522,7 @@
    "recall": 1.0,
    "f1": 1.0,
    "correct": true,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -635,7 +635,7 @@
    "recall": 1.0,
    "f1": 0.9176470588235294,
    "correct": false,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   },
   {
@@ -1084,7 +1084,7 @@
    "recall": 0.9949748743718593,
    "f1": 0.9406175771971497,
    "correct": false,
-   "module_file": "/home/esteban/bayesian_changepoint_detection/.claude/worktrees/offline-marginals-perf-eef3dd/bayesian_changepoint_detection/__init__.py",
+   "module_file": "bayesian_changepoint_detection/__init__.py",
    "torch_threads": 2
   }
  ]
