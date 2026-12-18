@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-18
+
 ### Added
 
 - `offline_changepoint_marginals(data, prior_function, likelihood_model)`
