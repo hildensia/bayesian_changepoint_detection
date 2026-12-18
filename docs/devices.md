@@ -118,7 +118,7 @@ series length `T`, on every device. The streaming detector does not.
 |---|---|---|---|
 | Online | `4 T²` | 0.4 GB | 10 GB |
 | Offline, at its peak | `48 T²` | 4.8 GB | 120 GB |
-| `offline_changepoint_marginals` | `4 T²` up to 8,192 points, then proportional to `T` | under 0.3 GB | under 0.3 GB |
+| `offline_changepoint_marginals` | about `5 T²` up to 8,192 points (0.31 GB there), then proportional to `T` | under 0.1 GB | under 0.1 GB |
 | Streaming with `max_run_length=K` | proportional to `K` | constant | constant |
 
 On a 12 GB GPU, the offline detector ran 16,000 points and ran out of memory at

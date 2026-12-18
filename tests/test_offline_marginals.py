@@ -240,6 +240,75 @@ def test_sum_is_the_expected_number_of_changepoints():
     assert abs(log_marginals.exp().sum().item() - expected) < 1e-9
 
 
+class _TableLikelihood(off.BaseLikelihood):
+    """Segment log-likelihoods read from a table; only ``pdf``."""
+
+    def __init__(self, table):
+        super().__init__(device="cpu")
+        self.table = table
+
+    def pdf(self, data, t, s):
+        return self.table[t, s]
+
+
+@pytest.mark.math
+@pytest.mark.parametrize("seed", range(8))
+def test_matches_enumeration_with_impossible_segments(seed):
+    # Some segments have likelihood 0, so some suffixes can have zero
+    # evidence (Q[t] = -inf). The changepoint table loses its later rows
+    # there (issue #125); the forward-backward pass must still match the
+    # enumeration, without NaN.
+    n = 7
+    rng = np.random.default_rng(seed)
+    table = {
+        (a, b): (float("-inf") if rng.random() < 0.25 else float(-rng.random() * 3))
+        for a in range(n)
+        for b in range(a + 1, n + 1)
+    }
+    table[0, n] = -1.0  # the unsplit series is possible: nonzero evidence
+    table[n - 2, n - 1] = table[n - 2, n] = float("-inf")
+    table[n - 1, n] = float("-inf")  # Q[n-1] = -inf
+    mass = _masses(n)["geometric"]
+    expected = brute_force_marginals(n, lambda a, b: table[a, b], mass)
+    log_marginals = offline_changepoint_marginals(
+        torch.zeros(n, dtype=torch.float64), _log_prior(mass), _TableLikelihood(table)
+    )
+    assert not bool(torch.isnan(log_marginals).any())
+    np.testing.assert_allclose(
+        log_marginals.exp().numpy(), expected, rtol=1e-9, atol=1e-12
+    )
+
+
+@pytest.mark.behavior
+def test_zero_evidence_gives_no_changepoint_anywhere():
+    n = 5
+    table = {(a, b): float("-inf") for a in range(n) for b in range(a + 1, n + 1)}
+    log_marginals = offline_changepoint_marginals(
+        torch.zeros(n, dtype=torch.float64),
+        partial(geometric_prior, p=0.3),
+        _TableLikelihood(table),
+    )
+    assert bool(torch.isneginf(log_marginals).all())
+
+
+@pytest.mark.behavior
+def test_gradients_flow_and_match_the_table():
+    # The detector is differentiable in the data; so is this function, and
+    # the gradient of the same scalar is the same.
+    n = 40
+    prior = partial(const_prior, p=1 / (n + 1))
+    data = _steps(n).requires_grad_(True)
+    log_marginals = offline_changepoint_marginals(data, prior, off.StudentT())
+    (from_marginals,) = torch.autograd.grad(log_marginals.exp().sum(), data)
+    _, _, Pcp = offline_changepoint_detection(data, prior, off.StudentT())
+    (from_table,) = torch.autograd.grad(torch.exp(Pcp).sum(), data)
+    assert bool(torch.isfinite(from_marginals).all())
+    assert from_marginals.abs().max() > 0
+    assert torch.allclose(from_marginals, from_table, rtol=1e-7, atol=1e-10)
+    plain = offline_changepoint_marginals(data.detach(), prior, off.StudentT())
+    assert torch.allclose(log_marginals.detach(), plain, rtol=0.0, atol=1e-12)
+
+
 # --------------------------------------------------------------------------
 # behavior: relation to offline_changepoint_detection, contract, edge cases
 # --------------------------------------------------------------------------
@@ -445,16 +514,32 @@ def test_impossible_lengths_give_exact_zeros():
 
 @pytest.mark.behavior
 def test_stays_finite_where_the_table_underflows():
-    # Far from the single huge change the marginal is tiny; the log value is
-    # still a finite number, and where exp(Pcp) is representable they agree.
+    # A prior that makes every changepoint cost exp(-800): the one huge
+    # change is still certain, and a second changepoint away from it has
+    # probability near exp(-800), below the smallest positive float64. The
+    # table's column sums are 0 there; the log marginal is a finite number.
     n = 200
     gen = torch.Generator().manual_seed(2)
     data = torch.randn(n, generator=gen, dtype=torch.float64) * 0.01
     data[n // 2 :] += 1e6
-    prior = partial(geometric_prior, p=1e-3)
+
+    def prior(length):
+        return -800.0
+
     log_marginals = offline_changepoint_marginals(data, prior, off.StudentT())
+    _, _, Pcp = offline_changepoint_detection(data, prior, off.StudentT())
+    from_table = torch.exp(Pcp).sum(0)
     assert bool(torch.isfinite(log_marginals).all())
-    assert log_marginals.exp()[n // 2 - 1] > 0.99
+    change = n // 2 - 1
+    assert abs(log_marginals.exp()[change].item() - 1.0) < 1e-12
+    assert abs(from_table[change].item() - 1.0) < 1e-12
+    underflowed = from_table == 0  # all but the indices next to the change
+    assert int(underflowed.sum()) > 150
+    assert log_marginals[underflowed].max() < -745.0
+    # In log space the table still has them, and they agree.
+    assert torch.allclose(
+        log_marginals, torch.logsumexp(Pcp, dim=0), rtol=0.0, atol=1e-8
+    )
 
 
 @pytest.mark.behavior
@@ -590,6 +675,7 @@ def _benchmark_module(name):
     import sys
 
     folder = os.path.join(os.path.dirname(__file__), os.pardir, "benchmarks")
+    path, modules = list(sys.path), set(sys.modules)
     sys.path.insert(0, folder)  # tcpd.py imports its siblings by bare name
     try:
         spec = importlib.util.spec_from_file_location(
@@ -598,7 +684,14 @@ def _benchmark_module(name):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     finally:
-        sys.path.remove(folder)
+        # tcpd.py also inserts its folder and imports ``metrics`` and
+        # ``workloads`` as top-level modules; leave no trace of either.
+        sys.path[:] = path
+        for added in set(sys.modules) - modules:
+            if getattr(sys.modules[added], "__file__", None) and os.path.dirname(
+                os.path.abspath(sys.modules[added].__file__)
+            ) == os.path.abspath(folder):
+                del sys.modules[added]
     return module
 
 

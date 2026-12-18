@@ -22,7 +22,7 @@ All notable changes to this project are documented here. The format follows
   i5-5257U, 2 threads) it takes 0.46 s against 5.3 s (median; 0.44 to 0.57 s
   against 4.1 to 7.1 s, so the time no longer depends on the data) and 13 MB
   against 103 MB; at 5,760 points 3.1 to 3.6 s against 109 to 204 s and 149 MB
-  against 1.5 GB. Memory is `4 T²` bytes up to 8,192 points and proportional
+  against 1.5 GB. Memory is about `5 T²` bytes up to 8,192 points and proportional
   to `T` beyond: a 23,770-point series, which `offline_changepoint_detection`
   would need 26 GB for, ran in 97 s within 10 MB. The outputs of
   `offline_changepoint_detection` are unchanged.

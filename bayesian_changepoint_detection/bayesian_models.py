@@ -20,7 +20,8 @@ from .online_likelihoods import BaseLikelihood as OnlineLikelihood
 _NEGLIGIBLE_LOG_MASS = -1000.0
 
 # offline_changepoint_marginals keeps the segment likelihoods between its two
-# passes while they fit in this many bytes (4 T^2: up to T = 8192), and
+# passes while they fit in this many bytes (4 T^2: up to T = 8192, where the
+# measured peak, temporaries included, is about 310 MB), and
 # evaluates them twice beyond.
 _MARGINALS_CACHE_BYTES = 2**28
 
@@ -349,8 +350,8 @@ def offline_changepoint_marginals(
     ``offline_changepoint_detection``. It is computed by one backward and one
     forward pass over the segments, in O(T^2) time, without the ``[T, T]``
     tables ``P`` and ``Pcp``: the running time does not depend on how many
-    changepoints the data hold, and the memory is ``4 T^2`` bytes up to
-    ``T = 8192`` (256 MB) and O(T) beyond, against ``48 T^2`` for
+    changepoints the data hold, and the memory is about ``5 T^2`` bytes up to
+    ``T = 8192`` (310 MB there) and O(T) beyond, against ``48 T^2`` for
     ``offline_changepoint_detection``.
 
     Parameters
@@ -375,7 +376,8 @@ def offline_changepoint_marginals(
         ``data[t + 1]``: ``data[t]`` is the last observation of a segment
         and ``data[t + 1]`` the first of the next. This is the index
         convention of the columns of ``Pcp``. Each probability is in
-        ``[0, 1]``; their sum is the posterior expected number of
+        ``[0, 1]`` up to rounding (a log value can exceed 0 by about 1e-13
+        when the probability is 1); their sum is the posterior expected number of
         changepoints.
 
     Examples
@@ -429,7 +431,13 @@ def offline_changepoint_marginals(
 
         exp(log_marginals) == exp(Pcp).sum(0)
 
-    up to rounding (about ``1e-12`` in practice). ``Pcp`` has a row for every
+    up to rounding (about ``1e-12`` in practice), whenever every ``Q[t]`` is
+    finite, which holds for the built-in likelihoods. If a likelihood gives
+    some segments probability 0 so that a suffix ``data[t:]`` has zero
+    evidence, the rows of ``Pcp`` after the first are lost to a
+    ``-inf - (-inf)`` (issue #125) and the table's column sums are too
+    small; this function has no such division and stays equal to the
+    enumeration of all segmentations. ``Pcp`` has a row for every
     possible rank (``T - 1`` of them) and leaves out only rows whose total
     mass is below ``exp(-1000)``, so its column sum is not capped at a number
     of changepoints: both are the full posterior marginal. In log space the
@@ -443,7 +451,7 @@ def offline_changepoint_marginals(
     ``[T, T]`` table is needed. Up to ``T = 8192`` the backward pass keeps
     its rows for the forward pass; for a longer series the forward pass
     evaluates the likelihood a second time instead, which gives the same
-    values, takes about 1.7 times as long and needs O(T) memory.
+    values, takes 1.4 to 1.7 times as long and needs O(T) memory.
 
     ``offline_changepoint_detection`` remains the function to use for the
     evidence ``Q``, the segment table ``P`` (``segment_statistics`` needs
@@ -460,9 +468,6 @@ def offline_changepoint_marginals(
 
     data = _validate_data(data, likelihood_model)
     n = data.shape[0]  # First dimension is time
-    if n == 1:
-        return torch.empty(0, device=device, dtype=dtype)
-
     # As in offline_changepoint_detection: sufficient statistics once per
     # dataset, on the device the recursion runs on.
     if hasattr(likelihood_model, "device"):
@@ -472,6 +477,8 @@ def offline_changepoint_marginals(
         setup(data)
 
     g, log_one_minus_G = _log_length_prior(prior_function, n, device)
+    if n == 1:  # no position for a changepoint
+        return torch.empty(0, device=device, dtype=dtype)
 
     def prior_times_likelihood(t: int) -> tuple[torch.Tensor, torch.Tensor]:
         # row[j] = log p(data[t:t+1+j]) for j = 0 .. n-1-t. Returns
@@ -510,8 +517,12 @@ def offline_changepoint_marginals(
         kept[a] = None
         if a > 0:
             terms = terms + F[a - 1]
-        tail = F[a:]
-        torch.logaddexp(tail, terms, out=tail)
+        if terms.requires_grad:
+            # autograd: no in-place update of values the graph still needs
+            F = torch.cat([F[:a], torch.logaddexp(F[a:], terms)])
+        else:
+            tail = F[a:]
+            torch.logaddexp(tail, terms, out=tail)
 
     return _nan_to_neg_inf(F + Q[1:] - Q[0])
 
