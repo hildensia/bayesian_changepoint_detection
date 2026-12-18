@@ -1,11 +1,11 @@
 {
  "environment": {
-  "date": "2026-12-18T18:02:19+00:00",
+  "date": "2026-12-18T18:39:06+00:00",
   "platform": "Linux-7.3.6-17-omarchy-x86_64-with-glibc2.44",
   "python": "3.15.2",
   "torch": "2.15.0+cpu",
   "library": "1.2.2",
-  "library_commit": "v1.2.2-5-g6e9986d-dirty",
+  "library_commit": "v1.2.2-7-gba2d5b9",
   "tcpd_commit": "e8f19a3635e3b7f1a8aff59ce7f4d9bea17525c0",
   "oracle": false
  },
@@ -211,8 +211,8 @@
    "offline_readouts": {
     "max_abs_diff": 3.1532554345403696e-12,
     "same_changepoints": true,
-    "seconds_table": 0.8123335499549285,
-    "seconds_marginals": 0.2898896720726043
+    "seconds_table": 0.4348795749247074,
+    "seconds_marginals": 0.1480654280167073
    }
   },
   "brent_spot": {
@@ -293,8 +293,8 @@
    "offline_readouts": {
     "max_abs_diff": 5.0737192225369654e-14,
     "same_changepoints": true,
-    "seconds_table": 0.8976872570347041,
-    "seconds_marginals": 0.2532762229675427
+    "seconds_table": 0.28545445995405316,
+    "seconds_marginals": 0.12161218002438545
    }
   },
   "businv": {
@@ -376,8 +376,8 @@
    "offline_readouts": {
     "max_abs_diff": 4.73232564246473e-15,
     "same_changepoints": true,
-    "seconds_table": 0.3154712859541178,
-    "seconds_marginals": 0.16214041993953288
+    "seconds_table": 0.13279202801641077,
+    "seconds_marginals": 0.07832283608149737
    }
   },
   "centralia": {
@@ -433,8 +433,8 @@
    "offline_readouts": {
     "max_abs_diff": 5.273559366969494e-16,
     "same_changepoints": true,
-    "seconds_table": 0.00750952900853008,
-    "seconds_marginals": 0.006941288942471147
+    "seconds_table": 0.004732185043394566,
+    "seconds_marginals": 0.0034944229992106557
    }
   },
   "children_per_woman": {
@@ -503,8 +503,8 @@
    "offline_readouts": {
     "max_abs_diff": 6.494804694057166e-15,
     "same_changepoints": true,
-    "seconds_table": 0.30117482494097203,
-    "seconds_marginals": 0.1361114999745041
+    "seconds_table": 0.11356113292276859,
+    "seconds_marginals": 0.07006010506302118
    }
   },
   "co2_canada": {
@@ -570,8 +570,8 @@
    "offline_readouts": {
     "max_abs_diff": 6.5503158452884236e-15,
     "same_changepoints": true,
-    "seconds_table": 0.1771756859961897,
-    "seconds_marginals": 0.11141593602951616
+    "seconds_table": 0.07486585399601609,
+    "seconds_marginals": 0.04882761603221297
    }
   },
   "construction": {
@@ -648,8 +648,8 @@
    "offline_readouts": {
     "max_abs_diff": 5.750955267558311e-14,
     "same_changepoints": true,
-    "seconds_table": 0.4471682470757514,
-    "seconds_marginals": 0.15288811607751995
+    "seconds_table": 0.1283000799594447,
+    "seconds_marginals": 0.0745640090899542
    }
   },
   "debt_ireland": {
@@ -706,8 +706,8 @@
    "offline_readouts": {
     "max_abs_diff": 2.1649348980190553e-15,
     "same_changepoints": true,
-    "seconds_table": 0.012044427916407585,
-    "seconds_marginals": 0.013046883046627045
+    "seconds_table": 0.006603403016924858,
+    "seconds_marginals": 0.00479284196626395
    }
   },
   "gdp_argentina": {
@@ -768,8 +768,8 @@
    "offline_readouts": {
     "max_abs_diff": 4.884981308350689e-15,
     "same_changepoints": true,
-    "seconds_table": 0.041655460954643786,
-    "seconds_marginals": 0.029988858965225518
+    "seconds_table": 0.018110401928424835,
+    "seconds_marginals": 0.012968811090104282
    }
   },
   "gdp_croatia": {
@@ -826,8 +826,8 @@
    "offline_readouts": {
     "max_abs_diff": 1.887379141862766e-15,
     "same_changepoints": true,
-    "seconds_table": 0.018078408902511,
-    "seconds_marginals": 0.012236659997142851
+    "seconds_table": 0.007453470956534147,
+    "seconds_marginals": 0.00541827199049294
    }
   },
   "gdp_iran": {
@@ -888,8 +888,8 @@
    "offline_readouts": {
     "max_abs_diff": 9.880984919163893e-15,
     "same_changepoints": true,
-    "seconds_table": 0.033954701968468726,
-    "seconds_marginals": 0.032186623895540833
+    "seconds_table": 0.024518997059203684,
+    "seconds_marginals": 0.012826954014599323
    }
   },
   "gdp_japan": {
@@ -951,8 +951,8 @@
    "offline_readouts": {
     "max_abs_diff": 2.7755575615628914e-15,
     "same_changepoints": true,
-    "seconds_table": 0.06548990192823112,
-    "seconds_marginals": 0.04610054497607052
+    "seconds_table": 0.017830012016929686,
+    "seconds_marginals": 0.012954511097632349
    }
   },
   "global_co2": {
@@ -1021,8 +1021,8 @@
    "offline_readouts": {
     "max_abs_diff": 1.1102230246251565e-15,
     "same_changepoints": true,
-    "seconds_table": 0.1187503719702363,
-    "seconds_marginals": 0.05489363300148398
+    "seconds_table": 0.03331568301655352,
+    "seconds_marginals": 0.02291987498756498
    }
   },
   "homeruns": {
@@ -1084,8 +1084,8 @@
    "offline_readouts": {
     "max_abs_diff": 6.494804694057166e-15,
     "same_changepoints": true,
-    "seconds_table": 0.12113588501233608,
-    "seconds_marginals": 0.07298290403559804
+    "seconds_table": 0.038290219963528216,
+    "seconds_marginals": 0.027415530988946557
    }
   },
   "jfk_passengers": {
@@ -1163,8 +1163,8 @@
    "offline_readouts": {
     "max_abs_diff": 1.2828627049543684e-13,
     "same_changepoints": true,
-    "seconds_table": 0.5863486879970878,
-    "seconds_marginals": 0.2213376440340653
+    "seconds_table": 0.25573351501952857,
+    "seconds_marginals": 0.12017670494969934
    }
   },
   "lga_passengers": {
@@ -1249,8 +1249,8 @@
    "offline_readouts": {
     "max_abs_diff": 4.1822101337629647e-13,
     "same_changepoints": true,
-    "seconds_table": 0.5064385089790449,
-    "seconds_marginals": 0.23618424800224602
+    "seconds_table": 0.2740108330035582,
+    "seconds_marginals": 0.11443815391976386
    }
   },
   "nile": {
@@ -1310,8 +1310,8 @@
    "offline_readouts": {
     "max_abs_diff": 2.098321516541546e-14,
     "same_changepoints": true,
-    "seconds_table": 0.06500953703653067,
-    "seconds_marginals": 0.05276552599389106
+    "seconds_table": 0.0318375900387764,
+    "seconds_marginals": 0.022151778917759657
    }
   },
   "ozone": {
@@ -1372,8 +1372,8 @@
    "offline_readouts": {
     "max_abs_diff": 1.0103029524088925e-14,
     "same_changepoints": true,
-    "seconds_table": 0.03568950202316046,
-    "seconds_marginals": 0.025436954922042787
+    "seconds_table": 0.016618943074718118,
+    "seconds_marginals": 0.011895040981471539
    }
   },
   "quality_control_1": {
@@ -1439,8 +1439,8 @@
    "offline_readouts": {
     "max_abs_diff": 1.2156942119645464e-14,
     "same_changepoints": true,
-    "seconds_table": 0.339939616038464,
-    "seconds_marginals": 0.15822317893616855
+    "seconds_table": 0.12823165906593204,
+    "seconds_marginals": 0.07311532099265605
    }
   },
   "quality_control_2": {
@@ -1496,8 +1496,8 @@
    "offline_readouts": {
     "max_abs_diff": 4.9682480351975755e-14,
     "same_changepoints": true,
-    "seconds_table": 0.24538207310251892,
-    "seconds_marginals": 0.1256085120839998
+    "seconds_table": 0.1181092030601576,
+    "seconds_marginals": 0.06573640601709485
    }
   },
   "quality_control_3": {
@@ -1561,8 +1561,8 @@
    "offline_readouts": {
     "max_abs_diff": 5.842548667089886e-14,
     "same_changepoints": true,
-    "seconds_table": 0.546779099968262,
-    "seconds_marginals": 0.19198130699805915
+    "seconds_table": 0.1608904639724642,
+    "seconds_marginals": 0.09377454000059515
    }
   },
   "quality_control_4": {
@@ -1640,8 +1640,8 @@
    "offline_readouts": {
     "max_abs_diff": 6.7390537594747e-14,
     "same_changepoints": true,
-    "seconds_table": 0.6784025359665975,
-    "seconds_marginals": 0.2539807690773159
+    "seconds_table": 0.3011698800837621,
+    "seconds_marginals": 0.1225318310316652
    }
   },
   "quality_control_5": {
@@ -1695,8 +1695,8 @@
    "offline_readouts": {
     "max_abs_diff": 2.0573820425084932e-14,
     "same_changepoints": true,
-    "seconds_table": 0.3337904140353203,
-    "seconds_marginals": 0.1554132830351591
+    "seconds_table": 0.1435104130068794,
+    "seconds_marginals": 0.07626083900686353
    }
   },
   "rail_lines": {
@@ -1756,8 +1756,8 @@
    "offline_readouts": {
     "max_abs_diff": 5.773159728050814e-15,
     "same_changepoints": true,
-    "seconds_table": 0.02123184292577207,
-    "seconds_marginals": 0.015441272058524191
+    "seconds_table": 0.011358021991327405,
+    "seconds_marginals": 0.008219470968469977
    }
   },
   "run_log": {
@@ -1849,8 +1849,8 @@
    "offline_readouts": {
     "max_abs_diff": 1.262323578998803e-13,
     "same_changepoints": true,
-    "seconds_table": 0.7385929030133411,
-    "seconds_marginals": 0.5076411289628595
+    "seconds_table": 0.3126036920584738,
+    "seconds_marginals": 0.25981512397993356
    }
   },
   "seatbelts": {
@@ -1913,8 +1913,8 @@
    "offline_readouts": {
     "max_abs_diff": 7.133182933216631e-14,
     "same_changepoints": true,
-    "seconds_table": 0.11340414197184145,
-    "seconds_marginals": 0.07746625307481736
+    "seconds_table": 0.06972984096501023,
+    "seconds_marginals": 0.04360450303647667
    }
   },
   "shanghai_license": {
@@ -1981,8 +1981,8 @@
    "offline_readouts": {
     "max_abs_diff": 3.2612801348363973e-15,
     "same_changepoints": true,
-    "seconds_table": 0.17111952393315732,
-    "seconds_marginals": 0.12359565601218492
+    "seconds_table": 0.07213495299220085,
+    "seconds_marginals": 0.047223692992702127
    }
   },
   "uk_coal_employ": {
@@ -2084,8 +2084,8 @@
    "offline_readouts": {
     "max_abs_diff": 1.459943277382081e-14,
     "same_changepoints": true,
-    "seconds_table": 0.15512459201272577,
-    "seconds_marginals": 0.07694199890829623
+    "seconds_table": 0.0765693379798904,
+    "seconds_marginals": 0.04850995191372931
    }
   },
   "us_population": {
@@ -2567,8 +2567,8 @@
    "offline_readouts": {
     "max_abs_diff": 5.974387651264124e-15,
     "same_changepoints": true,
-    "seconds_table": 1.844154225080274,
-    "seconds_marginals": 0.47236004809383303
+    "seconds_table": 0.7055930810747668,
+    "seconds_marginals": 0.21188205503858626
    }
   },
   "usd_isk": {
@@ -2641,8 +2641,8 @@
    "offline_readouts": {
     "max_abs_diff": 8.43769498715119e-15,
     "same_changepoints": true,
-    "seconds_table": 0.174535060999915,
-    "seconds_marginals": 0.11655232706107199
+    "seconds_table": 0.08926457702182233,
+    "seconds_marginals": 0.05696386797353625
    }
   },
   "well_log": {
@@ -2768,8 +2768,8 @@
    "offline_readouts": {
     "max_abs_diff": 4.3931525084417444e-13,
     "same_changepoints": true,
-    "seconds_table": 2.1596822349820286,
-    "seconds_marginals": 0.44764377700630575
+    "seconds_table": 0.5344285380560905,
+    "seconds_marginals": 0.17283751000650227
    }
   }
  }

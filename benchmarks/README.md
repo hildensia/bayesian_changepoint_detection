@@ -150,8 +150,8 @@ the report lists them per series so that a difference would show. In
 of the table plus the 2-D `run_log`, with `MultivariateT`): the probabilities
 differ by at most 3.2e-12, the changepoints are the same on 31 of 31, and so
 are F1 and cover on every series. The offline pass over the 31 series took
-12.1 s by the table and 4.6 s by the marginals (Intel i5-5257U, one run, on a
-busy machine); the series are short (15 to 816 points), where the table costs
+4.6 s by the table and 2.2 s by the marginals (Intel i5-5257U, one run); the
+series are short (15 to 816 points), where the table costs
 least.
 
 The oracle rows use the best setting per series and metric, chosen on the
