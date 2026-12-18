@@ -117,6 +117,25 @@ print(torch.where(probs > 0.5)[0])  # tensor([49, 99])
 The sum over `j` gives the probability of any changepoint at `t`. `Q` and `P` are
 intermediate tables, which the [API reference](api/detectors.md) describes.
 
+### Only the probability at each position
+
+If `probs` is all you need, `offline_changepoint_marginals` returns its log
+directly. It is the same posterior, computed without the tables `P` and
+`log_probs`: memory grows with `T` instead of `T²`, and the time no longer
+depends on how many changes the data hold (see [Performance](performance.md)).
+
+```python
+from bayesian_changepoint_detection import offline_changepoint_marginals
+
+log_marginals = offline_changepoint_marginals(data, prior, offline_likelihoods.StudentT())
+
+print(torch.where(log_marginals.exp() > 0.5)[0])  # tensor([49, 99])
+print(torch.allclose(log_marginals.exp(), probs, atol=1e-9))  # True
+```
+
+Use `offline_changepoint_detection` when you need `Q`, `P`, or the position of
+changepoint number `j`.
+
 ## Index conventions
 
 The detectors report the same change one index apart:

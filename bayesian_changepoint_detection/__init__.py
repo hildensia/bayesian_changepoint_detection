@@ -26,6 +26,7 @@ from .bayesian_models import (
     compute_run_length_posterior,
     get_map_changepoints,
     offline_changepoint_detection,
+    offline_changepoint_marginals,
     online_changepoint_detection,
     viterbi_changepoints,
 )
@@ -43,6 +44,7 @@ __all__ = [
     "get_device_info",
     "online_changepoint_detection",
     "offline_changepoint_detection",
+    "offline_changepoint_marginals",
     "changepoint_probabilities",
     "get_map_changepoints",
     "compute_run_length_posterior",

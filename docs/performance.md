@@ -20,6 +20,24 @@ the original NumPy code, and 1.0.0 is the first PyTorch release.
 The 1.2.2 column comes from a later run, so compare it with the others only
 roughly. The offline code did not change between 1.2.0 and 1.2.2.
 
+### Offline, probability at each position only
+
+`offline_changepoint_marginals` returns what `torch.exp(Pcp).sum(0)` gives,
+without the changepoint table. Measured on an Intel i5-5257U with 2 threads and
+PyTorch 2.15, `StudentT` and `const_prior(p=1 / (T + 1))`:
+
+| Series | `offline_changepoint_detection` | `offline_changepoint_marginals` |
+|---|---|---|
+| 20 real series of 1,440 points, median | 5.3 s, 103 MB | 0.46 s, 13 MB |
+| The same, fastest to slowest | 4.1 to 7.1 s | 0.44 to 0.57 s |
+| Synthetic, 2,880 points | 15 to 36 s, 389 MB | 1.2 s, 41 MB |
+| Synthetic, 5,760 points | 109 to 204 s, 1.5 GB | 3.1 to 3.6 s, 149 MB |
+| Real series of 23,770 points | not run (26 GB) | 97 s, 10 MB |
+
+The real series are round-trip times, the minimum per 15 minutes, standardized.
+The two functions agree to 1.4e-11 on them. The table's time depends on the
+data, because the number of rows of `Pcp` does. The marginals' time does not.
+
 The time of both detectors grows with the square of the series length. With
 `max_run_length`, the streaming detector takes constant time per observation,
 144 µs here. [Devices](devices.md) covers GPUs and memory.

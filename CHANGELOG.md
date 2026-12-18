@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `offline_changepoint_marginals(data, prior_function, likelihood_model)`
+  returns the log posterior probability of a changepoint at each index, the
+  quantity `torch.exp(Pcp).sum(0)` reads off the table of
+  `offline_changepoint_detection`, without building the `[T, T]` tables `P`
+  and `Pcp`. Same model and same posterior (Fearnhead 2006): one backward
+  pass for `Q` (eq. 2) and one forward pass over the segments, in log space
+  and float64; the derivation is in the docstring. Proven against an
+  enumeration of all segmentations with independently computed segment
+  likelihoods, for every offline likelihood and three priors
+  (`tests/test_offline_marginals.py`); it agrees with `exp(Pcp).sum(0)` to
+  1.4e-11 on twenty real 1,440-point series. On those series (Intel
+  i5-5257U, 2 threads) it takes 0.46 s against 5.3 s (median; 0.44 to 0.57 s
+  against 4.1 to 7.1 s, so the time no longer depends on the data) and 13 MB
+  against 103 MB; at 5,760 points 3.1 to 3.6 s against 109 to 204 s and 149 MB
+  against 1.5 GB. Memory is `4 T²` bytes up to 8,192 points and proportional
+  to `T` beyond: a 23,770-point series, which `offline_changepoint_detection`
+  would need 26 GB for, ran in 97 s within 10 MB. The outputs of
+  `offline_changepoint_detection` are unchanged.
+
 ### Fixed
 
 Found on the first run of the library on a CUDA GPU (TITAN Xp, torch
