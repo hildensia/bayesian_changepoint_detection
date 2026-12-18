@@ -582,3 +582,49 @@ def test_follows_an_mps_likelihood_back_to_the_cpu():
         )
     assert result.device.type == "cpu"
     assert likelihood.device.type == "cpu"
+
+
+def _benchmark_module(name):
+    import importlib.util
+    import os
+    import sys
+
+    folder = os.path.join(os.path.dirname(__file__), os.pardir, "benchmarks")
+    sys.path.insert(0, folder)  # tcpd.py imports its siblings by bare name
+    try:
+        spec = importlib.util.spec_from_file_location(
+            f"benchmark_{name}", os.path.join(folder, f"{name}.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(folder)
+    return module
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("n_obs, dims", [(200, 1), (400, 1), (160, 2), (120, 5)])
+def test_tcpd_benchmark_detections_are_the_same_by_both_readouts(n_obs, dims):
+    # benchmarks/tcpd.py scores the offline detector twice, reading the
+    # marginal probability from the changepoint table and from
+    # offline_changepoint_marginals. On the benchmark's own synthetic series
+    # (no download) the two readouts must report the same changepoints, at
+    # the benchmark's threshold and at lower ones.
+    tcpd = _benchmark_module("tcpd")
+    workloads = _benchmark_module("workloads")
+    data, _ = workloads.make_data(n_obs, dims=dims, seed=3)
+    data = np.asarray(data, dtype=np.float64).reshape(n_obs, dims)
+    data = (data - data.mean(axis=0)) / data.std(axis=0, ddof=1)  # as load_tcpd
+
+    table, _ = tcpd.offline_probabilities(data, "table")
+    marginals, _ = tcpd.offline_probabilities(data, "marginals")
+    assert np.abs(table - marginals).max() < 1e-9
+    for threshold in (0.5, 0.25, 0.05):
+        assert workloads.offline_starts(table, threshold) == workloads.offline_starts(
+            marginals, threshold
+        )
+    detected = tcpd.offline_cps(data, "marginals")
+    assert detected == tcpd.offline_cps(data, "table")
+    assert detected  # the comparison is not between two empty lists
+    with pytest.raises(ValueError, match="unknown readout"):
+        tcpd.offline_probabilities(data, "other")

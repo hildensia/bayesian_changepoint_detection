@@ -26,6 +26,11 @@ All notable changes to this project are documented here. The format follows
   to `T` beyond: a 23,770-point series, which `offline_changepoint_detection`
   would need 26 GB for, ran in 97 s within 10 MB. The outputs of
   `offline_changepoint_detection` are unchanged.
+- `benchmarks/tcpd.py` scores the offline detector by both readouts of the
+  marginal probability (the table and `offline_changepoint_marginals`) and
+  reports their difference per series: the same changepoints, F1 and cover on
+  31 of 31 TCPD series, probabilities within 3.2e-12, means 0.739 / 0.664 by
+  either (`benchmarks/results/2026-12-18-tcpd.json`).
 
 ### Fixed
 

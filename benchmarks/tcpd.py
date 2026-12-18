@@ -36,7 +36,12 @@ licenses. Protocol, following TCPDBench:
 - ``offline, default``: ``offline_likelihoods.StudentT()`` and
   ``const_prior(1 / (n + 1))``; changepoints are the peaks of the runs where
   the marginal changepoint probability exceeds 0.5 (not part of TCPDBench,
-  which has no Fearnhead-style offline method);
+  which has no Fearnhead-style offline method). The probability is read
+  twice, from the changepoint table (``exp(Pcp).sum(0)`` of
+  ``offline_changepoint_detection``) and from
+  ``offline_changepoint_marginals``, and each readout is scored; the report
+  lists, per series, their largest difference, whether the detections are
+  the same and the time of each call;
 - ``zero``: no changepoints, TCPDBench's baseline;
 - multivariate series use ``MultivariateT(dims=d)`` with its default prior
   (the oracle varies only the hazard for them: alpha, beta and kappa are
@@ -54,6 +59,7 @@ import json
 import os
 import platform
 import sys
+import time
 import urllib.request
 from functools import partial
 from itertools import product
@@ -176,16 +182,41 @@ def viterbi_cps(data, lam=100, alpha=1.0, beta=1.0, kappa=1.0):
     return [int(c) for c in changepoints]
 
 
-def offline_cps(data):
+def _offline_model(data):
     n_obs, dims = data.shape
     x = torch.as_tensor(data if dims > 1 else data[:, 0])
     if dims == 1:
         likelihood = offline_likelihoods.StudentT(device="cpu")
     else:
         likelihood = offline_likelihoods.MultivariateT(dims=dims, device="cpu")
-    prior = partial(bcd.const_prior, p=1.0 / (n_obs + 1))
-    _, _, Pcp = bcd.offline_changepoint_detection(x, prior, likelihood, device="cpu")
-    return offline_starts(torch.exp(Pcp).sum(0).numpy())
+    return x, partial(bcd.const_prior, p=1.0 / (n_obs + 1)), likelihood
+
+
+def offline_probabilities(data, readout="table"):
+    """Marginal changepoint probability at each index and the seconds taken.
+
+    ``readout="table"``: ``exp(Pcp).sum(0)`` of
+    ``offline_changepoint_detection``; ``"marginals"``:
+    ``offline_changepoint_marginals``. The same posterior quantity.
+    """
+    x, prior, likelihood = _offline_model(data)
+    start = time.perf_counter()
+    if readout == "table":
+        _, _, Pcp = bcd.offline_changepoint_detection(
+            x, prior, likelihood, device="cpu"
+        )
+        probs = torch.exp(Pcp).sum(0)
+    elif readout == "marginals":
+        probs = bcd.offline_changepoint_marginals(
+            x, prior, likelihood, device="cpu"
+        ).exp()
+    else:
+        raise ValueError(f"unknown readout {readout!r}")
+    return probs.numpy(), time.perf_counter() - start
+
+
+def offline_cps(data, readout="table"):
+    return offline_starts(offline_probabilities(data, readout)[0])
 
 
 def _scores(annotations, cps, n_obs):
@@ -226,7 +257,19 @@ def run(oracle):
         entry["zero"] = _scores(annotations, [], n_obs)
         entry["online_default"] = _scores(annotations, online_cps(data), n_obs)
         entry["viterbi_default"] = _scores(annotations, viterbi_cps(data), n_obs)
-        entry["offline_default"] = _scores(annotations, offline_cps(data), n_obs)
+        table, seconds_table = offline_probabilities(data, "table")
+        marginals, seconds_marginals = offline_probabilities(data, "marginals")
+        entry["offline_default"] = _scores(annotations, offline_starts(table), n_obs)
+        entry["offline_marginals_default"] = _scores(
+            annotations, offline_starts(marginals), n_obs
+        )
+        entry["offline_readouts"] = {
+            "max_abs_diff": float(np.abs(table - marginals).max()),
+            "same_changepoints": entry["offline_default"]["cps"]
+            == entry["offline_marginals_default"]["cps"],
+            "seconds_table": seconds_table,
+            "seconds_marginals": seconds_marginals,
+        }
         if oracle:
             best_f1 = best_cover = None
             settings = (
@@ -327,6 +370,14 @@ def markdown(report):
         ),
         ("this library, offline, default", lambda e, m: e["offline_default"][m]),
     ]
+    has_marginals = all("offline_marginals_default" in rows[n] for n in common)
+    if has_marginals:  # result files from before the function existed lack it
+        columns.append(
+            (
+                "this library, offline, default, read by offline_changepoint_marginals",
+                lambda e, m: e["offline_marginals_default"][m],
+            )
+        )
     if report["environment"]["oracle"]:
         columns += [
             (
@@ -349,6 +400,44 @@ def markdown(report):
         f1, _ = _mean([get(rows[n], "f1") for n in common])
         cover, _ = _mean([get(rows[n], "cover") for n in common])
         lines.append(f"| {label} | {f1:.3f} | {cover:.3f} |")
+    scored = [n for n, e in rows.items() if "offline_readouts" in e]
+    if scored:
+        lines += [
+            "",
+            "Offline, the two readouts of the marginal changepoint probability "
+            "on every series run (table: exp(Pcp).sum(0); marginals: "
+            "offline_changepoint_marginals).",
+            "",
+            "| series | n | d | max abs difference | same changepoints "
+            "| F1 table / marginals | cover table / marginals "
+            "| seconds table / marginals |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for name in scored:
+            e = rows[name]
+            r, t, m = (
+                e["offline_readouts"],
+                e["offline_default"],
+                e["offline_marginals_default"],
+            )
+            lines.append(
+                f"| {name} | {e['n_obs']} | {e['n_dim']} | {r['max_abs_diff']:.1e} "
+                f"| {'yes' if r['same_changepoints'] else 'NO'} "
+                f"| {t['f1']:.3f} / {m['f1']:.3f} | {t['cover']:.3f} / {m['cover']:.3f} "
+                f"| {r['seconds_table']:.3f} / {r['seconds_marginals']:.3f} |"
+            )
+        same = sum(rows[n]["offline_readouts"]["same_changepoints"] for n in scored)
+        worst = max(rows[n]["offline_readouts"]["max_abs_diff"] for n in scored)
+        total_table = sum(rows[n]["offline_readouts"]["seconds_table"] for n in scored)
+        total_marginals = sum(
+            rows[n]["offline_readouts"]["seconds_marginals"] for n in scored
+        )
+        lines += [
+            "",
+            f"Same changepoints on {same} of {len(scored)} series; largest "
+            f"difference {worst:.1e}; offline pass {total_table:.2f} s by the "
+            f"table, {total_marginals:.2f} s by the marginals.",
+        ]
     return "\n".join(lines)
 
 

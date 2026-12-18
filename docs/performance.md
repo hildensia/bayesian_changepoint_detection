@@ -56,6 +56,10 @@ default settings.
 | This library, online, `get_map_changepoints` | 0.571 | 0.566 |
 | This library, offline | **0.739** | **0.664** |
 
+`offline_changepoint_marginals` gives the offline row exactly: on each of the 31
+series the offline detector runs on, it reports the same changepoints, with
+probabilities within 3.2e-12 of the table's. The benchmark scores both.
+
 For a finished series, use the offline detector. `get_map_changepoints` reports
 changes as the data arrive. Without hindsight, it scores below reporting no
 changes at all.
