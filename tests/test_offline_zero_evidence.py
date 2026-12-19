@@ -126,16 +126,22 @@ def test_reproduction_of_issue_125():
     )
 
 
-@pytest.mark.math
-@pytest.mark.parametrize("prior_name", sorted(MASSES))
-@pytest.mark.parametrize("seed", range(12))
-def test_table_matches_enumeration_with_impossible_segments(prior_name, seed):
-    n = 8
+def _enumerated_table(n, seed):
+    """A random table whose last starts are impossible for some seeds."""
     table = _random_table(n, seed)
     if seed % 2:  # the last observation cannot stand alone: Q[n-1] = -inf
         table[n - 1, n] = NEG_INF
     if seed % 3 == 0:  # nor can anything start at n-2: Q[n-2] = -inf
         table[n - 2, n - 1] = table[n - 2, n] = NEG_INF
+    return table
+
+
+@pytest.mark.math
+@pytest.mark.parametrize("prior_name", sorted(MASSES))
+@pytest.mark.parametrize("seed", range(12))
+def test_table_matches_enumeration_with_impossible_segments(prior_name, seed):
+    n = 8
+    table = _enumerated_table(n, seed)
     mass = MASSES[prior_name](n)
     expected, evidence = brute_force_table(n, table, mass)
     Q, _, Pcp = _detect(n, table, mass)
@@ -146,31 +152,30 @@ def test_table_matches_enumeration_with_impossible_segments(prior_name, seed):
     np.testing.assert_array_equal(torch.isneginf(Pcp).numpy(), expected == 0)
 
 
-@pytest.mark.math
-def test_some_case_has_an_interior_suffix_without_evidence():
-    # Guards the test above against passing because Q never was -inf.
+@pytest.mark.behavior
+@pytest.mark.parametrize("prior_name", sorted(MASSES))
+def test_the_enumerated_tables_have_interior_suffixes_without_evidence(prior_name):
+    # Guards the test above against passing because Q never was -inf where
+    # it matters: on several of its tables an interior Q[t] is -inf and the
+    # enumeration still puts mass on the rows after the first.
+    n = 8
+    mass = MASSES[prior_name](n)
     hit = 0
     for seed in range(12):
-        n = 8
-        table = _random_table(n, seed)
-        if seed % 3 == 0:
-            table[n - 2, n - 1] = table[n - 2, n] = NEG_INF
-        mass = MASSES["geometric"](n)
+        table = _enumerated_table(n, seed)
         expected, _ = brute_force_table(n, table, mass)
         Q, _, _ = _detect(n, table, mass)
-        interior = torch.isneginf(Q[1 : n - 1])
-        # A changepoint after such a suffix's start exists in the truth:
-        # the later rows of the table are needed.
-        hit += bool(interior.any()) and bool(expected[1:].sum() > 0)
+        hit += bool(torch.isneginf(Q[1 : n - 1]).any()) and bool(expected[1:].sum() > 0)
     assert hit >= 4
 
 
-@pytest.mark.math
+@pytest.mark.behavior
 @pytest.mark.parametrize("prior_name", sorted(MASSES))
 @pytest.mark.parametrize("seed", range(6))
 def test_column_sums_equal_the_marginals_with_impossible_segments(prior_name, seed):
-    # Both readouts of the same posterior, each already checked against an
-    # enumeration; here on a longer series than can be enumerated.
+    # Two readouts of the same posterior by two code paths, each checked
+    # against an enumeration elsewhere; here on a longer series than can be
+    # enumerated.
     n = 40
     table = _random_table(n, seed, impossible=0.1)
     for start in (17, 31, n - 1):
@@ -200,9 +205,9 @@ def test_zero_evidence_for_all_the_data_gives_an_empty_table():
 
 
 @pytest.mark.behavior
-def test_gradients_are_unchanged_when_every_suffix_has_evidence():
-    # The guard selects on Q, not on the data: with finite Q the gradient
-    # of the table is that of the plain subtraction.
+def test_gradients_are_finite_when_every_suffix_has_evidence():
+    # The guard selects on Q; its unselected branch is a subtraction, whose
+    # masked gradient is 0, so it adds no NaN to the gradient of the table.
     torch.manual_seed(0)
     data = torch.cat([torch.randn(8), torch.randn(8) + 4]).double().requires_grad_()
     n = len(data)

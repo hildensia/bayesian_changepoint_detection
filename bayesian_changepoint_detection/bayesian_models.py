@@ -333,8 +333,9 @@ def offline_changepoint_detection(
             break
         # head is indexed by a = s + 1. Where the suffix data[a:] has zero
         # evidence (Q[a] = -inf) no segmentation has a changepoint at s, so
-        # Pcp[j-1, s] is -inf too and the term is absent from the sum; the
-        # subtraction alone would give -inf - (-inf) = NaN there.
+        # Pcp[j-1, s] is -inf too, and so is row a of B (its entries are
+        # terms of the sum that defines Q[a]): the term is absent from the
+        # sum. The subtraction alone would give -inf - (-inf) = NaN there.
         suffix = Q[j : n - 1]
         head = torch.where(
             torch.isneginf(suffix), suffix, Pcp[j - 1, j - 1 : n - 2] - suffix
