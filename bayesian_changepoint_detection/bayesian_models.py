@@ -222,7 +222,12 @@ def offline_changepoint_detection(
     and the changepoint posteriors are ``Pcp[0, t] = P[0, t] Q[t+1] g(t+1) / Q[0]``
     for the first changepoint (first segment ``data[0:t+1]`` has length
     ``t + 1``) and, for the ``j``-th, a sum over the previous changepoint ``s``
-    of ``Pcp[j-1, s] P[s+1, t] Q[t+1] g(t-s) / Q[s+1]``. Versions up to 1.0.x
+    of ``Pcp[j-1, s] P[s+1, t] Q[t+1] g(t-s) / Q[s+1]``. A term whose
+    ``Q[s+1]`` is 0 (a likelihood that gives every segmentation of
+    ``data[s+1:]`` probability 0) is absent from the sum: no segmentation
+    with positive probability has a changepoint at ``s``, so ``Pcp[j-1, s]``
+    is 0 as well. Versions up to 1.3.0 evaluated that term as ``0 / 0`` and
+    lost the rest of the table to it. Versions up to 1.0.x
     evaluated ``g`` at length minus one in the first row, paired ``g`` with
     the wrong segment length in the later rows, and included a "length 0"
     term in ``G``; none of that is visible with ``const_prior``, all of it is
@@ -326,7 +331,14 @@ def offline_changepoint_detection(
         # exactly 0 in float64 (whose smallest positive value is exp(-745)).
         if bool(torch.logsumexp(Pcp[j - 1], dim=0) < _NEGLIGIBLE_LOG_MASS):
             break
-        head = Pcp[j - 1, j - 1 : n - 2] - Q[j : n - 1]  # indexed by a = s + 1
+        # head is indexed by a = s + 1. Where the suffix data[a:] has zero
+        # evidence (Q[a] = -inf) no segmentation has a changepoint at s, so
+        # Pcp[j-1, s] is -inf too and the term is absent from the sum; the
+        # subtraction alone would give -inf - (-inf) = NaN there.
+        suffix = Q[j : n - 1]
+        head = torch.where(
+            torch.isneginf(suffix), suffix, Pcp[j - 1, j - 1 : n - 2] - suffix
+        )
         M = B[j - 1 :, j - 1 :] + head.unsqueeze(1)
         Pcp[j, j:] = _nan_to_neg_inf(torch.logsumexp(M, dim=0))
 
@@ -431,13 +443,11 @@ def offline_changepoint_marginals(
 
         exp(log_marginals) == exp(Pcp).sum(0)
 
-    up to rounding (about ``1e-12`` in practice), whenever every ``Q[t]`` is
-    finite, which holds for the built-in likelihoods. If a likelihood gives
-    some segments probability 0 so that a suffix ``data[t:]`` has zero
-    evidence, the rows of ``Pcp`` after the first are lost to a
-    ``-inf - (-inf)`` (issue #125) and the table's column sums are too
-    small; this function has no such division and stays equal to the
-    enumeration of all segmentations. ``Pcp`` has a row for every
+    up to rounding (about ``1e-12`` in practice). (Up to 1.3.0 the table
+    lost its rows after the first when a likelihood gave some suffix
+    ``data[t:]`` zero evidence, and its column sums were too small there;
+    this function has no division by ``Q[t]`` and always matched the
+    enumeration of all segmentations.) ``Pcp`` has a row for every
     possible rank (``T - 1`` of them) and leaves out only rows whose total
     mass is below ``exp(-1000)``, so its column sum is not capped at a number
     of changepoints: both are the full posterior marginal. In log space the

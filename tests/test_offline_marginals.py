@@ -255,9 +255,9 @@ class _TableLikelihood(off.BaseLikelihood):
 @pytest.mark.parametrize("seed", range(8))
 def test_matches_enumeration_with_impossible_segments(seed):
     # Some segments have likelihood 0, so some suffixes can have zero
-    # evidence (Q[t] = -inf). The changepoint table loses its later rows
-    # there (issue #125); the forward-backward pass must still match the
-    # enumeration, without NaN.
+    # evidence (Q[t] = -inf). The forward-backward pass must still match
+    # the enumeration, without NaN. (The table's side of this is in
+    # tests/test_offline_zero_evidence.py.)
     n = 7
     rng = np.random.default_rng(seed)
     table = {
