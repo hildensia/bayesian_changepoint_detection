@@ -3,9 +3,11 @@ The offline changepoint table ``Pcp`` against a direct evaluation of its
 recursion (Fearnhead 2006), written independently in NumPy/SciPy with one
 explicit sum per entry, from the ``P`` and ``Q`` the detector returns.
 
-The detector builds the table from a precomputed matrix and stops once a
-row's total probability falls below exp(-1000). These tests pin that both
-shortcuts leave the table unchanged: finite entries agree to rounding and
+The detector builds the table from a precomputed matrix, by products with
+the transition matrix on long series (``tests/test_offline_transition_rows.py``),
+and stops once a row's total probability falls below exp(-1000). These
+tests pin that the shortcuts leave the table unchanged, for each of the two
+loops: finite entries agree to rounding and
 every skipped entry is one the direct evaluation puts below exp(-1000),
 i.e. exactly 0 in probability space. (The recursion itself is checked
 against an exhaustive enumeration of segmentations in
@@ -20,6 +22,7 @@ import pytest
 import torch
 from scipy.special import logsumexp
 
+import bayesian_changepoint_detection.bayesian_models as bayesian_models
 from bayesian_changepoint_detection import (
     const_prior,
     geometric_prior,
@@ -44,6 +47,14 @@ def _direct_pcp(P, Q, log_g):
     return pcp
 
 
+@pytest.fixture(params=["log_space", "products"])
+def table_loop(request, monkeypatch):
+    """Fill the table by each of its two loops, whatever the series length."""
+    size = 0 if request.param == "products" else 10**9
+    monkeypatch.setattr(bayesian_models, "_TRANSITION_ROWS_MIN_SIZE", size)
+    return request.param
+
+
 def _series(n, seed):
     generator = torch.Generator().manual_seed(seed)
     means = torch.tensor([0.0, 3.0, -1.0, 2.0]).repeat_interleave(n // 4)
@@ -57,7 +68,7 @@ def _series(n, seed):
         pytest.param(lambda n: partial(geometric_prior, p=0.02), id="geometric"),
     ],
 )
-def test_table_matches_direct_recursion_past_the_cutoff(prior):
+def test_table_matches_direct_recursion_past_the_cutoff(prior, table_loop):
     n = 240
     data = _series(n, seed=3)
     prior_function = prior(n)
@@ -85,7 +96,7 @@ def test_table_matches_direct_recursion_past_the_cutoff(prior):
     )
 
 
-def test_short_series_computes_every_row():
+def test_short_series_computes_every_row(table_loop):
     # Twelve points cannot reach exp(-1000): no row is skipped.
     data = _series(12, seed=0)
     n = len(data)
