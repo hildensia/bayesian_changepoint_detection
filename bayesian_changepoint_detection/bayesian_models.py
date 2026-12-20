@@ -19,6 +19,24 @@ from .online_likelihoods import BaseLikelihood as OnlineLikelihood
 # the offline changepoint table stops at the first row whose mass is lower.
 _NEGLIGIBLE_LOG_MASS = -1000.0
 
+# Rows of the offline changepoint table in probability space
+# (_TransitionRows). A row of Pcp is split into blocks of _ROW_BLOCK entries,
+# each scaled by its largest; entries more than exp(_BLOCK_LOG_RANGE) below
+# that, and transition probabilities below exp(_TRANSITION_LOG_FLOOR), are
+# left out of the product. _BLOCK_LOG_RANGE - _TRANSITION_LOG_FLOOR must stay
+# below 708 (tests/test_offline_transition_rows.py checks it): every product
+# that is kept is then at least exp(-700), a normal float64 (the smallest is
+# exp(-708.4)), so none underflows outside the bound on what was left out.
+# A result is kept only if it exceeds that bound by exp(_LEFT_OUT_MARGIN),
+# about 1 / eps.
+# Below _TRANSITION_ROWS_MIN_SIZE observations the per-row overhead outweighs
+# the gain and the table is filled in log space as before.
+_TRANSITION_ROWS_MIN_SIZE = 400
+_ROW_BLOCK = 32
+_BLOCK_LOG_RANGE = 100.0
+_TRANSITION_LOG_FLOOR = -600.0
+_LEFT_OUT_MARGIN = 37.0
+
 # offline_changepoint_marginals keeps the segment likelihoods between its two
 # passes while they fit in this many bytes (4 T^2: up to T = 8192, where the
 # measured peak, temporaries included, is about 310 MB), and
@@ -34,6 +52,116 @@ def _nan_to_neg_inf(x: torch.Tensor) -> torch.Tensor:
     entries into finite values that then take part in later recursions.
     """
     return torch.where(torch.isnan(x), torch.full_like(x, float("-inf")), x)
+
+
+class _TransitionRows:
+    """Rows of the offline changepoint table by transition-matrix products.
+
+    With ``W[a, t] = P[a, t] g(t - a + 1) Q[t + 1] / Q[a]``, the probability
+    that the segment starting at ``a`` ends at ``t`` (Fearnhead 2006,
+    section 2.1: the distribution of a changepoint given the previous one),
+    row ``j`` of the table is row ``j - 1`` times ``W``:
+
+        exp(Pcp[j, t]) = sum_a exp(Pcp[j - 1, a - 1]) W[a, t]
+
+    ``W`` does not depend on ``j``, so it is exponentiated once and each row
+    costs one product instead of one ``logsumexp`` over a ``[T, T]`` block.
+
+    A table row spans far more than the range of float64 (entries of
+    ``exp(-2000)`` next to entries near 1), and all of it is returned in log
+    space, so the product is not taken at one scale. The previous row is cut
+    into blocks of ``_ROW_BLOCK`` consecutive entries, each block is divided
+    by its largest entry, multiplied by its rows of ``W``, and the partial
+    sums are added in log space. Two kinds of terms are left out: entries
+    more than ``exp(_BLOCK_LOG_RANGE)`` below the largest of their block, and
+    entries of ``W`` below ``exp(_TRANSITION_LOG_FLOOR)``. For every column
+    the mass left out is bounded from above,
+
+        left out(t) <= sum of the row entries left out                (W <= 1)
+                     + exp(_TRANSITION_LOG_FLOOR) sum_{a <= reach(t)} exp(Pcp[j-1, a-1])
+
+    where ``reach(t)`` is the last ``a`` whose ``W[a, t]`` is below the
+    floor. A column whose product exceeds the bound by
+    ``exp(_LEFT_OUT_MARGIN)`` is exact to rounding: what was left out is
+    below one unit in its last place. Every other column is evaluated with
+    the log-space sum over ``B`` that the table used up to 1.3.0, so no
+    entry is lost to underflow, however small.
+
+    ``W <= 1`` holds by construction when ``Q`` is the full sum of eq. 2
+    (every term of that sum is at most the sum); it does not hold under the
+    legacy ``truncate`` rule, which this class is not used for.
+    """
+
+    def __init__(self, B: torch.Tensor, Q: torch.Tensor):
+        # B[a - 1, t - 1] = log(P[a, t] g(t - a + 1) Q[t + 1]) for a, t in 1 .. n - 2.
+        size = B.shape[0]
+        block_count = -(-size // _ROW_BLOCK)
+        neg_inf = float("-inf")
+        suffix = Q[1 : size + 1].unsqueeze(1)
+        W = torch.full(
+            (block_count * _ROW_BLOCK, size), neg_inf, device=B.device, dtype=B.dtype
+        )
+        # A start with zero evidence (Q[a] = -inf) is never reached: its row
+        # of W is 0, where the subtraction would give NaN.
+        W[:size] = torch.where(torch.isneginf(suffix), suffix, B - suffix)
+        below = (W[:size] < _TRANSITION_LOG_FLOOR) & ~torch.isneginf(W[:size])
+        # reach[t]: how many leading rows can hold an entry of column t that
+        # is below the floor (0 if the column has none).
+        from_bottom = below.flip(0).to(torch.uint8).argmax(dim=0)
+        self.reach = torch.where(
+            below.any(dim=0), size - from_bottom, torch.zeros_like(from_bottom)
+        )
+        del below, from_bottom
+        # Zeroing what is below the floor keeps every kept product at least
+        # exp(-700); the bound on what was left out covers these entries
+        # either way.
+        W.masked_fill_(W < _TRANSITION_LOG_FLOOR, neg_inf).exp_()
+        self.W = W.view(block_count, _ROW_BLOCK, size)
+        self.B = B
+        self.size = size
+        self.padded = torch.full(
+            (block_count * _ROW_BLOCK,), neg_inf, device=B.device, dtype=B.dtype
+        )
+
+    def row(self, j: int, previous: torch.Tensor, head: torch.Tensor) -> torch.Tensor:
+        """``Pcp[j, j:]`` from ``previous = Pcp[j - 1, j - 1 : n - 2]``.
+
+        ``head`` is ``previous - Q[j : n - 1]``, the factor of the log-space
+        sum, used for the columns the product cannot settle.
+        """
+        neg_inf = float("-inf")
+        first = (j - 1) // _ROW_BLOCK
+        self.padded[: j - 1] = neg_inf
+        self.padded[j - 1 : self.size] = previous
+        blocks = self.padded.view(-1, _ROW_BLOCK)[first:]
+        top = blocks.max(dim=1, keepdim=True).values
+        top = torch.where(torch.isneginf(top), torch.zeros_like(top), top)
+        scaled = blocks - top
+        out_of_range = scaled < -_BLOCK_LOG_RANGE
+        weights = scaled.masked_fill(out_of_range, neg_inf).exp()
+        sums = torch.bmm(weights.unsqueeze(1), self.W[first:]).squeeze(1)
+        row = torch.logsumexp(sums.log() + top, dim=0)[j - 1 :]
+
+        # Upper bound on the mass left out of each column (log space).
+        running = torch.logcumsumexp(previous, dim=0)
+        running = torch.cat([running.new_full((1,), neg_inf), running])
+        reach = (self.reach[j - 1 :] - (j - 1)).clamp(min=0)
+        left_out = _TRANSITION_LOG_FLOOR + running[reach]
+        dropped = out_of_range & ~torch.isneginf(scaled)
+        if bool(dropped.any()):
+            left_out = torch.logaddexp(
+                left_out, torch.logsumexp(blocks[dropped], dim=0)
+            )
+        settled = (row >= left_out + _LEFT_OUT_MARGIN) | torch.isneginf(left_out)
+        redo = torch.nonzero(~settled).squeeze(1)
+        if redo.numel():
+            row[redo] = self._log_space(j, head, redo)
+        return row
+
+    def _log_space(self, j: int, head: torch.Tensor, columns: torch.Tensor):
+        """The given columns of row ``j`` by the log-space sum over ``B``."""
+        M = self.B[j - 1 :, j - 1 :][:, columns] + head.unsqueeze(1)
+        return torch.logsumexp(M, dim=0)
 
 
 def _validate_data(data: torch.Tensor, likelihood_model) -> torch.Tensor:
@@ -209,6 +337,16 @@ def offline_changepoint_detection(
     ``j``, and the rows after it drops below ``exp(-1000)`` are skipped. ``J``
     is about the largest plausible number of changepoints plus a margin (for
     three clear changes, about 190 rows whatever ``T``), and at most ``T - 1``.
+    From 400 observations a row is a product with the transition matrix of
+    the changepoints, taken in probability space wherever float64 can hold
+    it and in log space elsewhere. The table is the same to rounding, with
+    the same entries finite, including those below ``exp(-745)``. The
+    rounding difference grows with the size of the log likelihoods: a few
+    units in the last place of ``|Q[0]|`` (log values within 2e-11 on
+    standardized data with ``|Q|`` in the thousands). A row whose total is
+    within rounding of ``exp(-1000)``, where the table stops, could in
+    principle be kept by one loop and skipped by the other. Shorter series, a series that requires a gradient
+    and the legacy ``truncate`` rule keep one ``logsumexp`` per row.
 
     Model (Fearnhead 2006, section 2): segment lengths are i.i.d. with mass
     function ``g``, except the last segment, whose length is only known to be
@@ -317,14 +455,25 @@ def offline_changepoint_detection(
     #   Pcp[j, t] = logsumexp_s (Pcp[j-1, s] - Q[s+1]) + B[s+1, t],
     #   B[a, t] = P[a, t] + Q[t+1] + g(t - a + 1)  for a <= t, -inf otherwise,
     # where data[a:t+1] is the segment between the two changepoints. B does not
-    # depend on j, so it is built once; each row is then one broadcast add and
-    # one logsumexp over the relevant corner of B.
+    # depend on j, so it is built once. A row is then a product with the
+    # transition matrix exp(B[a, t] - Q[a]) wherever that is exact
+    # (_TransitionRows), and one broadcast add and one logsumexp over the
+    # relevant corner of B otherwise: for short series, under the legacy
+    # truncation, where the "transition matrix" is not bounded by 1, and
+    # under autograd, where the gradient is taken through the log-space sum
+    # as before.
+    transition_rows = None
     if n > 2:
         index = torch.arange(1, n - 1, device=device)
         length = (index.unsqueeze(0) - index.unsqueeze(1) + 1).clamp(min=0)
         B = P[1 : n - 1, 1 : n - 1] + Q[2:].unsqueeze(0) + g[length]
         del length
         B.masked_fill_(torch.ones_like(B, dtype=torch.bool).tril(-1), float("-inf"))
+        log_space_only = (
+            legacy_truncation or B.requires_grad or n < _TRANSITION_ROWS_MIN_SIZE
+        )
+        if not log_space_only:
+            transition_rows = _TransitionRows(B, Q)
     for j in range(1, n - 1):
         # Row j-1 holds P(more than j-1 changepoints); once that is below
         # exp(-1000) every later entry is too, and exp() of all of them is
@@ -336,12 +485,14 @@ def offline_changepoint_detection(
         # Pcp[j-1, s] is -inf too, and so is row a of B (its entries are
         # terms of the sum that defines Q[a]): the term is absent from the
         # sum. The subtraction alone would give -inf - (-inf) = NaN there.
+        previous = Pcp[j - 1, j - 1 : n - 2]
         suffix = Q[j : n - 1]
-        head = torch.where(
-            torch.isneginf(suffix), suffix, Pcp[j - 1, j - 1 : n - 2] - suffix
-        )
-        M = B[j - 1 :, j - 1 :] + head.unsqueeze(1)
-        Pcp[j, j:] = _nan_to_neg_inf(torch.logsumexp(M, dim=0))
+        head = torch.where(torch.isneginf(suffix), suffix, previous - suffix)
+        if transition_rows is None:
+            row = torch.logsumexp(B[j - 1 :, j - 1 :] + head.unsqueeze(1), dim=0)
+        else:
+            row = transition_rows.row(j, previous, head)
+        Pcp[j, j:] = _nan_to_neg_inf(row)
 
     return Q, P, Pcp
 

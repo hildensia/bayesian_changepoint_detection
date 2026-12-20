@@ -126,8 +126,14 @@ a new online likelihood should declare it.
 **Log space vs. probability space differs by algorithm.** Priors return log
 probabilities and both likelihood families return log densities. The
 *offline* recursion stays in log space throughout (`logaddexp` /
-`logsumexp`). `online_changepoint_detection` does not: it exponentiates
-the predictive densities and updates `R` as ordinary probabilities with
+`logsumexp`), with one exception: from 400 observations the rows of `Pcp`
+are products with the transition matrix in probability space
+(`_TransitionRows`), block-scaled, and any column the product cannot
+settle to rounding goes back to the log-space sum. The table must keep
+every entry finite that the log-space sum gives, below `exp(-745)`
+included (`tests/test_offline_transition_rows.py`).
+`online_changepoint_detection` does not: it exponentiates the predictive
+densities and updates `R` as ordinary probabilities with
 multiplication and sums, renormalizing each column. (`viterbi_changepoints`, by
 contrast, keeps its score table `V` in log space and takes a max where the
 forward pass sums.) Check which

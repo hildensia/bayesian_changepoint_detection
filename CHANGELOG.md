@@ -19,6 +19,24 @@ All notable changes to this project are documented here. The format follows
   (`tests/test_offline_zero_evidence.py`). No built-in likelihood produces
   such a suffix; with them `Q`, `P` and `Pcp` are bitwise unchanged. (#127)
 
+### Changed
+
+- `offline_changepoint_detection` fills the rows of `Pcp` by products with
+  the transition matrix of the changepoints (Fearnhead 2006, section 2.1)
+  for series of 400 observations or more. Each row is a block-scaled product
+  in probability space. A column whose product cannot be shown exact to
+  rounding goes back to the log-space sum, so entries below `exp(-745)`
+  stay finite and keep their log values. `Q` and `P` are bitwise unchanged.
+  `Pcp` has the same finite entries as in 1.3.0, and its log values differ
+  by rounding, a few units in the last place of `|Q[0]|` (within 2e-11 on
+  standardized data). Shorter series, a series that requires a gradient, and the
+  legacy `truncate` rule are bitwise unchanged. The changepoint table is
+  checked against an enumeration of all segmentations
+  (`tests/test_offline_transition_rows.py`). On 157 real 1,440-point RTT
+  windows (Intel i5-5257U, 2 threads) the call takes a third of the CPU
+  time for standardized input (median wall time 4.0 s against 12.5 s) and less than
+  half for raw input, with identical detections. (#128)
+
 ## [1.3.0] — 2026-12-18
 
 ### Added
