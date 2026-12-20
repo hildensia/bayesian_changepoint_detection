@@ -114,7 +114,7 @@ detector you used, Adams & MacKay (2007) or Fearnhead (2006).
   author  = {Kulick, Johannes and Carisimo, Esteban},
   url     = {https://github.com/hildensia/bayesian_changepoint_detection},
   year    = {2026},
-  version = {1.3.0}
+  version = {1.3.1}
 }
 ```
 

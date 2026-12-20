@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.1] — 2026-12-20
+
 ### Fixed
 
 - `offline_changepoint_detection` lost every row of `Pcp` after the first
