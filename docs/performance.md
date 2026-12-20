@@ -38,8 +38,8 @@ one run on that Intel machine:
 | Offline `MultivariateT`, 5-D, 1,000 points | 1.9 s | 2.6 s |
 
 Detections are the same in both. The online and streaming code did not
-change; their times in that file differ between the two versions by up to
-1.8 times, which is how much a single run varies on that machine.
+change, so the differences between the two versions in their times, up to
+1.8 times, are noise from that one run.
 
 ### Offline, probability at each position only
 
