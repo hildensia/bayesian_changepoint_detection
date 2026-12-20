@@ -334,9 +334,10 @@ def offline_changepoint_detection(
     three clear changes, about 190 rows whatever ``T``), and at most ``T - 1``.
     From 400 observations a row is a product with the transition matrix of
     the changepoints, taken in probability space wherever float64 can hold
-    it and in log space elsewhere; the table is the same to rounding (about
-    ``1e-12`` in log space), with the same entries finite, including those
-    below ``exp(-745)``. Shorter series, a series that requires a gradient
+    it and in log space elsewhere. The table is the same to rounding (log
+    values within 2e-11 of the log-space loop's in every comparison run for
+    #123), with the same entries finite, including those below
+    ``exp(-745)``. Shorter series, a series that requires a gradient
     and the legacy ``truncate`` rule keep one ``logsumexp`` per row.
 
     Model (Fearnhead 2006, section 2): segment lengths are i.i.d. with mass
