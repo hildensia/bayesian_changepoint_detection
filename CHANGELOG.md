@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `offline_changepoint_detection` lost every row of `Pcp` after the first
+  when a likelihood gave some suffix of the data zero evidence
+  (`Q[t] = -inf` for some `0 < t < T - 1`, which needs segments of
+  probability exactly 0): the term of the recursion that divides by `Q[t]`
+  was evaluated as `-inf - (-inf)`, and the NaN wiped the row and all later
+  ones, so `exp(Pcp).sum(0)` came out too small. That term is now left out
+  of the sum, as it has no mass. The table is checked entry by entry
+  against an enumeration of all segmentations with impossible segments
+  (`tests/test_offline_zero_evidence.py`). No built-in likelihood produces
+  such a suffix; with them `Q`, `P` and `Pcp` are bitwise unchanged. (#127)
+
 ## [1.3.0] — 2026-12-18
 
 ### Added

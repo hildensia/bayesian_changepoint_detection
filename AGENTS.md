@@ -16,9 +16,9 @@ A PyTorch implementation of two Bayesian changepoint detection algorithms:
   `offline_changepoint_marginals` returns only the marginal probability of
   a changepoint at each index (`exp(Pcp).sum(0)`) from a backward and a
   forward pass, without the `P` and `Pcp` tables; it must stay equal to the
-  table's column sums wherever every `Q[t]` is finite, and to the
-  enumeration of all segmentations always
-  (`tests/test_offline_marginals.py`).
+  table's column sums and to the enumeration of all segmentations
+  (`tests/test_offline_marginals.py`,
+  `tests/test_offline_zero_evidence.py`).
 - **Online** (`online_changepoint_detection`): Adams & MacKay (2007), a
   recursively updated posterior over *run length* (time since the last
   changepoint).
