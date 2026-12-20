@@ -139,21 +139,7 @@ def test_log_values_match_enumeration_far_below_float64(monkeypatch):
         for b in range(a + 1, n + 1)
     }
     mass = MASSES["geometric"](n)
-    cells = np.full((n - 1, n - 1), NEG_INF)
-    evidence = NEG_INF
-    for bits in range(2 ** (n - 1)):
-        changepoints = [t for t in range(n - 1) if bits >> t & 1]
-        ends = [t + 1 for t in changepoints] + [n]
-        starts = [0] + ends[:-1]
-        log_joint = math.log(1.0 - math.fsum(mass(i) for i in range(1, n - starts[-1])))
-        for a, b in zip(starts, ends):
-            log_joint += table[a, b]
-        for a, b in zip(starts[:-1], ends[:-1]):
-            log_joint += math.log(mass(b - a))
-        evidence = np.logaddexp(evidence, log_joint)
-        for j, t in enumerate(changepoints):
-            cells[j, t] = np.logaddexp(cells[j, t], log_joint)
-    expected = cells - evidence
+    expected = _log_space_enumeration(n, table, mass)
     _, _, Pcp = _detect(n, table, mass)
     got = Pcp.numpy()
     assert (expected < -745).sum() > 10  # 0 in probability space, finite here
@@ -161,6 +147,79 @@ def test_log_values_match_enumeration_far_below_float64(monkeypatch):
     finite = np.isfinite(expected)
     np.testing.assert_allclose(got[finite], expected[finite], rtol=1e-12, atol=1e-9)
     assert counts["log"] > 0  # some columns needed the log-space sum
+
+
+@pytest.mark.behavior
+def test_kept_products_cannot_underflow():
+    # A kept block entry is at least exp(-_BLOCK_LOG_RANGE) of its block's
+    # largest, a kept transition probability at least
+    # exp(_TRANSITION_LOG_FLOOR); their product must stay a normal float64
+    # (above exp(-708.4)), or it could vanish without being counted in the
+    # bound on what was left out.
+    floor = bayesian_models._BLOCK_LOG_RANGE - bayesian_models._TRANSITION_LOG_FLOOR
+    assert floor < 708
+    assert math.exp(-floor) >= np.finfo(np.float64).tiny
+
+
+# Found by the review of #128: with a block log range of 140 (so kept
+# products can reach exp(-740) and underflow uncounted), entry [4, 5] of
+# this table was off by 7.6e-8 in log space. With the real constants it is
+# exact.
+_UNDERFLOW_TABLE = {
+    (0, 1): -400, (0, 2): -599.5, (0, 3): -1, (0, 4): 0, (0, 5): -400,
+    (0, 6): NEG_INF, (0, 7): NEG_INF, (0, 8): 0, (1, 2): -400, (1, 3): -599.5,
+    (1, 4): -50, (1, 5): -300, (1, 6): NEG_INF, (1, 7): -300, (1, 8): -150,
+    (2, 3): -598, (2, 4): -50, (2, 5): -300, (2, 6): -400, (2, 7): -120,
+    (2, 8): -150, (3, 4): -120, (3, 5): NEG_INF, (3, 6): -1, (3, 7): -1,
+    (3, 8): -120, (4, 5): 0, (4, 6): -599.5, (4, 7): NEG_INF, (4, 8): -599.5,
+    (5, 6): -598, (5, 7): -1, (5, 8): -300, (6, 7): -300, (6, 8): -300,
+    (7, 8): -400,
+}  # fmt: skip
+
+
+def _log_space_enumeration(n, table, mass):
+    """``log P(the j-th changepoint is at t | data)``, enumerated in log space."""
+    cells = np.full((n - 1, n - 1), NEG_INF)
+    evidence = NEG_INF
+    for bits in range(2 ** (n - 1)):
+        changepoints = [t for t in range(n - 1) if bits >> t & 1]
+        ends = [t + 1 for t in changepoints] + [n]
+        starts = [0] + ends[:-1]
+        last = 1.0 - math.fsum(mass(i) for i in range(1, n - starts[-1]))
+        log_joint = math.log(last) if last > 0 else NEG_INF
+        for a, b in zip(starts, ends):
+            log_joint += table[a, b]
+        for a, b in zip(starts[:-1], ends[:-1]):
+            log_joint += math.log(mass(b - a)) if mass(b - a) > 0 else NEG_INF
+        evidence = np.logaddexp(evidence, log_joint)
+        for j, t in enumerate(changepoints):
+            cells[j, t] = np.logaddexp(cells[j, t], log_joint)
+    return cells - evidence
+
+
+@pytest.mark.math
+@pytest.mark.parametrize("log_range", [100.0, 140.0])
+def test_underflow_regression_table(monkeypatch, log_range):
+    # The real constants give the enumeration; a block log range that
+    # breaks the rule above does not (the test can fail).
+    _use_products(monkeypatch, DEFAULT[0], log_range, DEFAULT[2])
+    n = 8
+    mass = MASSES["geometric"](n)
+    expected = _log_space_enumeration(n, _UNDERFLOW_TABLE, mass)
+    _, _, Pcp = _detect(n, _UNDERFLOW_TABLE, mass)
+    got = Pcp.numpy()
+    # The table stops after the first row whose total is below exp(-1000).
+    totals = np.logaddexp.reduce(expected, axis=1)
+    computed = np.concatenate([[True], totals[:-1] >= -1000])
+    assert not computed.all() and np.isneginf(got[~computed]).all()
+    got, expected = got[computed], expected[computed]
+    finite = np.isfinite(expected)
+    np.testing.assert_array_equal(np.isfinite(got), finite)
+    error = float(np.abs(got[finite] - expected[finite]).max())
+    if log_range == 100.0:
+        assert error < 1e-10
+    else:
+        assert error > 1e-8
 
 
 @pytest.mark.behavior
@@ -237,7 +296,7 @@ def test_products_equal_the_log_space_table_on_a_long_series(monkeypatch, prior)
     np.testing.assert_array_equal(np.isfinite(fast), np.isfinite(reference))
     finite = np.isfinite(reference)
     assert (reference[finite] < -745).sum() > 1000
-    np.testing.assert_allclose(fast[finite], reference[finite], rtol=1e-12, atol=1e-9)
+    np.testing.assert_allclose(fast[finite], reference[finite], rtol=0, atol=1e-10)
     np.testing.assert_allclose(
         np.exp(fast).sum(0), np.exp(reference).sum(0), rtol=0, atol=1e-11
     )

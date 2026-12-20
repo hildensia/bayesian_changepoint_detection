@@ -23,10 +23,12 @@ _NEGLIGIBLE_LOG_MASS = -1000.0
 # (_TransitionRows). A row of Pcp is split into blocks of _ROW_BLOCK entries,
 # each scaled by its largest; entries more than exp(_BLOCK_LOG_RANGE) below
 # that, and transition probabilities below exp(_TRANSITION_LOG_FLOOR), are
-# left out of the product. The two exponents add up to 700, so every product
-# that is kept is at least exp(-700), a normal float64 (the smallest is
-# exp(-708.4)). A result is kept only if it exceeds a bound on what was left
-# out by exp(_LEFT_OUT_MARGIN), about 1 / eps.
+# left out of the product. _BLOCK_LOG_RANGE - _TRANSITION_LOG_FLOOR must stay
+# below 708 (tests/test_offline_transition_rows.py checks it): every product
+# that is kept is then at least exp(-700), a normal float64 (the smallest is
+# exp(-708.4)), so none underflows outside the bound on what was left out.
+# A result is kept only if it exceeds that bound by exp(_LEFT_OUT_MARGIN),
+# about 1 / eps.
 # Below _TRANSITION_ROWS_MIN_SIZE observations the per-row overhead outweighs
 # the gain and the table is filled in log space as before.
 _TRANSITION_ROWS_MIN_SIZE = 400
@@ -81,7 +83,7 @@ class _TransitionRows:
     where ``reach(t)`` is the last ``a`` whose ``W[a, t]`` is below the
     floor. A column whose product exceeds the bound by
     ``exp(_LEFT_OUT_MARGIN)`` is exact to rounding: what was left out is
-    below half a unit in its last place. Every other column is evaluated with
+    below one unit in its last place. Every other column is evaluated with
     the log-space sum over ``B`` that the table used up to 1.3.0, so no
     entry is lost to underflow, however small.
 
@@ -93,11 +95,11 @@ class _TransitionRows:
     def __init__(self, B: torch.Tensor, Q: torch.Tensor):
         # B[a - 1, t - 1] = log(P[a, t] g(t - a + 1) Q[t + 1]) for a, t in 1 .. n - 2.
         size = B.shape[0]
-        blocks = -(-size // _ROW_BLOCK)
+        block_count = -(-size // _ROW_BLOCK)
         neg_inf = float("-inf")
         suffix = Q[1 : size + 1].unsqueeze(1)
         W = torch.full(
-            (blocks * _ROW_BLOCK, size), neg_inf, device=B.device, dtype=B.dtype
+            (block_count * _ROW_BLOCK, size), neg_inf, device=B.device, dtype=B.dtype
         )
         # A start with zero evidence (Q[a] = -inf) is never reached: its row
         # of W is 0, where the subtraction would give NaN.
@@ -110,12 +112,15 @@ class _TransitionRows:
             below.any(dim=0), size - from_bottom, torch.zeros_like(from_bottom)
         )
         del below, from_bottom
+        # Zeroing what is below the floor keeps every kept product at least
+        # exp(-700); the bound on what was left out covers these entries
+        # either way.
         W.masked_fill_(W < _TRANSITION_LOG_FLOOR, neg_inf).exp_()
-        self.W = W.view(blocks, _ROW_BLOCK, size)
+        self.W = W.view(block_count, _ROW_BLOCK, size)
         self.B = B
         self.size = size
         self.padded = torch.full(
-            (blocks * _ROW_BLOCK,), neg_inf, device=B.device, dtype=B.dtype
+            (block_count * _ROW_BLOCK,), neg_inf, device=B.device, dtype=B.dtype
         )
 
     def row(self, j: int, previous: torch.Tensor, head: torch.Tensor) -> torch.Tensor:
@@ -334,10 +339,13 @@ def offline_changepoint_detection(
     three clear changes, about 190 rows whatever ``T``), and at most ``T - 1``.
     From 400 observations a row is a product with the transition matrix of
     the changepoints, taken in probability space wherever float64 can hold
-    it and in log space elsewhere. The table is the same to rounding (log
-    values within 2e-11 of the log-space loop's in every comparison run for
-    #123), with the same entries finite, including those below
-    ``exp(-745)``. Shorter series, a series that requires a gradient
+    it and in log space elsewhere. The table is the same to rounding, with
+    the same entries finite, including those below ``exp(-745)``. The
+    rounding difference grows with the size of the log likelihoods: a few
+    units in the last place of ``|Q[0]|`` (log values within 2e-11 on
+    standardized data with ``|Q|`` in the thousands). A row whose total is
+    within rounding of ``exp(-1000)``, where the table stops, could in
+    principle be kept by one loop and skipped by the other. Shorter series, a series that requires a gradient
     and the legacy ``truncate`` rule keep one ``logsumexp`` per row.
 
     Model (Fearnhead 2006, section 2): segment lengths are i.i.d. with mass

@@ -26,9 +26,10 @@ All notable changes to this project are documented here. The format follows
   for series of 400 observations or more. Each row is a block-scaled product
   in probability space. A column whose product cannot be shown exact to
   rounding goes back to the log-space sum, so entries below `exp(-745)`
-  stay finite and keep their log values. `Q` and `P` are bitwise unchanged,
-  and `Pcp` agrees with 1.3.0 to 2e-11 in log space with the same finite
-  entries. Shorter series, a series that requires a gradient, and the
+  stay finite and keep their log values. `Q` and `P` are bitwise unchanged.
+  `Pcp` has the same finite entries as in 1.3.0, and its log values differ
+  by rounding, a few units in the last place of `|Q[0]|` (within 2e-11 on
+  standardized data). Shorter series, a series that requires a gradient, and the
   legacy `truncate` rule are bitwise unchanged. The changepoint table is
   checked against an enumeration of all segmentations
   (`tests/test_offline_transition_rows.py`). On 157 real 1,440-point RTT
