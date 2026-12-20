@@ -34,7 +34,7 @@ All notable changes to this project are documented here. The format follows
   (`tests/test_offline_transition_rows.py`). On 157 real 1,440-point RTT
   windows (Intel i5-5257U, 2 threads) the call takes a third of the CPU
   time for standardized input (median wall time 4.0 s against 12.5 s) and less than
-  half for raw input, with identical detections. (#123)
+  half for raw input, with identical detections. (#128)
 
 ## [1.3.0] — 2026-12-18
 
