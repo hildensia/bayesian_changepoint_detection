@@ -27,6 +27,20 @@ another machine (Intel i5-5257U, 2 threads) is in the results folder as
 `2026-12-18-intel-i5-5257u-cpu.json`; its times are not comparable with this
 table's.
 
+Version 1.3.1 has no column either. It changes the offline table from 400
+points on, so `2026-12-20-intel-i5-5257u-cpu.json` times 1.3.1 and 1.3.0 in
+one run on that Intel machine:
+
+| Workload | 1.3.1 | 1.3.0 |
+|---|---|---|
+| Offline `StudentT`, 1,000 points | 0.59 s | 1.6 s |
+| Offline `StudentT`, 2,000 points | 1.6 s | 8.1 s |
+| Offline `MultivariateT`, 5-D, 1,000 points | 1.9 s | 2.6 s |
+
+Detections are the same in both. The online and streaming code did not
+change; their times in that file differ between the two versions by up to
+1.8 times, which is how much a single run varies on that machine.
+
 ### Offline, probability at each position only
 
 `offline_changepoint_marginals` returns what `torch.exp(Pcp).sum(0)` gives,
