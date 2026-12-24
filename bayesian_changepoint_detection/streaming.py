@@ -13,6 +13,7 @@ from typing import Callable, Optional, Union
 
 import torch
 
+from .bayesian_models import _log_run_length_update
 from .device import ensure_tensor, get_device
 from .online_likelihoods import BaseLikelihood as OnlineLikelihood
 
@@ -67,7 +68,7 @@ class OnlineChangepointDetector:
     ``r'[k + 1] = r[k] p(x_t | k) (1 - H(k))`` and
     ``r'[0] = sum_k r[k] p(x_t | k) H(k)``, then ``r'`` is normalized.
     Adams & MacKay (2007), algorithm 1; the same arithmetic as
-    ``online_changepoint_detection``.
+    ``online_changepoint_detection``, on log probabilities.
     """
 
     def __init__(
@@ -101,7 +102,8 @@ class OnlineChangepointDetector:
         self.max_run_length = max_run_length
         self._t = 0
         # Before any data the run length is 0 with probability 1 (R[:, 0]).
-        self._posterior = torch.ones(1, device=self.device, dtype=torch.float32)
+        self._log_posterior = torch.zeros(1, device=self.device, dtype=torch.float32)
+        self._posterior = torch.exp(self._log_posterior)
 
     @property
     def t(self) -> int:
@@ -185,10 +187,9 @@ class OnlineChangepointDetector:
             ``run_length_posterior`` after ``x`` (a copy).
         """
         x = self._check_observation(x)
-        r = self._posterior
-        n = r.numel()
+        n = self._log_posterior.numel()
 
-        pred_probs = torch.exp(self.likelihood_model.pdf(x))
+        pred_log_probs = self.likelihood_model.pdf(x)
         run_lengths = torch.arange(n, device=self.device, dtype=torch.float32)
         # A hazard built with its own `device=` may live elsewhere; follow r.
         # as_tensor also accepts a Python float or a NumPy array.
@@ -196,23 +197,20 @@ class OnlineChangepointDetector:
             self.hazard_function(run_lengths), dtype=torch.float32, device=self.device
         )
 
-        posterior = torch.zeros(n + 1, device=self.device, dtype=torch.float32)
-        posterior[1:] = r * pred_probs * (1 - H)  # growth
-        posterior[0] = torch.sum(r * pred_probs * H)  # changepoint
-        total = torch.sum(posterior)
-        if total > 0:
-            posterior = posterior / total
+        log_posterior = _log_run_length_update(self._log_posterior, pred_log_probs, H)
 
         self.likelihood_model.update_theta(x, t=self._t)
         self._t += 1
 
         if self.max_run_length is not None and n + 1 > self.max_run_length + 1:
             keep = self.max_run_length + 1
-            posterior = posterior[:keep]
-            total = torch.sum(posterior)
-            if total > 0:
-                posterior = posterior / total
+            log_posterior = log_posterior[:keep]
+            total = torch.logsumexp(log_posterior, dim=0)
+            if torch.isfinite(total):
+                log_posterior = log_posterior - total
             self.likelihood_model.prune(keep)
 
+        self._log_posterior = log_posterior
+        posterior = torch.exp(log_posterior)
         self._posterior = posterior
         return posterior.clone()

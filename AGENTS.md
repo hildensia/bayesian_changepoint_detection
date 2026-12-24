@@ -132,12 +132,13 @@ are products with the transition matrix in probability space
 settle to rounding goes back to the log-space sum. The table must keep
 every entry finite that the log-space sum gives, below `exp(-745)`
 included (`tests/test_offline_transition_rows.py`).
-`online_changepoint_detection` does not: it exponentiates the predictive
-densities and updates `R` as ordinary probabilities with
-multiplication and sums, renormalizing each column. (`viterbi_changepoints`, by
-contrast, keeps its score table `V` in log space and takes a max where the
-forward pass sums.) Check which
-convention a function uses before editing it.
+`online_changepoint_detection` and `OnlineChangepointDetector` carry the
+run-length posterior in log space too (`_log_run_length_update`) and store
+its exponential in `R`, so an observation whose predictive density
+underflows float32 for every run length does not zero a column.
+(`viterbi_changepoints` keeps its score table `V` in log space as well and
+takes a max where the forward pass sums.) Check which convention a function
+uses before editing it.
 
 **Hazard functions return probabilities.** `constant_hazard(lam, r)` returns
 `1 / lam` and raises `ValueError` for `lam < 1` or NaN (up to 1.1.0 it

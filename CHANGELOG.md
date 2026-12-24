@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `online_changepoint_detection` and `OnlineChangepointDetector` returned a
+  run-length posterior of zeros from the first observation whose predictive
+  density was below the float32 range (about `exp(-103)`) for every run
+  length, and for all later observations; `get_map_changepoints` then
+  reported a changepoint at every index. A series of counts that starts at
+  150 or more under the default `Poisson()` prior does it, or data around
+  100 under the default `NormalKnownVariance()`. A run length whose mass
+  fell below that range could also never recover, which lost a changepoint
+  after a large jump. The recursion now runs on log probabilities; `R` and
+  `run_length_posterior` are their exponentials, so results that were not
+  affected change by float32 rounding only. Checked against a float64
+  log-space recursion with the scipy negative-binomial predictive
+  (`tests/test_poisson.py`).
+
 ## [1.3.1] — 2026-12-20
 
 ### Fixed

@@ -5,8 +5,9 @@ Tests for the Poisson (Gamma-Poisson) likelihoods, online and offline.
 against ``scipy.stats.nbinom`` after conjugate updates computed by hand, and
 the offline segment marginal against the chain rule, i.e. the product of
 one-step negative-binomial predictives, which shares no code with the
-closed form. ``behavior`` tests pin detection on synthetic rate changes, the
-streaming bound, and the input checks.
+closed form, and the run-length posterior for large counts against a float64
+recursion in log space. ``behavior`` tests pin detection on synthetic rate
+changes, the streaming bound, and the input checks.
 """
 
 from functools import partial
@@ -14,6 +15,7 @@ from functools import partial
 import numpy as np
 import pytest
 import torch
+from scipy.special import logsumexp
 from scipy.stats import nbinom
 
 from bayesian_changepoint_detection import (
@@ -59,6 +61,55 @@ def test_online_predictive_is_negative_binomial():
         alpha, beta = alpha0 + sum(seen), beta0 + r
         expected = nbinom.logpmf(x_new, alpha, beta / (beta + 1.0))
         assert log_probs[r] == pytest.approx(expected, abs=1e-5)
+
+
+def reference_poisson_bocpd(counts, lam, alpha0, beta0):
+    """Adams & MacKay with the negative-binomial predictive, float64 log space."""
+    T = len(counts)
+    log_R = np.full((T + 1, T + 1), -np.inf)
+    log_R[0, 0] = 0.0
+    alpha, beta = np.array([alpha0]), np.array([beta0])
+    for t in range(T):
+        weighted = log_R[: t + 1, t] + nbinom.logpmf(
+            counts[t], alpha, beta / (beta + 1.0)
+        )
+        log_R[1 : t + 2, t + 1] = weighted + np.log1p(-1 / lam)
+        log_R[0, t + 1] = logsumexp(weighted) - np.log(lam)
+        log_R[:, t + 1] -= logsumexp(log_R[:, t + 1])
+        alpha = np.r_[alpha0, alpha + counts[t]]
+        beta = np.r_[beta0, beta + 1.0]
+    return np.exp(log_R)
+
+
+@pytest.mark.math
+@pytest.mark.parametrize("rates", [(200.0, 260.0), (150.0, 400.0, 150.0)])
+def test_online_posterior_survives_predictive_underflow(rates):
+    # Under the default prior a count of 150 or more has predictive
+    # probability below 2 ** -150 at run length 0, less than the smallest
+    # float32; the first series starts with 198. In the second series the
+    # run that starts at the first change drops below the float32 range
+    # before it takes over.
+    counts = rate_change(0, rates=rates, length=50)
+    expected = reference_poisson_bocpd(counts.numpy().astype(np.float64), 100, 1.0, 1.0)
+
+    R, map_run_lengths = online_changepoint_detection(
+        counts,
+        partial(constant_hazard, 100, device="cpu"),
+        online_likelihoods.Poisson(device="cpu"),
+        device="cpu",
+    )
+    # The float32 log predictives are differences of lgamma terms of order
+    # 1e5, where one float32 step is 0.008; the tolerance covers that.
+    assert np.abs(R.numpy() - expected).max() < 2e-2
+    assert np.array_equal(map_run_lengths.numpy(), expected.argmax(axis=0))
+
+    detector = OnlineChangepointDetector(
+        partial(constant_hazard, 100, device="cpu"),
+        online_likelihoods.Poisson(device="cpu"),
+    )
+    for t, x in enumerate(counts):
+        posterior = detector.update(x)
+        assert np.abs(posterior.numpy() - expected[: t + 2, t + 1]).max() < 2e-2
 
 
 @pytest.mark.math
