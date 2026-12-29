@@ -42,6 +42,19 @@ def _peak_rss_bytes():
     return peak if platform.system() == "Darwin" else peak * 1024
 
 
+def _other_cpu_seconds():
+    """CPU seconds used so far by everything but this process (Linux only)."""
+    try:
+        with open("/proc/stat") as f:
+            ticks = [int(field) for field in f.readline().split()[1:9]]
+    except OSError:
+        return None
+    user, nice, system, _idle, _iowait, irq, softirq, steal = ticks
+    busy = user + nice + system + irq + softirq + steal
+    own = os.times()
+    return busy / os.sysconf("SC_CLK_TCK") - own.user - own.system
+
+
 def latency_summary(clock_ns):
     """Per-observation latency of one streaming run, from its clock readings.
 
@@ -201,15 +214,18 @@ def main():
     run(warmup)  # imports, kernel compilation, allocator warm-up
     baseline_rss = _peak_rss_bytes()
 
-    times, starts, latencies = [], [], []
+    times, starts, latencies, other_cpu = [], [], [], []
     budget = case.get("budget", float("inf"))
     for _ in range(case.get("repeats", 5)):
         run(warmup)  # also resets v0.4's per-data cache between timed runs
         synchronize()
+        other = _other_cpu_seconds()
         start = time.perf_counter()
         starts = run(data)
         synchronize()
         times.append(time.perf_counter() - start)
+        if other is not None:
+            other_cpu.append(max(_other_cpu_seconds() - other, 0.0) / times[-1])
         if workload == "streaming":
             latencies.append(latency_summary(clock_ns))
         if sum(times) > budget:
@@ -219,6 +235,7 @@ def main():
     result = {
         **case,
         "times": times,
+        "other_cpu": other_cpu,
         "peak_rss_increase_bytes": max(_peak_rss_bytes() - baseline_rss, 0),
         "detected": [int(s) for s in starts],
         "truth": truth,

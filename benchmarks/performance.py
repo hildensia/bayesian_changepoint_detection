@@ -244,19 +244,26 @@ def run(args):
     return report
 
 
-def _spread(result):
-    """Slowest timed run over the fastest one."""
-    return max(result["times"]) / min(result["times"])
+def disturbed(result, spread, other_cpu):
+    """Whether the timed runs disagree or shared the machine.
+
+    True when the slowest run took more than ``spread`` times the fastest, or
+    when other processes kept more than ``other_cpu`` cores busy during the
+    median run.
+    """
+    if max(result["times"]) / min(result["times"]) > spread:
+        return True
+    return median(result.get("other_cpu") or [0.0]) > other_cpu
 
 
-def rerun(report, spread, run_case):
-    """Measure again, in place, the cases whose runs spread more than ``spread``.
+def rerun(report, spread, other_cpu, run_case):
+    """Measure the ``disturbed`` cases again, in place.
 
     The new measurement replaces the old one whichever is faster, and keeps it
     under ``"superseded"``, so the file shows every run that was made.
     """
     for i, old in enumerate(report["results"]):
-        if "times" not in old or _spread(old) <= spread:
+        if "times" not in old or not disturbed(old, spread, other_cpu):
             continue
         case = {key: old[key] for key in CASE_KEYS}
         new = run_case(case)
@@ -266,7 +273,7 @@ def rerun(report, spread, run_case):
             report["results"][i] = {**new, "superseded": [*earlier, old]}
 
 
-def _rerun_file(path, spread):
+def _rerun_file(path, spread, other_cpu):
     with open(path) as f:
         report = json.load(f)
     with tempfile.TemporaryDirectory() as workdir:
@@ -275,7 +282,12 @@ def _rerun_file(path, spread):
             paths[version], now = _export(version, workdir)
             if now != commit:
                 sys.exit(f"{version} is now {now}, but {path} measured {commit}")
-        rerun(report, spread, lambda case: _run_case(case, paths[case["version"]]))
+        rerun(
+            report,
+            spread,
+            other_cpu,
+            lambda case: _run_case(case, paths[case["version"]]),
+        )
     _write(report, path)
     return report
 
@@ -449,9 +461,11 @@ def main():
         "--rerun",
         metavar="REPORT",
         help="measure again, in place, the cases of a saved report whose slowest "
-        "run took more than --spread times the fastest",
+        "run took more than --spread times the fastest, or during which other "
+        "processes used more than --other-cpu cores",
     )
     parser.add_argument("--spread", type=float, default=1.25)
+    parser.add_argument("--other-cpu", type=float, default=0.3)
     args = parser.parse_args()
 
     if args.report:
@@ -459,7 +473,7 @@ def main():
             print(markdown(json.load(f)))
         return
     if args.rerun:
-        report = _rerun_file(args.rerun, args.spread)
+        report = _rerun_file(args.rerun, args.spread, args.other_cpu)
     else:
         report = run(args)
         if args.output:

@@ -59,6 +59,9 @@ def test_case_records_import_latency_and_threads():
     assert 0 < result["import_torch_seconds"] < result["import_seconds"]
     assert len(result["load_average"]) == 3
     assert result["torch_threads"] == 1
+    if sys.platform == "linux":
+        assert len(result["other_cpu"]) == 2
+        assert all(0 <= cores <= os.cpu_count() + 1 for cores in result["other_cpu"])
     assert len(result["latency_us"]) == len(result["times"]) == 2
     for run, seconds, rate in zip(
         result["latency_us"], result["times"], result["observations_per_second"]
@@ -114,11 +117,12 @@ def test_report_prints_import_latency_and_thread_origin():
     assert "2 threads (PyTorch's default)" in performance.markdown(default)
 
 
-def test_rerun_replaces_only_wide_cases_and_keeps_the_old_runs():
+def test_rerun_replaces_only_disturbed_cases_and_keeps_the_old_runs():
     tight = _streaming_case(times=[1.0, 1.1], f1=1.0)
     wide = _streaming_case(n=700, times=[1.0, 2.0], f1=1.0)
     skipped = _streaming_case(n=800, skipped="predicted 900 s")
-    report = _report([tight, wide, skipped])
+    shared = _streaming_case(n=900, times=[1.0, 1.1], f1=1.0, other_cpu=[0.1, 2.0])
+    report = _report([tight, wide, skipped, shared])
     before = copy.deepcopy(report)
     asked = []
 
@@ -126,12 +130,13 @@ def test_rerun_replaces_only_wide_cases_and_keeps_the_old_runs():
         asked.append(case)
         return {**case, "times": [3.0, 3.1], "f1": 1.0}
 
-    performance.rerun(report, 1.25, run_case)
-    assert asked == [_streaming_case(n=700)]
+    performance.rerun(report, 1.25, 0.3, run_case)
+    assert asked == [_streaming_case(n=700), _streaming_case(n=900)]
     assert report["results"][0] == before["results"][0]
     assert report["results"][2] == before["results"][2]
     assert report["results"][1]["times"] == [3.0, 3.1]
     assert report["results"][1]["superseded"] == [wide]
+    assert report["results"][3]["superseded"] == [shared]
 
 
 def test_threads_must_be_positive():

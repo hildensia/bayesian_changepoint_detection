@@ -15,11 +15,14 @@ python benchmarks/performance.py --versions current,origin/master  # a branch ag
 python benchmarks/performance.py --suite quick       # a minute; what CI runs (current only)
 python benchmarks/performance.py --output benchmarks/results/<date>-<machine>-<device>.json
 python benchmarks/performance.py --report benchmarks/results/<file>.json  # tables of a saved run
+python benchmarks/performance.py --rerun benchmarks/results/<file>.json   # repeat its noisy cases
 ```
 
 Options: `--device cpu|mps|cuda` (the PyTorch versions), `--repeats N`
 (default 5), `--budget SECONDS` (default 300 per case), `--threads N` (torch
-intra-op threads). The `v0.4` baseline is the NumPy implementation and also
+intra-op threads, by default PyTorch's own choice). The environment block of a
+result file records the thread count, and `threads_pinned` says whether
+`--threads` set it. The `v0.4` baseline is the NumPy implementation and also
 needs `scipy` and `decorator` (`pip install decorator`). Older versions are
 exported with `git archive <tag>`, so the tags must be present (a shallow
 clone has none; `git fetch --tags`).
@@ -36,7 +39,8 @@ clone has none; `git fetch --tags`).
   segment starts.
 - **Parameters, the same for every version.** Offline: `StudentT` (or
   `MultivariateT(dims=5)`) with its defaults, `const_prior(p = 1 / (n + 1))`,
-  each version's default `truncate` (-40 up to 1.1.0, exact since). Online:
+  each version's default `truncate` (-40 up to 1.1.0, exact since). Marginals:
+  the 1-D offline case through `offline_changepoint_marginals`. Online:
   `StudentT(alpha=0.1, beta=0.1, kappa=1, mu=0)` (or `MultivariateT(dims=5)`),
   `constant_hazard(n / 4)`. Streaming: a longer series of 250-point
   segments (means cycling through the four above), the same `StudentT`,
@@ -56,6 +60,21 @@ clone has none; `git fetch --tags`).
   median, with min, max and the number of calls in the JSON. Accelerators are
   synchronized before the clock is read. Data preparation is outside the
   timed region; moving the data to the device is inside it.
+- **Load and reruns.** Each case records the load average just before it. On
+  Linux, each timed run also records `other_cpu`, the average number of cores
+  that other processes kept busy during it. `--rerun FILE` repeats the cases
+  whose slowest run took more than `--spread` times the fastest (default 1.25),
+  and the cases whose median `other_cpu` exceeds `--other-cpu` (default 0.3
+  cores). The new runs replace the old ones even when
+  they are slower, and the old runs stay in the file under `superseded`.
+- **Import time.** Before each case, a separate fresh process times `import
+  bayesian_changepoint_detection`, and `import torch` within it. The process is
+  new, but the files are usually in the operating system's cache already.
+- **Streaming latency.** The worker reads the clock after each observation. One
+  latency covers `update`, the read of `map_run_length` and the loop itself.
+  Each run gives its p50, p95, p99 and maximum in microseconds, and its
+  observations per second. The first 1,000 observations are cheaper than the
+  rest, because `max_run_length` is not reached yet.
 - **Memory.** Increase of the process's peak resident set size over its value
   after the warm-up (`ru_maxrss`), in the JSON. It includes allocator slack
   and is only a coarse guide.
@@ -92,9 +111,46 @@ older versions); `2026-12-18-intel-i5-5257u-cpu.json` is the same suite on the 1
 Intel i5-5257U, a different machine, so it is not a column of that table, and
 `2026-12-20-intel-i5-5257u-cpu.json` times the 1.3.1 code (`current`, the
 release branch with the version bump committed) against `v1.3.0` in one run on
-the same Intel machine. The
+the same Intel machine. `2026-12-29-intel-i5-5257u-cpu-1-thread.json` and
+`2026-12-29-intel-i5-5257u-cpu-default-threads.json` are the 1.3.1 baseline for
+the Rust backend, and `2026-12-29-intel-i5-5257u-profile.md` says what limits
+each workload in them. The
 CUDA table in [`docs/devices.md`](../docs/devices.md) comes
 from `2026-11-05-titan-xp-cuda.md`.
+
+## Profiling
+
+`profile_detectors.py` shows what limits a detector. A profiler slows the
+detector down, so never publish a time from a profiled run. The commands below
+made the report
+[`2026-12-29-intel-i5-5257u-profile.md`](results/2026-12-29-intel-i5-5257u-profile.md).
+
+Fit the time of a step against the run lengths held (no profiler attached):
+
+```bash
+python benchmarks/profile_detectors.py steps --workload online --n 5000
+python benchmarks/profile_detectors.py steps --workload streaming --n 5000 --max-run-length 1000
+python benchmarks/profile_detectors.py steps --workload streaming --n 5000 --max-run-length 1
+```
+
+Count operator calls and tensor allocations with PyTorch's profiler:
+
+```bash
+python benchmarks/profile_detectors.py ops --workload online --n 1000
+```
+
+Sample one benchmark case with [py-spy](https://github.com/benfred/py-spy)
+(`pip install py-spy`), then sort the samples into kernel arithmetic,
+allocation, tensor overhead and Python:
+
+```bash
+py-spy record --native -r 200 -f raw -o online.folded -- python benchmarks/_worker.py '{"version": "current", "workload": "online", "dims": 1, "n": 1000, "repeats": 20, "threads": 1}'
+python benchmarks/profile_detectors.py stacks online.folded --within online_changepoint_detection
+```
+
+For a flame graph, replace `-f raw -o online.folded` with `-o online.svg`. The
+functions to look inside are `streaming`, `offline_changepoint_detection` and
+`offline_changepoint_marginals` for the other workloads.
 
 ## Detection quality on real data (TCPD)
 
