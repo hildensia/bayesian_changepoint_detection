@@ -26,7 +26,8 @@ let result = online_changepoint_detection(&data, hazard, likelihood, None)?;
 let posterior_after_10 = result.column(10); // R[.., 10]
 let changepoints = map_changepoints(result.map_run_lengths(), 0);
 
-// One observation at a time, with run lengths 0..=500 only.
+// One observation at a time, with run lengths 0..=500 only. The detector
+// allocates its 501 entries per buffer here, and update allocates nothing.
 let likelihood = StudentT::<f32>::new(0.1, 0.01, 1.0, 0.0)?;
 let mut detector = OnlineDetector::new(hazard, likelihood, Some(500))?;
 for x in &data {
@@ -87,8 +88,10 @@ tolerance. The largest differences measured when the tolerances were set:
 | Torch detectors, bounded and unbounded | pins Torch (float32) | 3.9e-6 | 6.6e-6 |
 | Float64 recursion on the Torch series | float64 NumPy | 2.9e-14 | 4.9e-6 |
 
-The MAP run length of every column and the MAP changepoints equal those of
-Torch on every series except `torch_underflow`, where Torch fails.
+The table leaves out `torch_underflow`, where Torch fails. On that series
+the crate is within 4.9e-14 (`f64`) and 2.9e-5 (`f32`, with the bound) of
+the float64 recursion. On every other series the MAP run length of every
+column and the MAP changepoints equal those of Torch.
 
 ## Regenerate the fixtures
 

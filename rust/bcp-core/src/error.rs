@@ -28,8 +28,14 @@ pub enum Error {
         /// The rejected value.
         value: f64,
     },
-    /// `max_run_length` is 0. The smallest bound is 1.
-    InvalidMaxRunLength,
+    /// `max_run_length` is 0 or `usize::MAX`. The smallest bound is 1, and
+    /// the detector holds `max_run_length + 1` run lengths.
+    InvalidMaxRunLength {
+        /// The rejected bound.
+        value: usize,
+    },
+    /// The likelihood given to a new detector has absorbed observations.
+    UsedLikelihood,
     /// The batch function received no observation.
     EmptyData,
     /// An observation is NaN or infinite.
@@ -41,7 +47,7 @@ pub enum Error {
     /// No run length has a finite, nonzero predictive density for an
     /// observation, so the posterior after it is undefined. This needs
     /// arithmetic overflow in the statistics (in `f32`, observations about
-    /// `1e19` apart); a density that is only very small is handled.
+    /// `1e19` apart). A density that is only very small is handled.
     DegeneratePosterior {
         /// Position of the observation, as in `NonFiniteObservation`.
         index: usize,
@@ -69,7 +75,14 @@ impl fmt::Display for Error {
             Error::InvalidPrior { name, value } => {
                 write!(f, "prior parameter {name} is out of range: {value}")
             }
-            Error::InvalidMaxRunLength => write!(f, "max_run_length must be at least 1, got 0"),
+            Error::InvalidMaxRunLength { value } => write!(
+                f,
+                "max_run_length must be at least 1 and below usize::MAX, got {value}"
+            ),
+            Error::UsedLikelihood => write!(
+                f,
+                "the likelihood has absorbed observations; a detector needs a fresh one"
+            ),
             Error::EmptyData => write!(f, "data must contain at least one observation"),
             Error::NonFiniteObservation { index } => write!(
                 f,

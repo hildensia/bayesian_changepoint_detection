@@ -83,13 +83,21 @@ impl<T: Real> StudentT<T> {
     /// # Errors
     ///
     /// [`Error::InvalidPrior`] unless `alpha`, `beta` and `kappa` are
-    /// positive and finite and `mu` is finite. The Python class does not
-    /// check them and returns NaN densities for such a prior.
+    /// positive and finite and `mu` is finite. `beta` must also be positive
+    /// and finite after rounding to `T`. The Python class does not check
+    /// them and returns NaN densities for such a prior.
     pub fn new(alpha: f64, beta: f64, kappa: f64, mu: f64) -> Result<Self, Error> {
         for (name, value) in [("alpha", alpha), ("beta", beta), ("kappa", kappa)] {
             if !(value > 0.0 && value.is_finite()) {
                 return Err(Error::InvalidPrior { name, value });
             }
+        }
+        let rounded = T::from_f64(beta);
+        if !(rounded > T::ZERO && rounded.is_finite()) {
+            return Err(Error::InvalidPrior {
+                name: "beta",
+                value: beta,
+            });
         }
         if !mu.is_finite() {
             return Err(Error::InvalidPrior {

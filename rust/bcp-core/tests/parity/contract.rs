@@ -161,10 +161,22 @@ fn map_changepoints_follows_get_map_changepoints() {
 #[test]
 fn invalid_arguments_are_rejected() {
     let hazard = ConstantHazard::new(40.0).unwrap();
-    assert_eq!(
-        OnlineDetector::new(hazard, prior(), Some(0)).err(),
-        Some(Error::InvalidMaxRunLength)
-    );
+    for value in [0, usize::MAX] {
+        assert_eq!(
+            OnlineDetector::new(hazard, prior(), Some(value)).err(),
+            Some(Error::InvalidMaxRunLength { value })
+        );
+        assert_eq!(
+            online_changepoint_detection::<f64, _, _>(&[0.0], hazard, prior(), Some(value)).err(),
+            Some(Error::InvalidMaxRunLength { value })
+        );
+    }
+    // A beta that is positive in f64 and rounds to 0 in f32.
+    assert!(StudentT::<f64>::new(0.1, 1e-46, 1.0, 0.0).is_ok());
+    assert!(matches!(
+        StudentT::<f32>::new(0.1, 1e-46, 1.0, 0.0),
+        Err(Error::InvalidPrior { name: "beta", .. })
+    ));
     assert_eq!(
         online_changepoint_detection::<f64, _, _>(&[], hazard, prior(), None).err(),
         Some(Error::EmptyData)
@@ -185,6 +197,38 @@ fn invalid_arguments_are_rejected() {
             other => panic!("{name}: {other:?}"),
         }
     }
+}
+
+#[test]
+fn a_used_likelihood_is_rejected() {
+    let hazard = ConstantHazard::new(40.0).unwrap();
+    let mut detector = OnlineDetector::new(hazard, prior(), None).unwrap();
+    detector.update(&0.3).unwrap();
+    let used = detector.likelihood().clone();
+    assert_eq!(
+        OnlineDetector::new(hazard, used, None).err(),
+        Some(Error::UsedLikelihood)
+    );
+}
+
+#[test]
+fn a_bound_at_or_above_the_series_length_is_no_bound() {
+    // It also allocates for the series, not for the bound.
+    let data = &series()[..12];
+    let exact = run(data, 40.0, None);
+    assert_eq!(run(data, 40.0, Some(12)), exact);
+    assert_eq!(run(data, 40.0, Some(usize::MAX - 1)), exact);
+    assert_ne!(run(data, 40.0, Some(11)), exact);
+}
+
+#[test]
+fn a_lag_above_the_bound_is_an_error_and_not_zeros() {
+    let result = run(&series()[..10], 40.0, Some(3));
+    assert_eq!(result.changepoint_probabilities(3).unwrap().len(), 8);
+    assert_eq!(
+        result.changepoint_probabilities(5),
+        Err(Error::LagOutOfRange { lag: 5, max: 3 })
+    );
 }
 
 /// A hazard that is a probability up to run length 2 only.
@@ -217,9 +261,19 @@ fn a_hazard_outside_the_unit_interval_is_rejected() {
         detector.update(&x).unwrap();
     }
     let before = detector.run_length_posterior().to_vec();
-    assert_eq!(detector.update(&0.4).err(), Some(expected));
+    assert_eq!(detector.update(&0.4).err(), Some(expected.clone()));
     assert_eq!(detector.run_length_posterior(), before);
     assert_eq!(detector.observations(), 3);
+    // Three observations read H(0), H(1) and H(2) only, in the batch
+    // function as in the stream. A fourth reads H(3).
+    assert!(
+        online_changepoint_detection::<f64, _, _>(&[0.1, 0.2, 0.3], Broken, prior(), None).is_ok()
+    );
+    assert_eq!(
+        online_changepoint_detection::<f64, _, _>(&[0.1, 0.2, 0.3, 0.4], Broken, prior(), None)
+            .err(),
+        Some(expected)
+    );
 }
 
 #[test]

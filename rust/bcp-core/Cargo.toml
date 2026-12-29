@@ -11,7 +11,8 @@ publish = false
 [dependencies]
 # The only dependency. `std` has no stable log-gamma, and the Student-t
 # normalizing constant needs one. `libm::lgamma` is the port of the musl
-# (FreeBSD msun) routine; `tests/lgamma.rs` checks it against `scipy`.
+# (FreeBSD msun) routine; `lgamma_matches_scipy` in `tests/parity/math.rs`
+# checks it against `scipy`.
 libm = "0.2"
 
 [[bench]]

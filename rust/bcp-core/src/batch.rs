@@ -80,13 +80,12 @@ impl<T: Real> RunLengthPosterior<T> {
     ///
     /// # Errors
     ///
-    /// [`Error::LagOutOfRange`] if `lag > n`.
+    /// [`Error::LagOutOfRange`] if `lag > n`, or if `lag` is above the
+    /// bound on the run length: no column holds that run length.
     pub fn changepoint_probabilities(&self, lag: usize) -> Result<Vec<T>, Error> {
-        if lag > self.observations {
-            return Err(Error::LagOutOfRange {
-                lag,
-                max: self.observations,
-            });
+        let max = self.observations.min(self.limit - 1);
+        if lag > max {
+            return Err(Error::LagOutOfRange { lag, max });
         }
         Ok((lag..=self.observations)
             .map(|t| self.probability(lag, t))
@@ -111,7 +110,8 @@ fn packed_len(columns: usize, limit: usize) -> usize {
 /// the same name, plus the `max_run_length` of `OnlineChangepointDetector`.
 ///
 /// `likelihood` must be fresh. `max_run_length = None` gives the exact
-/// posterior.
+/// posterior, and so does a bound of `data.len()` or more, which is
+/// treated as no bound.
 ///
 /// # Errors
 ///
@@ -137,8 +137,12 @@ where
         return Err(Error::NonFiniteObservation { index });
     }
     let observations = data.len();
-    let limit = max_run_length.map_or(observations + 1, |k| k + 1);
+    // No run exceeds the series, so a bound that long drops nothing. Without
+    // it the buffers follow the series and not the bound. `usize::MAX` stays,
+    // for the detector to reject.
+    let max_run_length = max_run_length.filter(|&k| k < observations || k == usize::MAX);
     let mut detector = OnlineDetector::new(hazard, likelihood, max_run_length)?;
+    let limit = max_run_length.map_or(observations + 1, |k| k + 1);
     detector.reserve(observations)?;
 
     let mut columns = Vec::with_capacity(packed_len(observations + 1, limit));

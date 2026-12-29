@@ -34,9 +34,12 @@ use crate::real::Real;
 /// after each update the longer ones are dropped and the rest is
 /// renormalized. The result is exact for the first `k` observations. After
 /// them it is the posterior conditioned on the current segment being at
-/// most `k` long. All buffers are allocated in [`new`](Self::new), and
-/// [`update`](Self::update) allocates nothing.
-#[derive(Debug, Clone)]
+/// most `k` long. [`new`](Self::new) then allocates every buffer, `k + 1`
+/// entries each, and [`update`](Self::update) allocates nothing.
+///
+/// The detector is not `Clone`: a clone of a `Vec` keeps no spare capacity,
+/// so the clone would allocate in `update`.
+#[derive(Debug)]
 pub struct OnlineDetector<T: Real, H: Hazard, L: Likelihood<T>> {
     hazard: H,
     likelihood: L,
@@ -59,19 +62,20 @@ pub struct OnlineDetector<T: Real, H: Hazard, L: Likelihood<T>> {
 impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// A detector that has seen no observation.
     ///
-    /// `likelihood` must be fresh: a model that has absorbed observations
-    /// belongs to another detector.
-    ///
     /// # Errors
     ///
-    /// [`Error::InvalidMaxRunLength`] if `max_run_length` is `Some(0)`, and
-    /// [`Error::HazardOutOfRange`] if the hazard is not a probability at
-    /// run length 0 or, with a bound, at any run length up to the bound.
+    /// [`Error::InvalidMaxRunLength`] if `max_run_length` is `Some(0)` or
+    /// `Some(usize::MAX)`, [`Error::UsedLikelihood`] if `likelihood` has
+    /// absorbed observations, and [`Error::HazardOutOfRange`] if the hazard
+    /// is not a probability at run length 0 or, with a bound, at any run
+    /// length up to the bound.
     pub fn new(hazard: H, likelihood: L, max_run_length: Option<usize>) -> Result<Self, Error> {
-        if max_run_length == Some(0) {
-            return Err(Error::InvalidMaxRunLength);
+        if let Some(value @ (0 | usize::MAX)) = max_run_length {
+            return Err(Error::InvalidMaxRunLength { value });
         }
-        debug_assert_eq!(likelihood.run_lengths(), 1, "the likelihood is not fresh");
+        if likelihood.run_lengths() != 1 {
+            return Err(Error::UsedLikelihood);
+        }
         let mut detector = Self {
             hazard,
             likelihood,
@@ -86,7 +90,8 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
             next_posterior: Vec::new(),
             terms: Vec::new(),
         };
-        detector.prepare(max_run_length.map_or(1, |k| k + 1))?;
+        let run_lengths = max_run_length.map_or(1, |k| k + 1);
+        detector.prepare(run_lengths, run_lengths)?;
         Ok(detector)
     }
 
@@ -97,10 +102,15 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// # Errors
     ///
     /// [`Error::HazardOutOfRange`] if the hazard is not a probability at a
-    /// run length those observations can reach.
+    /// run length that the updates for those observations read.
     pub fn reserve(&mut self, additional: usize) -> Result<(), Error> {
-        let reachable = self.log_posterior.len() + additional;
-        self.prepare(reachable.min(self.limit()))
+        // The last of those updates starts from one run length fewer than
+        // it ends with, and reads the hazard for the ones it starts from.
+        let reachable = self.log_posterior.len().saturating_add(additional);
+        self.prepare(
+            reachable.min(self.limit()),
+            (reachable - 1).min(self.limit()),
+        )
     }
 
     /// Processes one observation and returns the new run-length posterior,
@@ -245,9 +255,9 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     }
 
     /// Makes every buffer ready for a posterior over `run_lengths` run
-    /// lengths.
-    fn prepare(&mut self, run_lengths: usize) -> Result<(), Error> {
-        self.extend_hazard(run_lengths)?;
+    /// lengths, and evaluates the hazard for the first `hazard_values`.
+    fn prepare(&mut self, run_lengths: usize, hazard_values: usize) -> Result<(), Error> {
+        self.extend_hazard(hazard_values)?;
         self.likelihood.reserve(run_lengths);
         for buffer in [
             &mut self.log_posterior,
