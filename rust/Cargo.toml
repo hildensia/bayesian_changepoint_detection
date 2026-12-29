@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["bcp-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/hildensia/bayesian_changepoint_detection"
+
+[profile.release]
+# The bench target and a later PyO3 wheel both want the fully optimized kernel.
+lto = "thin"
+codegen-units = 1

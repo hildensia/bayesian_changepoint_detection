@@ -1,0 +1,19 @@
+[package]
+name = "bcp-core"
+description = "Bayesian online changepoint detection (Adams and MacKay 2007) in log space, with no Python dependency"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../README.md"
+publish = false
+
+[dependencies]
+# The only dependency. `std` has no stable log-gamma, and the Student-t
+# normalizing constant needs one. `libm::lgamma` is the port of the musl
+# (FreeBSD msun) routine; `tests/lgamma.rs` checks it against `scipy`.
+libm = "0.2"
+
+[[bench]]
+name = "streaming"
+harness = false
