@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._backends import RUST_INSTALLED
+
 pytestmark = pytest.mark.behavior
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,7 +22,10 @@ FENCE = re.compile(r"^```python[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
 def python_blocks(path):
-    return [match.group(1) for match in FENCE.finditer(path.read_text())]
+    blocks = [match.group(1) for match in FENCE.finditer(path.read_text())]
+    if RUST_INSTALLED:
+        return blocks
+    return [source for source in blocks if 'backend="rust"' not in source]
 
 
 def test_docs_contain_python_blocks():

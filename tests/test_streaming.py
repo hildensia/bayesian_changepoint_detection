@@ -26,6 +26,7 @@ from bayesian_changepoint_detection.online_likelihoods import (
     MultivariateT,
     StudentT,
 )
+from tests._backends import needs_rust
 from tests._reference_bocpd import reference_mv_bocpd
 
 HAZARD = partial(constant_hazard, 40, device="cpu")
@@ -82,9 +83,43 @@ def test_bounded_run_length_matches_the_truncated_reference(max_run_length):
         assert np.all(expected[keep:, t + 1] == 0.0)
 
 
+@pytest.mark.math
+@pytest.mark.parametrize("max_run_length", [None, 1, 5, 20])
+def test_univariate_matches_the_numpy_reference(max_run_length, backend):
+    # In one dimension the Normal-Wishart reference with dof0 = 2 alpha and
+    # W0 = 1 / (2 beta) is the Normal-Gamma model of StudentT.
+    x = mean_shift(5, n=30).to(torch.float64)
+    alpha, beta, kappa, mu = 0.7, 0.4, 2.0, 0.3
+    expected = reference_mv_bocpd(
+        x.numpy()[:, None],
+        lam=40,
+        dof0=2 * alpha,
+        kappa0=kappa,
+        mu0=np.array([mu]),
+        W0=np.array([[1 / (2 * beta)]]),
+        max_run_length=max_run_length,
+    )
+    detector = OnlineChangepointDetector(
+        HAZARD,
+        StudentT(alpha, beta, kappa, mu, device="cpu"),
+        max_run_length=max_run_length,
+        backend=backend,
+    )
+    for t, value in enumerate(x):
+        posterior = detector.update(value).numpy()
+        column = expected[:, t + 1]
+        assert np.abs(posterior - column[: len(posterior)]).max() < 1e-5
+        assert np.all(column[len(posterior) :] == 0.0)
+        assert detector.map_run_length == column.argmax()
+
+
 @pytest.mark.behavior
-@pytest.mark.parametrize("dims", [None, 3], ids=["univariate", "multivariate"])
-def test_agrees_with_the_batch_detector(dims):
+@pytest.mark.parametrize(
+    "dims, backend",
+    [(None, "torch"), pytest.param(None, "rust", marks=needs_rust), (3, "torch")],
+    ids=["univariate", "univariate-rust", "multivariate"],
+)
+def test_agrees_with_the_batch_detector(dims, backend):
     # Same recursion. Both normalize only the active run lengths, so the
     # posteriors match bit for bit.
     data = mean_shift(2, dims=dims)
@@ -94,9 +129,9 @@ def test_agrees_with_the_batch_detector(dims):
         else (lambda: MultivariateT(dims=dims, device="cpu"))
     )
     R, map_run_lengths = online_changepoint_detection(
-        data, HAZARD, make(), device="cpu"
+        data, HAZARD, make(), device="cpu", backend=backend
     )
-    detector = OnlineChangepointDetector(HAZARD, make())
+    detector = OnlineChangepointDetector(HAZARD, make(), backend=backend)
     for t, x in enumerate(data):
         posterior = detector.update(x)
         assert torch.equal(posterior, R[: t + 2, t + 1])
@@ -109,10 +144,10 @@ def test_agrees_with_the_batch_detector(dims):
 
 
 @pytest.mark.behavior
-def test_batch_posterior_is_contiguous_and_zero_below_the_diagonal():
+def test_batch_posterior_is_contiguous_and_zero_below_the_diagonal(backend):
     data = mean_shift(6)
     R, _ = online_changepoint_detection(
-        data, HAZARD, StudentT(device="cpu"), device="cpu"
+        data, HAZARD, StudentT(device="cpu"), device="cpu", backend=backend
     )
     length = data.shape[0]
     assert R.is_contiguous()
@@ -123,18 +158,18 @@ def test_batch_posterior_is_contiguous_and_zero_below_the_diagonal():
 
 
 @pytest.mark.behavior
-def test_a_bound_above_the_stream_length_changes_nothing():
+def test_a_bound_above_the_stream_length_changes_nothing(backend):
     data = mean_shift(3)
-    exact = OnlineChangepointDetector(HAZARD, StudentT(device="cpu"))
+    exact = OnlineChangepointDetector(HAZARD, StudentT(device="cpu"), backend=backend)
     bounded = OnlineChangepointDetector(
-        HAZARD, StudentT(device="cpu"), max_run_length=len(data)
+        HAZARD, StudentT(device="cpu"), max_run_length=len(data), backend=backend
     )
     for x in data:
         assert torch.equal(exact.update(x), bounded.update(x))
 
 
 @pytest.mark.behavior
-def test_bounded_memory_on_a_long_stream():
+def test_bounded_memory_on_a_long_stream(backend):
     # 2 000 observations, bound 50: the posterior and every parameter vector
     # stay at 51 entries, and the change at 1 000 is still found.
     gen = torch.Generator().manual_seed(4)
@@ -143,7 +178,10 @@ def test_bounded_memory_on_a_long_stream():
     )
     likelihood = StudentT(device="cpu")
     detector = OnlineChangepointDetector(
-        partial(constant_hazard, 500, device="cpu"), likelihood, max_run_length=50
+        partial(constant_hazard, 500, device="cpu"),
+        likelihood,
+        max_run_length=50,
+        backend=backend,
     )
     starts = set()
     for x in data:
@@ -152,16 +190,19 @@ def test_bounded_memory_on_a_long_stream():
         assert posterior.sum().item() == pytest.approx(1.0, abs=1e-5)
         if detector.t > 10 and detector.changepoint_probability(10) > 0.5:
             starts.add(detector.t - 10)
-    assert {
-        name: getattr(likelihood, name).shape[0]
-        for name in likelihood._run_length_state
-    } == dict.fromkeys(likelihood._run_length_state, 51)
     assert starts == {1000}
+    if backend == "torch":  # the Rust backend keeps these vectors in Rust
+        assert {
+            name: getattr(likelihood, name).shape[0]
+            for name in likelihood._run_length_state
+        } == dict.fromkeys(likelihood._run_length_state, 51)
 
 
 @pytest.mark.behavior
-def test_rejected_observations_leave_the_state_alone():
-    detector = OnlineChangepointDetector(HAZARD, StudentT(device="cpu"))
+def test_rejected_observations_leave_the_state_alone(backend):
+    detector = OnlineChangepointDetector(
+        HAZARD, StudentT(device="cpu"), backend=backend
+    )
     for x in [0.1, -0.3, 0.2]:
         detector.update(x)
     before = detector.run_length_posterior
@@ -169,6 +210,59 @@ def test_rejected_observations_leave_the_state_alone():
     for x in bad:
         with pytest.raises(ValueError):
             detector.update(x)
+    assert detector.t == 3
+    assert torch.equal(detector.run_length_posterior, before)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize(
+    "dims, backend",
+    [(None, "torch"), pytest.param(None, "rust", marks=needs_rust), (3, "torch")],
+    ids=["univariate", "univariate-rust", "multivariate"],
+)
+def test_update_many_is_one_update_per_observation(dims, backend):
+    def make():
+        likelihood = (
+            StudentT(device="cpu")
+            if dims is None
+            else MultivariateT(dims=dims, device="cpu")
+        )
+        return OnlineChangepointDetector(
+            HAZARD, likelihood, max_run_length=20, backend=backend
+        )
+
+    data = mean_shift(7, n=40, dims=dims)
+    one_by_one, batched = make(), make()
+    expected = []
+    for x in data:
+        one_by_one.update(x)
+        expected.append(one_by_one.map_run_length)
+    # In two pieces, so that the second starts from a nonempty state.
+    pieces = [batched.update_many(data[:30]), batched.update_many(data[30:])]
+    map_run_lengths = torch.cat(pieces)
+    assert map_run_lengths.dtype == torch.long
+    assert map_run_lengths.tolist() == expected
+    assert batched.t == one_by_one.t == len(data)
+    assert torch.equal(batched.run_length_posterior, one_by_one.run_length_posterior)
+
+
+@pytest.mark.behavior
+def test_update_many_rejects_a_bad_series_as_a_whole(backend):
+    detector = OnlineChangepointDetector(
+        HAZARD, StudentT(device="cpu"), backend=backend
+    )
+    detector.update_many([0.1, -0.3, 0.2])
+    before = detector.run_length_posterior
+    bad = [
+        [0.5, float("nan")],
+        torch.zeros(0),
+        torch.zeros(4, 2),
+        torch.zeros(4).to(torch.complex64),
+        torch.tensor(1.0),
+    ]
+    for data in bad:
+        with pytest.raises(ValueError):
+            detector.update_many(data)
     assert detector.t == 3
     assert torch.equal(detector.run_length_posterior, before)
 
@@ -185,9 +279,9 @@ def test_multivariate_observations_must_have_the_model_dimension():
 
 
 @pytest.mark.behavior
-def test_changepoint_probability_range():
+def test_changepoint_probability_range(backend):
     detector = OnlineChangepointDetector(
-        HAZARD, StudentT(device="cpu"), max_run_length=5
+        HAZARD, StudentT(device="cpu"), max_run_length=5, backend=backend
     )
     with pytest.raises(ValueError, match="lag"):
         detector.changepoint_probability(1)  # nothing seen yet
@@ -205,9 +299,11 @@ def test_changepoint_probability_range():
     "bound, error",
     [(0, ValueError), (-3, ValueError), (2.5, TypeError), (True, TypeError)],
 )
-def test_invalid_bounds_are_rejected(bound, error):
+def test_invalid_bounds_are_rejected(bound, error, backend):
     with pytest.raises(error):
-        OnlineChangepointDetector(HAZARD, StudentT(device="cpu"), max_run_length=bound)
+        OnlineChangepointDetector(
+            HAZARD, StudentT(device="cpu"), max_run_length=bound, backend=backend
+        )
 
 
 class PdfOnlyLikelihood(BaseLikelihood):

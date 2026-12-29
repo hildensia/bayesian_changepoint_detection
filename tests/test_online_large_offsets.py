@@ -69,7 +69,7 @@ def three_segments(offset, length=100, seed=0):
 
 @pytest.mark.math
 @pytest.mark.parametrize("offset", [0.0, 1e3, 1e5, 1e6, 1e8])
-def test_student_t_matches_float64_reference(offset):
+def test_student_t_matches_float64_reference(offset, backend):
     x = three_segments(offset)
     expected = reference_student_t(x, 250, 0.1, 0.01, 1.0, offset)
     R, map_run_lengths = online_changepoint_detection(
@@ -77,6 +77,7 @@ def test_student_t_matches_float64_reference(offset):
         HAZARD,
         StudentT(alpha=0.1, beta=0.01, kappa=1, mu=offset, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     assert np.abs(R.double().numpy() - expected).max() < 1e-4  # 3e-6 measured
     assert np.array_equal(map_run_lengths.numpy(), expected.argmax(axis=0))

@@ -63,7 +63,7 @@ def reference_bocpd(x, lam, alpha0, beta0, kappa0, mu0):
 
 @pytest.mark.math
 @pytest.mark.parametrize("seed", [0, 1])
-def test_run_length_posterior_matches_numpy_reference(seed):
+def test_run_length_posterior_matches_numpy_reference(seed, backend):
     rng = np.random.default_rng(seed)
     x = np.concatenate([rng.normal(0, 1, 40), rng.normal(3, 1, 40)])
     expected = reference_bocpd(x, lam=50, alpha0=0.1, beta0=0.01, kappa0=1.0, mu0=0.0)
@@ -73,6 +73,7 @@ def test_run_length_posterior_matches_numpy_reference(seed):
         partial(constant_hazard, 50, device="cpu"),
         StudentT(0.1, 0.01, 1.0, 0.0, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     assert R.shape == expected.shape
     # float32 recursion over 80 steps vs float64 reference
@@ -81,7 +82,7 @@ def test_run_length_posterior_matches_numpy_reference(seed):
 
 
 @pytest.mark.math
-def test_columns_are_normalized_and_run_length_zero_equals_hazard():
+def test_columns_are_normalized_and_run_length_zero_equals_hazard(backend):
     """P(r_t = 0 | x_1..t) is the hazard under a constant hazard: a known
     property of the recursion, and the reason it is not a detection signal."""
     torch.manual_seed(0)
@@ -91,13 +92,14 @@ def test_columns_are_normalized_and_run_length_zero_equals_hazard():
         partial(constant_hazard, 40, device="cpu"),
         StudentT(0.1, 0.01, 1.0, 0.0, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     assert torch.allclose(R.sum(dim=0), torch.ones(R.shape[1]), atol=1e-5)
     assert torch.allclose(R[0, 1:], torch.full((R.shape[1] - 1,), 1 / 40), atol=1e-5)
 
 
 @pytest.mark.behavior
-def test_single_mean_shift_is_detected_at_the_right_place():
+def test_single_mean_shift_is_detected_at_the_right_place(backend):
     torch.manual_seed(0)
     data = torch.cat([torch.randn(80), torch.randn(80) + 5])
     R, map_run_lengths = online_changepoint_detection(
@@ -105,6 +107,7 @@ def test_single_mean_shift_is_detected_at_the_right_place():
         partial(constant_hazard, 100, device="cpu"),
         StudentT(0.1, 0.01, 1.0, 0.0, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     # MAP run length grows to 80 and resets to 1 right after the shift.
     assert map_run_lengths[80] == 80
@@ -118,7 +121,7 @@ def test_single_mean_shift_is_detected_at_the_right_place():
 
 
 @pytest.mark.behavior
-def test_no_changepoint_series_reports_nothing():
+def test_no_changepoint_series_reports_nothing(backend):
     torch.manual_seed(3)
     data = torch.randn(200)
     R, _ = online_changepoint_detection(
@@ -126,6 +129,7 @@ def test_no_changepoint_series_reports_nothing():
         partial(constant_hazard, 100, device="cpu"),
         StudentT(0.1, 0.01, 1.0, 0.0, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     assert get_map_changepoints(R).numel() == 0
     # Position 0 is trivially a segment start; everything after it must be
@@ -134,7 +138,7 @@ def test_no_changepoint_series_reports_nothing():
 
 
 @pytest.mark.behavior
-def test_multiple_changes_with_min_separation():
+def test_multiple_changes_with_min_separation(backend):
     torch.manual_seed(0)
     data = torch.cat(
         [
@@ -149,6 +153,7 @@ def test_multiple_changes_with_min_separation():
         partial(constant_hazard, 50, device="cpu"),
         StudentT(0.1, 0.01, 1.0, 0.0, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     found = get_map_changepoints(R, min_separation=10).tolist()
     assert len(found) == 3
@@ -196,7 +201,7 @@ def test_multivariate():
 
 
 @pytest.mark.behavior
-def test_univariate():
+def test_univariate(backend):
     """Mean shift at t=50; the MAP run length must drop sharply there
     (the assertion the original test.py made before the 1.0 migration)."""
     np.random.seed(seed=34)
@@ -206,19 +211,24 @@ def test_univariate():
         partial(constant_hazard, 20, device="cpu"),
         StudentT(0.1, 0.01, 1, 0, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     assert maxes[50] - maxes[51] > 40
 
 
 @pytest.mark.behavior
-def test_input_validation():
+def test_input_validation(backend):
     """Same contract as the offline detector and viterbi_changepoints: an
     empty series and non-finite values raise instead of yielding a 1x1
     posterior or a non-finite R with MAP run length 0 (1.1.0 behavior)."""
     hazard = partial(constant_hazard, 50, device="cpu")
     with pytest.raises(ValueError, match="at least one observation"):
         online_changepoint_detection(
-            torch.zeros(0), hazard, StudentT(device="cpu"), device="cpu"
+            torch.zeros(0),
+            hazard,
+            StudentT(device="cpu"),
+            device="cpu",
+            backend=backend,
         )
     for bad in (float("nan"), float("inf"), float("-inf")):
         with pytest.raises(ValueError, match="NaN or Inf"):
@@ -227,6 +237,7 @@ def test_input_validation():
                 hazard,
                 StudentT(device="cpu"),
                 device="cpu",
+                backend=backend,
             )
     with pytest.raises(ValueError, match="NaN or Inf"):
         online_changepoint_detection(
@@ -238,7 +249,7 @@ def test_input_validation():
 
 
 @pytest.mark.behavior
-def test_accepts_lists_arrays_and_other_dtypes():
+def test_accepts_lists_arrays_and_other_dtypes(backend):
     """ensure_tensor coerces lists, NumPy arrays, float64 and integer input;
     the recursion runs in float32 either way."""
     hazard = partial(constant_hazard, 50, device="cpu")
@@ -246,7 +257,7 @@ def test_accepts_lists_arrays_and_other_dtypes():
     outs = []
     for data in (series, np.array(series), torch.tensor(series, dtype=torch.float64)):
         R, m = online_changepoint_detection(
-            data, hazard, StudentT(device="cpu"), device="cpu"
+            data, hazard, StudentT(device="cpu"), device="cpu", backend=backend
         )
         assert R.dtype == torch.float32 and R.shape == (6, 6)
         outs.append(R)
@@ -254,6 +265,10 @@ def test_accepts_lists_arrays_and_other_dtypes():
         outs[0], outs[2], atol=1e-6
     )
     R_int, _ = online_changepoint_detection(
-        torch.tensor([1, 2, 3, 40, 41]), hazard, StudentT(device="cpu"), device="cpu"
+        torch.tensor([1, 2, 3, 40, 41]),
+        hazard,
+        StudentT(device="cpu"),
+        device="cpu",
+        backend=backend,
     )
     assert torch.isfinite(R_int).all()
