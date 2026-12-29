@@ -129,6 +129,28 @@ jobs:
           name: site
           path: site/
 
+  rust:
+    # The Rust core in rust/: formatting, lints and tests. The tests read the
+    # fixtures committed in rust/bcp-core/tests/fixtures, so the job needs no
+    # Python. Linux only for now.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo test --locked
+
   build:
     # Build the sdist and wheel, check their metadata, then install the wheel
     # into a clean environment (no repository checkout on sys.path) and run

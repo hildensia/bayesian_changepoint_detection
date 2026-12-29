@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `rust/`: a Cargo workspace with the crate `bcp-core`, a Rust
+  implementation of the online detector (Adams & MacKay 2007) with the
+  univariate Student-t likelihood, in `f32` or `f64`. It has the semantics
+  of `online_changepoint_detection` and `OnlineChangepointDetector`
+  (`max_run_length` included) and runs the recursion in log space. The
+  crate is experimental: the Python package does not use it, and nothing in
+  the Python distribution changes. Its tests compare it with `scipy`, with
+  an enumeration of all segmentations, with the NumPy references and with
+  the Torch detectors (`rust/README.md`).
 - `benchmarks/performance.py` records the import time, the streaming latency
   per observation (p50, p95, p99), the load during each run, and who chose the
   thread count. `--rerun` repeats the cases that other processes disturbed. The
