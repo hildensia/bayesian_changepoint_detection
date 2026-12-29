@@ -321,9 +321,17 @@ def run(args):
                     "discarded": discarded,
                 }
             )
+            _save(report, args.output)
     _wait_until_quiet(args.other_cpu)
     report["import_seconds"] = import_times(args.rounds)
+    _save(report, args.output)
     return report
+
+
+def _save(report, path):
+    with open(path, "w") as f:
+        json.dump(report, f, indent=1)
+        f.write("\n")
 
 
 # --- report ------------------------------------------------------------------
@@ -507,11 +515,7 @@ def main():
     if args.command == "worker":
         print(json.dumps(worker(args.case)))
     elif args.command == "run":
-        report = run(args)
-        with open(args.output, "w") as f:
-            json.dump(report, f, indent=1)
-            f.write("\n")
-        print_report(report)
+        print_report(run(args))
     elif args.command == "report":
         with open(args.file) as f:
             print_report(json.load(f))
