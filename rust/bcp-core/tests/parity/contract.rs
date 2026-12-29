@@ -222,6 +222,16 @@ fn a_bound_at_or_above_the_series_length_is_no_bound() {
 }
 
 #[test]
+fn a_bound_larger_than_memory_streams_like_no_bound() {
+    let hazard = ConstantHazard::new(40.0).unwrap();
+    let mut bounded = OnlineDetector::new(hazard, prior(), Some(usize::MAX - 1)).unwrap();
+    let mut exact = OnlineDetector::new(hazard, prior(), None).unwrap();
+    for x in &series() {
+        assert_eq!(bounded.update(x).unwrap(), exact.update(x).unwrap());
+    }
+}
+
+#[test]
 fn a_lag_above_the_bound_is_an_error_and_not_zeros() {
     let result = run(&series()[..10], 40.0, Some(3));
     assert_eq!(result.changepoint_probabilities(3).unwrap().len(), 8);

@@ -1,0 +1,211 @@
+//! Python bindings of [`bcp_core`]: the extension module
+//! `bayesian_changepoint_rust`, which the Python package
+//! `bayesian_changepoint_detection` runs under `backend="rust"`.
+//!
+//! The detector state is `f32`, as in the Torch backend. Series and results
+//! cross the boundary as NumPy arrays. A contiguous float64 series is read in
+//! place, and any other layout is copied once. The Python package validates
+//! the input, so the checks here only keep a direct caller from undefined
+//! results.
+//!
+//! The native loops release the GIL. They take it back every [`CHUNK`]
+//! observations, so that Python can act on a signal such as Ctrl-C.
+
+#![deny(unsafe_code)]
+#![warn(missing_docs)]
+
+use std::borrow::Cow;
+
+use bcp_core::{ConstantHazard, Error, StudentT};
+use numpy::{PyArray1, PyReadonlyArray1, PyReadwriteArray2, PyUntypedArrayMethods};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+type Detector = bcp_core::OnlineDetector<f32, ConstantHazard, StudentT<f32>>;
+
+/// Observations processed between two checks for a Python signal.
+const CHUNK: usize = 256;
+
+fn value_error(error: Error) -> PyErr {
+    PyValueError::new_err(error.to_string())
+}
+
+fn new_detector(
+    lam: f64,
+    alpha: f64,
+    beta: f64,
+    kappa: f64,
+    mu: f64,
+    max_run_length: Option<usize>,
+) -> PyResult<Detector> {
+    let build = || {
+        let hazard = ConstantHazard::new(lam)?;
+        let likelihood = StudentT::new(alpha, beta, kappa, mu)?;
+        Detector::new(hazard, likelihood, max_run_length)
+    };
+    build().map_err(value_error)
+}
+
+fn contiguous<'a>(data: &'a PyReadonlyArray1<'_, f64>) -> Cow<'a, [f64]> {
+    match data.as_slice() {
+        Ok(slice) => Cow::Borrowed(slice),
+        Err(_) => Cow::Owned(data.as_array().to_vec()),
+    }
+}
+
+/// Feeds `data` to `detector` without the GIL and returns the MAP run length
+/// after each observation. `visit` receives the position in `data` and the
+/// posterior after it.
+fn feed(
+    py: Python<'_>,
+    detector: &mut Detector,
+    data: &[f64],
+    mut visit: impl FnMut(usize, &[f32]) + Send,
+) -> PyResult<Vec<i64>> {
+    let mut map_run_lengths = Vec::with_capacity(data.len());
+    for chunk in data.chunks(CHUNK) {
+        py.check_signals()?;
+        py.detach(|| {
+            for x in chunk {
+                visit(map_run_lengths.len(), detector.update(x)?);
+                map_run_lengths.push(detector.map_run_length() as i64);
+            }
+            Ok(())
+        })
+        .map_err(value_error)?;
+    }
+    Ok(map_run_lengths)
+}
+
+/// Moves the part of a square matrix below the diagonal above it, and leaves
+/// zeros below. What was above the diagonal is overwritten.
+fn transpose_lower_triangle(matrix: &mut [f32], side: usize) {
+    // One side of the copy walks down a column. Blocks keep the cache lines
+    // that it touches in cache until the next row needs them.
+    const BLOCK: usize = 32;
+    for rows in (0..side).step_by(BLOCK) {
+        for columns in (0..=rows).step_by(BLOCK) {
+            for row in rows..(rows + BLOCK).min(side) {
+                for column in columns..(columns + BLOCK).min(row) {
+                    matrix[column * side + row] = matrix[row * side + column];
+                    matrix[row * side + column] = 0.0;
+                }
+            }
+        }
+    }
+}
+
+/// Runs the detector over a series and writes the run-length matrix to `out`.
+///
+/// `data` holds `n` float64 observations. `out` is a C-contiguous float32
+/// array of shape `(n + 1, n + 1)`, and every entry of it is overwritten:
+/// `out[r, t]` is `P(run length = r | the first t observations)`. Returns
+/// the MAP run length after `0, 1, ..., n` observations, as int64.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn online_changepoint_detection<'py>(
+    py: Python<'py>,
+    data: PyReadonlyArray1<'py, f64>,
+    mut out: PyReadwriteArray2<'py, f32>,
+    lam: f64,
+    alpha: f64,
+    beta: f64,
+    kappa: f64,
+    mu: f64,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let data = contiguous(&data);
+    let side = data.len() + 1;
+    if out.shape() != [side, side] {
+        return Err(PyValueError::new_err(format!(
+            "out must have shape ({side}, {side}), got {:?}",
+            out.shape()
+        )));
+    }
+    let matrix = out.as_slice_mut()?;
+    let mut detector = new_detector(lam, alpha, beta, kappa, mu, None)?;
+    detector.reserve(data.len()).map_err(value_error)?;
+
+    // One posterior per row first, because the rows are contiguous.
+    matrix[0] = 1.0;
+    let mut map_run_lengths = vec![0];
+    map_run_lengths.extend(feed(py, &mut detector, &data, |t, posterior| {
+        matrix[(t + 1) * side..][..posterior.len()].copy_from_slice(posterior);
+    })?);
+    py.detach(|| transpose_lower_triangle(matrix, side));
+    Ok(PyArray1::from_vec(py, map_run_lengths))
+}
+
+/// The detector fed one observation, or one batch, at a time.
+///
+/// With `max_run_length = k` it keeps run lengths `0..=k` only. A call from a
+/// second thread during an update raises `RuntimeError`.
+#[pyclass(module = "bayesian_changepoint_rust")]
+struct OnlineDetector(Detector);
+
+#[pymethods]
+impl OnlineDetector {
+    #[new]
+    #[pyo3(signature = (lam, alpha, beta, kappa, mu, max_run_length=None))]
+    fn new(
+        lam: f64,
+        alpha: f64,
+        beta: f64,
+        kappa: f64,
+        mu: f64,
+        max_run_length: Option<usize>,
+    ) -> PyResult<Self> {
+        new_detector(lam, alpha, beta, kappa, mu, max_run_length).map(Self)
+    }
+
+    /// The number of observations processed so far.
+    #[getter]
+    fn t(&self) -> usize {
+        self.0.observations()
+    }
+
+    /// The most probable current run length.
+    #[getter]
+    fn map_run_length(&self) -> usize {
+        self.0.map_run_length()
+    }
+
+    /// A copy of the posterior over run lengths `0, 1, ...`, as float32.
+    fn run_length_posterior<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f32>> {
+        PyArray1::from_slice(py, self.0.run_length_posterior())
+    }
+
+    /// Processes one observation and returns a copy of the new posterior. An
+    /// observation that raises leaves the detector as it was.
+    fn update<'py>(&mut self, py: Python<'py>, x: f64) -> PyResult<Bound<'py, PyArray1<f32>>> {
+        let detector = &mut self.0;
+        let posterior = py.detach(|| detector.update(&x)).map_err(value_error)?;
+        Ok(PyArray1::from_slice(py, posterior))
+    }
+
+    /// Processes a float64 series and returns the MAP run length after each
+    /// observation, as int64. If an observation raises, the detector keeps
+    /// the ones before it.
+    fn update_many<'py>(
+        &mut self,
+        py: Python<'py>,
+        data: PyReadonlyArray1<'py, f64>,
+    ) -> PyResult<Bound<'py, PyArray1<i64>>> {
+        let map_run_lengths = feed(py, &mut self.0, &contiguous(&data), |_, _| ())?;
+        Ok(PyArray1::from_vec(py, map_run_lengths))
+    }
+}
+
+/// The Rust backend of `bayesian_changepoint_detection` (experimental).
+#[pymodule]
+fn bayesian_changepoint_rust(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(online_changepoint_detection, module)?)?;
+    module.add_class::<OnlineDetector>()?;
+    // `maturin develop` builds without optimization by default. The benchmark
+    // reads this and refuses such a build.
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    module.add("BUILD_PROFILE", profile)
+}

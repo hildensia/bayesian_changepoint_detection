@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["bcp-core"]
+members = ["bcp-core", "bcp-py"]
 
 [workspace.package]
 version = "0.1.0"
