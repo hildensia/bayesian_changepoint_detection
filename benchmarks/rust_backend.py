@@ -21,6 +21,8 @@ Workloads (series from ``workloads.make_data``, float64 input, float32 state,
 
 - ``online``: ``online_changepoint_detection``, ``constant_hazard(n / 4)``.
   The third side is version 0.4, the NumPy implementation, in float64.
+  Its process imports Torch too, as this file does, so its peak RSS is not the
+  memory that version 0.4 needs.
 - ``update``: ``OnlineChangepointDetector(max_run_length=1000)`` with
   ``constant_hazard(250)``, one ``update`` and one read of ``map_run_length``
   per observation. One latency covers both and the loop.
@@ -40,7 +42,16 @@ import time
 from functools import partial
 from statistics import median
 
+import bayesian_changepoint_rust as native
 import numpy as np
+import torch
+
+import bayesian_changepoint_detection as bcd
+from bayesian_changepoint_detection import (
+    bayesian_models,
+    hazard_functions,
+    online_likelihoods,
+)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -87,36 +98,32 @@ def _peak_rss():
 
 
 def _detector(backend, max_run_length=MAX_RUN_LENGTH):
-    import bayesian_changepoint_detection as bcd
-
     return bcd.OnlineChangepointDetector(
-        partial(bcd.constant_hazard, SEGMENT),
-        bcd.StudentT(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0, device="cpu"),
+        partial(hazard_functions.constant_hazard, SEGMENT),
+        online_likelihoods.StudentT(
+            alpha=0.1, beta=0.1, kappa=1.0, mu=0.0, device="cpu"
+        ),
         max_run_length=max_run_length,
         backend=backend,
     )
 
 
 def _online(backend, data):
-    import bayesian_changepoint_detection as bcd
-
-    return bcd.online_changepoint_detection(
+    return bayesian_models.online_changepoint_detection(
         data,
-        partial(bcd.constant_hazard, len(data) / 4),
-        bcd.StudentT(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0, device="cpu"),
+        partial(hazard_functions.constant_hazard, len(data) / 4),
+        online_likelihoods.StudentT(
+            alpha=0.1, beta=0.1, kappa=1.0, mu=0.0, device="cpu"
+        ),
         backend=backend,
     )
 
 
 def _online_v04(data):
-    import bayesian_changepoint_detection.bayesian_models as bm
-    import bayesian_changepoint_detection.hazard_functions as hz
-    import bayesian_changepoint_detection.online_likelihoods as onl
-
-    return bm.online_changepoint_detection(
+    return bayesian_models.online_changepoint_detection(
         data,
-        partial(hz.constant_hazard, len(data) / 4),
-        onl.StudentT(alpha=0.1, beta=0.1, kappa=1, mu=0),
+        partial(hazard_functions.constant_hazard, len(data) / 4),
+        online_likelihoods.StudentT(alpha=0.1, beta=0.1, kappa=1, mu=0),
     )
 
 
@@ -156,8 +163,6 @@ def worker(case):
     )
     warmup, _ = make_data(40, seed=12345)
     if side != "v0.4":
-        import torch
-
         torch.set_num_threads(1)
         data, warmup = torch.as_tensor(data), torch.as_tensor(warmup)
     clock = []
@@ -183,8 +188,7 @@ def worker(case):
         }
     detected = _detections(workload, output)  # after the memory was read
     result.update(detected=detected, f1=score(detected, truth)["f1"])
-    module = sys.modules["bayesian_changepoint_detection"]
-    result["module_file"] = module.__file__
+    result["module_file"] = bcd.__file__
     return result
 
 
@@ -268,10 +272,7 @@ def _wait_until_quiet(cores, seconds=5):
 
 
 def _environment():
-    import bayesian_changepoint_rust
-    import torch
-
-    if bayesian_changepoint_rust.BUILD_PROFILE != "release":
+    if native.BUILD_PROFILE != "release":
         sys.exit("the extension was built without optimization (rust/README.md)")
     return {
         "date": datetime.datetime.now(datetime.timezone.utc).isoformat(
@@ -287,7 +288,7 @@ def _environment():
         "rustc": subprocess.run(
             ["rustc", "--version"], capture_output=True, text=True
         ).stdout.strip(),
-        "extension_build": bayesian_changepoint_rust.BUILD_PROFILE,
+        "extension_build": native.BUILD_PROFILE,
         "torch_threads": 1,
     }
 
@@ -418,8 +419,6 @@ def print_report(report):
 def agreement(args):
     """The largest difference of a probability between the backends on the
     benchmark series, over every entry of ``R`` and every update."""
-    import torch
-
     torch.set_num_threads(1)
     for n_obs in (1000, 5000):
         data = torch.as_tensor(make_data(n_obs)[0])
@@ -444,9 +443,6 @@ def _timed(f):
 
 def breakdown(args):
     """Times the layers of the Rust backend on one series, alternating."""
-    import bayesian_changepoint_rust as native
-    import torch
-
     torch.set_num_threads(1)
     _environment()  # stops on a build without optimization
     prior = (0.1, 0.1, 1.0, 0.0)

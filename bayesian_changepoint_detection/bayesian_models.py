@@ -787,9 +787,10 @@ def online_changepoint_detection(
     - A prior with ``alpha``, ``beta`` or ``kappa`` that is not positive and
       finite, or with ``mu`` not finite, raises ``ValueError``. Torch returns
       NaN or zeros.
-    - An observation more than about 1e19 from the prior mean or from the
-      other observations overflows the float32 statistics and raises
-      ``ValueError``. Torch returns zeros.
+    - An observation raises ``ValueError`` if its squared distance to the
+      mean, divided by ``beta``, overflows float32 for every run length. With
+      ``beta=0.1`` that distance is about 1e19, and a smaller ``beta`` lowers
+      it. Torch returns zeros.
     - ``likelihood_model`` is read and not updated.
     - Any other hazard, likelihood or device raises ``ValueError``, and a
       missing extension raises ``ImportError``. Neither falls back to Torch.

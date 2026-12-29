@@ -136,7 +136,9 @@ every entry finite that the log-space sum gives, below `exp(-745)`
 included (`tests/test_offline_transition_rows.py`).
 `online_changepoint_detection` does not: it exponentiates the predictive
 densities and updates `R` as ordinary probabilities with
-multiplication and sums, renormalizing each column. (`viterbi_changepoints`, by
+multiplication and sums, renormalizing each column. Its Rust counterpart in
+`rust/bcp-core`, behind `backend="rust"`, stays in log space.
+(`viterbi_changepoints`, by
 contrast, keeps its score table `V` in log space and takes a max where the
 forward pass sums.) Check which
 convention a function uses before editing it.

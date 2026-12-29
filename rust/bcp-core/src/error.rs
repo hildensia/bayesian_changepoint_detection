@@ -45,11 +45,11 @@ pub enum Error {
         index: usize,
     },
     /// No run length that the detector keeps has a finite, positive
-    /// probability after an observation. Two things cause it. The statistics
-    /// overflow (in `f32`, an observation more than about `1e19` from the
-    /// prior mean or from the other observations). Or the hazard is 0, so the
-    /// run length only grows, and it passes `max_run_length`. A density that is
-    /// only very small is handled.
+    /// probability after an observation. Two things cause it. The squared
+    /// distance to the mean, divided by `beta`, overflows the state type for
+    /// every run length (in `f32` with `beta = 0.1`, a distance of about
+    /// `1e19`). Or the hazard is 0, so the run length only grows, and it passes
+    /// `max_run_length`. A density below the smallest `f32` does not cause it.
     DegeneratePosterior {
         /// Position of the observation, as in `NonFiniteObservation`.
         index: usize,
