@@ -131,6 +131,12 @@ The results are CPU tensors with the types and shapes of the PyTorch ones, so
 supports one model: `functools.partial(constant_hazard, lam)` with
 `online_likelihoods.StudentT`. Anything else raises `ValueError`.
 
+On a 2-core Intel laptop with one thread, the Rust backend took 1/15 of the time
+of PyTorch on 1,000 points, 1/5 on 5,000 points, and 1/10 per observation of a
+stream with `max_run_length=1000`. The
+[measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend.md)
+say how.
+
 The backends differ in these ways:
 
 - Probabilities differ by float32 rounding, which grows with the run length. The

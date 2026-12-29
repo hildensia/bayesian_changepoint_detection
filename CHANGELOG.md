@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   it and how the backends differ.
 - `OnlineChangepointDetector.update_many(data)`, on both backends, processes
   a series and returns the MAP run length after each observation.
+- `benchmarks/rust_backend.py` times the two backends in alternating runs. Its
+  first results are in
+  `benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend.md`.
 - `rust/`: a Cargo workspace with the crate `bcp-core`, a Rust
   implementation of the online detector (Adams & MacKay 2007) with the
   univariate Student-t likelihood, in `f32` or `f64`. It has the semantics
