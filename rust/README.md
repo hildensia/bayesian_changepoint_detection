@@ -124,9 +124,11 @@ full reference, and the crate documentation names the data shapes.
 - `StudentT::new` rejects a prior with `alpha`, `beta` or `kappa` that is
   not positive and finite. The Python class accepts it and returns NaN.
 - An `update` that cannot produce a finite posterior returns
-  `Error::DegeneratePosterior` and leaves the detector unchanged. This
-  needs overflow in the statistics: with `f32` state, observations more than
-  about `1e19` apart.
+  `Error::DegeneratePosterior` and leaves the detector unchanged. With `f32`
+  state, an observation more than about `1e19` from the prior mean or from the
+  other observations overflows the statistics. The other cause is `lam = inf`
+  with a `max_run_length` that the stream passes. Torch returns zeros in both
+  cases.
 
 ## Run the checks
 

@@ -15,8 +15,8 @@ from typing import Callable, NamedTuple, Optional
 
 import torch
 
+from . import online_likelihoods
 from .hazard_functions import constant_hazard
-from .online_likelihoods import BaseLikelihood, StudentT
 
 BACKENDS = ("torch", "rust")
 _EXTENSION = "bayesian_changepoint_rust"
@@ -40,7 +40,7 @@ def check_backend(backend: str) -> None:
 
 def parse_model(
     hazard_function: Callable[[torch.Tensor], torch.Tensor],
-    likelihood_model: BaseLikelihood,
+    likelihood_model: online_likelihoods.BaseLikelihood,
     device: torch.device,
 ) -> RustModel:
     """The arguments of a detector as a ``RustModel``.
@@ -51,7 +51,7 @@ def parse_model(
     """
     if device.type != "cpu":
         raise ValueError(f'backend="rust" runs on the CPU only, got device {device}')
-    if type(likelihood_model) is not StudentT:
+    if type(likelihood_model) is not online_likelihoods.StudentT:
         kind = type(likelihood_model)
         raise ValueError(
             'backend="rust" supports one likelihood, online_likelihoods.StudentT, '
@@ -75,10 +75,11 @@ def _constant_hazard_lam(hazard_function: Callable) -> float:
     """``lam`` of ``partial(constant_hazard, lam)``.
 
     Only a partial can be read this way. Evaluating an arbitrary callable at
-    some run lengths would not show that it is constant at the others.
+    some run lengths would not show that it is constant at the others. A
+    subclass of ``partial`` can compute anything, so it is rejected too.
     """
     if (
-        isinstance(hazard_function, functools.partial)
+        type(hazard_function) is functools.partial
         and hazard_function.func is constant_hazard
     ):
         # The first call of the Torch recursion. It raises the same error for

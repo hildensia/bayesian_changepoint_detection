@@ -5,7 +5,7 @@ Every timed run is a new process, and the sides alternate: one round holds one
 run of each side of a case, in an order that rotates from round to round. So
 the sides see the same drift of the machine. A round counts only if the other
 processes on the machine kept fewer than ``--other-cpu`` cores busy during
-each of its runs. Other rounds are repeated, and stay in the file under
+each of its processes. Other rounds are repeated, and stay in the file under
 ``discarded``.
 
 Needs the extension module, built with optimization (``rust/README.md``), and
@@ -68,14 +68,15 @@ ONE_THREAD = dict.fromkeys(
 
 
 def _other_cpu_seconds():
-    """CPU seconds used so far by all other processes (Linux only)."""
+    """CPU seconds used so far by all other processes (Linux only), except the
+    children that this process has waited for. Counted in ticks of 10 ms."""
     with open("/proc/stat") as f:
         user, nice, system, _, _, irq, softirq, steal = map(
             int, f.readline().split()[1:9]
         )
     busy = user + nice + system + irq + softirq + steal
-    own = os.times()
-    return busy / os.sysconf("SC_CLK_TCK") - own.user - own.system
+    own = sum(os.times()[:4])
+    return busy / os.sysconf("SC_CLK_TCK") - own
 
 
 def _peak_rss():
@@ -188,6 +189,9 @@ def worker(case):
 
 
 def _in_new_process(argument, pythonpath):
+    """The result of ``worker``. ``process_other_cpu`` covers the life of the
+    process, some seconds, because a run of 20 ms is two ticks long."""
+    other, start = _other_cpu_seconds(), time.perf_counter()
     completed = subprocess.run(
         [sys.executable, os.path.abspath(__file__), "worker", json.dumps(argument)],
         capture_output=True,
@@ -196,7 +200,17 @@ def _in_new_process(argument, pythonpath):
     )
     if completed.returncode != 0:
         sys.exit(f"{argument} failed:\n{completed.stderr}")
-    return json.loads(completed.stdout.splitlines()[-1])
+    other = _other_cpu_seconds() - other
+    result = json.loads(completed.stdout.splitlines()[-1])
+    result["process_other_cpu"] = max(other, 0.0) / (time.perf_counter() - start)
+    return result
+
+
+def _quiet(result, cores):
+    """Whether other processes used fewer than ``cores`` around the run and,
+    if it is long enough to tell, during it."""
+    during = result["other_cpu"] if result["seconds"] >= 1 else 0.0
+    return max(result["process_other_cpu"], during) < cores
 
 
 # --- import time -------------------------------------------------------------
@@ -300,7 +314,7 @@ def run(args):
                     rounds[side] = _in_new_process(case, paths[side])
                     source = os.path.realpath(rounds[side].pop("module_file"))
                     assert source.startswith(os.path.realpath(paths[side])), source
-                quiet = all(r["other_cpu"] < args.other_cpu for r in rounds.values())
+                quiet = all(_quiet(r, args.other_cpu) for r in rounds.values())
                 (kept if quiet else discarded).append(rounds)
                 print(
                     workload,

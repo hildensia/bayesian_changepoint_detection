@@ -33,7 +33,6 @@ from bayesian_changepoint_detection import (
     online_likelihoods,
     viterbi_changepoints,
 )
-from bayesian_changepoint_detection.online_likelihoods import StudentT
 from benchmarks.workloads import make_data
 from tests._backends import needs_rust
 
@@ -82,7 +81,10 @@ def hazard(lam):
 def both_backends(data, lam, prior):
     return [
         online_changepoint_detection(
-            data, hazard(lam), StudentT(**prior, device="cpu"), backend=backend
+            data,
+            hazard(lam),
+            online_likelihoods.StudentT(**prior, device="cpu"),
+            backend=backend,
         )
         for backend in ("torch", "rust")
     ]
@@ -134,7 +136,7 @@ def test_streaming_agrees_with_torch(name, bounded, dtype):
     on_torch, on_rust = (
         OnlineChangepointDetector(
             hazard(lam),
-            StudentT(**prior, device="cpu"),
+            online_likelihoods.StudentT(**prior, device="cpu"),
             max_run_length=bound if bounded else None,
             backend=backend,
         )
@@ -159,7 +161,7 @@ def test_densities_below_the_float32_range_keep_the_posterior(bounded):
     data, lam, prior, bound = from_fixture("torch_underflow")
     detector = OnlineChangepointDetector(
         hazard(lam),
-        StudentT(**prior, device="cpu"),
+        online_likelihoods.StudentT(**prior, device="cpu"),
         max_run_length=bound if bounded else None,
         backend="rust",
     )
@@ -180,7 +182,10 @@ def test_densities_below_the_float32_range_keep_the_posterior(bounded):
 def test_underflow_gives_one_changepoint_in_the_batch_detector():
     data, lam, prior, _ = from_fixture("torch_underflow")
     R, _ = online_changepoint_detection(
-        torch.tensor(data), hazard(lam), StudentT(**prior, device="cpu"), backend="rust"
+        torch.tensor(data),
+        hazard(lam),
+        online_likelihoods.StudentT(**prior, device="cpu"),
+        backend="rust",
     )
     assert get_map_changepoints(R).tolist() == [40]
 
@@ -188,12 +193,19 @@ def test_underflow_gives_one_changepoint_in_the_batch_detector():
 # --- models and arguments that the extension does not support ----------------
 
 
-class CustomStudentT(StudentT):
+class CustomPartial(partial):
+    """A subclass may compute anything, as a likelihood subclass may."""
+
+    def __call__(self, r):
+        return torch.clamp((r + 1) / 100, max=0.5)
+
+
+class CustomStudentT(online_likelihoods.StudentT):
     """A subclass may compute anything, so it is not a ``StudentT`` here."""
 
 
 def used_likelihood():
-    likelihood = StudentT(device="cpu")
+    likelihood = online_likelihoods.StudentT(device="cpu")
     likelihood.update_theta(torch.tensor(0.5))
     return likelihood
 
@@ -202,6 +214,11 @@ UNSUPPORTED = {
     "lambda": (lambda r: constant_hazard(50, r), None, "constant_hazard, lam"),
     "negative-binomial": (
         partial(negative_binomial_hazard, 3, 0.02),
+        None,
+        "constant_hazard, lam",
+    ),
+    "partial-subclass": (
+        CustomPartial(constant_hazard, 50),
         None,
         "constant_hazard, lam",
     ),
@@ -243,7 +260,11 @@ def streaming(hazard_function, likelihood, **kwargs):
 def test_an_unsupported_model_names_what_is_supported(case, run):
     # Needs no extension: the model is checked before the extension loads.
     hazard_function, make_likelihood, message = UNSUPPORTED[case]
-    likelihood = make_likelihood() if make_likelihood else StudentT(device="cpu")
+    likelihood = (
+        make_likelihood()
+        if make_likelihood
+        else online_likelihoods.StudentT(device="cpu")
+    )
     with pytest.raises(ValueError, match=message):
         run(hazard_function or hazard(50), likelihood)
 
@@ -252,7 +273,7 @@ def test_an_unsupported_model_names_what_is_supported(case, run):
 @pytest.mark.parametrize("run", [batch, streaming])
 def test_an_accelerator_is_rejected(run):
     with pytest.raises(ValueError, match="CPU only"):
-        run(hazard(50), StudentT(device="cpu"), device="cuda")
+        run(hazard(50), online_likelihoods.StudentT(device="cpu"), device="cuda")
 
 
 @pytest.mark.behavior
@@ -260,10 +281,15 @@ def test_an_unknown_backend_is_rejected():
     for bad in ("numpy", "auto", None):
         with pytest.raises(ValueError, match="'torch', 'rust'"):
             online_changepoint_detection(
-                torch.zeros(5), hazard(50), StudentT(device="cpu"), backend=bad
+                torch.zeros(5),
+                hazard(50),
+                online_likelihoods.StudentT(device="cpu"),
+                backend=bad,
             )
         with pytest.raises(ValueError, match="'torch', 'rust'"):
-            OnlineChangepointDetector(hazard(50), StudentT(device="cpu"), backend=bad)
+            OnlineChangepointDetector(
+                hazard(50), online_likelihoods.StudentT(device="cpu"), backend=bad
+            )
 
 
 @needs_rust
@@ -277,7 +303,7 @@ def test_an_unknown_backend_is_rejected():
     ],
 )
 def test_every_spelling_of_the_constant_hazard_is_read(hazard_function):
-    R, _ = batch(hazard_function, StudentT(device="cpu"))
+    R, _ = batch(hazard_function, online_likelihoods.StudentT(device="cpu"))
     assert torch.allclose(R[0, 1:], torch.tensor(1 / 40), rtol=0, atol=1e-7)
 
 
@@ -300,10 +326,10 @@ def test_a_partial_that_torch_cannot_call_raises_what_torch_raises(
 ):
     with pytest.raises(Exception) as on_torch:  # noqa: B017, PT011
         online_changepoint_detection(
-            torch.zeros(5), hazard_function, StudentT(device="cpu")
+            torch.zeros(5), hazard_function, online_likelihoods.StudentT(device="cpu")
         )
     with pytest.raises(on_torch.type):
-        run(hazard_function, StudentT(device="cpu"))
+        run(hazard_function, online_likelihoods.StudentT(device="cpu"))
 
 
 # --- the extension is optional -----------------------------------------------
@@ -315,10 +341,13 @@ def test_a_missing_extension_says_how_to_build_it(run, monkeypatch):
     # None makes the import system raise ModuleNotFoundError for this name.
     monkeypatch.setitem(sys.modules, "bayesian_changepoint_rust", None)
     with pytest.raises(ImportError, match=r"pip install \./rust/bcp-py"):
-        run(hazard(50), StudentT(device="cpu"))
+        run(hazard(50), online_likelihoods.StudentT(device="cpu"))
     # The default backend does not need it.
     online_changepoint_detection(
-        torch.zeros(5), hazard(50), StudentT(device="cpu"), device="cpu"
+        torch.zeros(5),
+        hazard(50),
+        online_likelihoods.StudentT(device="cpu"),
+        device="cpu",
     )
 
 
@@ -355,10 +384,12 @@ def test_importing_the_package_does_not_import_the_extension():
 )
 def test_a_bad_series_raises_what_torch_raises(data):
     with pytest.raises(Exception) as on_torch:  # noqa: B017, PT011
-        online_changepoint_detection(data, hazard(50), StudentT(device="cpu"))
+        online_changepoint_detection(
+            data, hazard(50), online_likelihoods.StudentT(device="cpu")
+        )
     with pytest.raises(on_torch.type):
         online_changepoint_detection(
-            data, hazard(50), StudentT(device="cpu"), backend="rust"
+            data, hazard(50), online_likelihoods.StudentT(device="cpu"), backend="rust"
         )
 
 
@@ -379,7 +410,9 @@ def test_a_bad_series_raises_what_torch_raises(data):
 )
 def test_a_bad_observation_raises_what_torch_raises(x):
     on_torch, on_rust = (
-        OnlineChangepointDetector(hazard(50), StudentT(device="cpu"), backend=backend)
+        OnlineChangepointDetector(
+            hazard(50), online_likelihoods.StudentT(device="cpu"), backend=backend
+        )
         for backend in ("torch", "rust")
     )
     with pytest.raises(Exception) as expected:  # noqa: B017, PT011
@@ -389,13 +422,12 @@ def test_a_bad_observation_raises_what_torch_raises(x):
     assert on_rust.t == on_torch.t == 0
 
 
-@needs_rust
 @pytest.mark.behavior
 @pytest.mark.parametrize("lam", [0.5, 0.0, -3.0, float("nan")])
 def test_a_hazard_that_is_no_probability_is_rejected(lam, backend):
     with pytest.raises(ValueError, match="lam must be at least 1"):
         detector = OnlineChangepointDetector(
-            hazard(lam), StudentT(device="cpu"), backend=backend
+            hazard(lam), online_likelihoods.StudentT(device="cpu"), backend=backend
         )
         detector.update(0.1)
 
@@ -411,25 +443,40 @@ def test_a_hazard_that_is_no_probability_is_rejected(lam, backend):
 def test_a_prior_that_is_no_distribution_is_rejected(prior, run):
     (name,) = prior
     with pytest.raises(ValueError, match=f"prior parameter {name}"):
-        run(hazard(50), StudentT(**prior, device="cpu"))
+        run(hazard(50), online_likelihoods.StudentT(**prior, device="cpu"))
 
 
 @needs_rust
 @pytest.mark.behavior
 def test_an_overflow_keeps_the_observations_before_it():
     # The squared residual of 1e30 is above the float32 range.
-    detector = streaming(hazard(50), StudentT(device="cpu"))
+    detector = streaming(hazard(50), online_likelihoods.StudentT(device="cpu"))
     detector.update_many([0.1, 0.2])
     before = detector.run_length_posterior
-    with pytest.raises(ValueError, match="no finite predictive density"):
+    with pytest.raises(ValueError, match="after observation 2"):
         detector.update(1e30)
     assert detector.t == 2
     assert torch.equal(detector.run_length_posterior, before)
-    with pytest.raises(ValueError, match="observation 3 has no finite"):
+    with pytest.raises(ValueError, match="after observation 3"):
         detector.update_many([0.3, 1e30, 0.4])
     assert detector.t == 3
     detector.update(0.4)
     assert detector.t == 4
+
+
+@needs_rust
+@pytest.mark.behavior
+def test_a_run_length_that_outgrows_the_bound_raises():
+    # With hazard 0 the run length only grows, and the bound drops it.
+    never = partial(constant_hazard, float("inf"), device="cpu")
+    detector = streaming(
+        never, online_likelihoods.StudentT(device="cpu"), max_run_length=3
+    )
+    detector.update_many([0.1, 0.2, 0.3])
+    assert detector.map_run_length == 3
+    with pytest.raises(ValueError, match="after observation 3"):
+        detector.update(0.4)
+    assert detector.t == 3
 
 
 # --- what the caller's objects look like afterwards --------------------------
@@ -440,7 +487,7 @@ def test_an_overflow_keeps_the_observations_before_it():
 def test_the_likelihood_and_the_data_are_only_read():
     data = torch.tensor(make_data(200)[0])
     before = data.clone()
-    likelihood = StudentT(0.1, 0.01, 1.0, 0.0, device="cpu")
+    likelihood = online_likelihoods.StudentT(0.1, 0.01, 1.0, 0.0, device="cpu")
     R, _ = online_changepoint_detection(data, hazard(50), likelihood, backend="rust")
     again, _ = online_changepoint_detection(
         data, hazard(50), likelihood, backend="rust"
@@ -449,7 +496,7 @@ def test_the_likelihood_and_the_data_are_only_read():
     assert torch.equal(data, before)
     # It still holds the prior, so another algorithm can take it.
     _, starts = viterbi_changepoints(data, hazard(50), likelihood, device="cpu")
-    fresh = StudentT(0.1, 0.01, 1.0, 0.0, device="cpu")
+    fresh = online_likelihoods.StudentT(0.1, 0.01, 1.0, 0.0, device="cpu")
     _, expected = viterbi_changepoints(data, hazard(50), fresh, device="cpu")
     assert starts.tolist() == expected.tolist()
 
@@ -457,7 +504,7 @@ def test_the_likelihood_and_the_data_are_only_read():
 @needs_rust
 @pytest.mark.behavior
 def test_a_returned_posterior_is_a_copy():
-    detector = streaming(hazard(50), StudentT(device="cpu"))
+    detector = streaming(hazard(50), online_likelihoods.StudentT(device="cpu"))
     first = detector.update(0.1)
     kept = first.clone()
     first.zero_()
@@ -470,7 +517,7 @@ def test_a_returned_posterior_is_a_copy():
 def test_memory_layouts_and_shapes_give_the_same_result():
     series = torch.tensor(make_data(60)[0])
     expected, _ = online_changepoint_detection(
-        series, hazard(50), StudentT(device="cpu"), backend="rust"
+        series, hazard(50), online_likelihoods.StudentT(device="cpu"), backend="rust"
     )
     interleaved = torch.stack([series, -series], dim=1)
     for data in (
@@ -481,7 +528,7 @@ def test_memory_layouts_and_shapes_give_the_same_result():
         series.tolist(),
     ):
         R, _ = online_changepoint_detection(
-            data, hazard(50), StudentT(device="cpu"), backend="rust"
+            data, hazard(50), online_likelihoods.StudentT(device="cpu"), backend="rust"
         )
         assert torch.equal(R, expected)
         assert not R.requires_grad
@@ -500,10 +547,12 @@ def test_the_extension_rejects_a_matrix_it_would_transpose():
 @pytest.mark.behavior
 def test_a_bound_beyond_any_stream_is_no_bound():
     data = make_data(100)[0]
-    exact = streaming(hazard(50), StudentT(device="cpu"))
+    exact = streaming(hazard(50), online_likelihoods.StudentT(device="cpu"))
     exact.update_many(data)
     for bound in (2**40, 10**30):  # more entries than memory, more than 64 bits
-        detector = streaming(hazard(50), StudentT(device="cpu"), max_run_length=bound)
+        detector = streaming(
+            hazard(50), online_likelihoods.StudentT(device="cpu"), max_run_length=bound
+        )
         detector.update_many(data)
         assert detector.max_run_length == bound
         assert torch.equal(detector.run_length_posterior, exact.run_length_posterior)
@@ -516,7 +565,7 @@ def test_a_bound_beyond_any_stream_is_no_bound():
 @pytest.mark.behavior
 def test_other_threads_run_during_a_native_call():
     data = torch.tensor(make_data(4000)[0])
-    detector = streaming(hazard(50), StudentT(device="cpu"))
+    detector = streaming(hazard(50), online_likelihoods.StudentT(device="cpu"))
     worker = threading.Thread(target=detector.update_many, args=(data,))
     ticks = 0
     worker.start()
@@ -536,7 +585,9 @@ def test_a_signal_interrupts_a_native_call():
     def interrupt(signum, frame):
         raise KeyboardInterrupt
 
-    detector = streaming(hazard(50), StudentT(device="cpu"), max_run_length=1000)
+    detector = streaming(
+        hazard(50), online_likelihoods.StudentT(device="cpu"), max_run_length=1000
+    )
     data = torch.zeros(1_000_000, dtype=torch.float64)  # half a minute or more
     previous = signal.signal(signal.SIGALRM, interrupt)
     signal.setitimer(signal.ITIMER_REAL, 0.05)

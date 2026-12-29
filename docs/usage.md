@@ -140,8 +140,10 @@ The backends differ in these ways:
 - Rust rejects a prior with `alpha`, `beta`, or `kappa` that is not positive and
   finite, or with a `mu` that is not finite. PyTorch accepts it and returns NaN or
   zeros.
-- Rust raises `ValueError` when observations are so far apart (more than about
-  1e19) that the float32 statistics overflow. PyTorch returns zeros.
+- Rust raises `ValueError` when no run length keeps a positive probability.
+  PyTorch returns zeros. An observation more than about 1e19 from the prior mean
+  or from the other observations causes this, because the float32 statistics
+  overflow. So does `lam=inf` once the stream is longer than `max_run_length`.
 - Rust reads the likelihood and does not update it. The posterior parameters stay
   in the extension.
 - A streaming detector on Rust reads the hazard and the prior when you create it.

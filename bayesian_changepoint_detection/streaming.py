@@ -293,9 +293,9 @@ class OnlineChangepointDetector:
             If ``data`` has a wrong shape or a value that is NaN or Inf. This
             is checked first, and the detector stays as it was. Also if the
             model rejects one observation: ``Poisson`` a value that is not a
-            count, and ``backend="rust"`` a value that overflows the float32
-            statistics. The detector then keeps the observations before that
-            one, and ``t`` counts them.
+            count, and ``backend="rust"`` a value after which no run length has
+            a positive probability. The detector then keeps the observations
+            before that one, and ``t`` counts them.
         """
         data = _validate_data(
             ensure_tensor(data, device=self.device), self.likelihood_model
