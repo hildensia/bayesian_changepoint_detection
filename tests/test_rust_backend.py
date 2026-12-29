@@ -127,6 +127,19 @@ def test_batch_agrees_with_torch(name, dtype):
 
 @needs_rust
 @pytest.mark.behavior
+def test_a_long_segment_agrees_with_torch_to_float32_rounding():
+    # The rounding grows with the run length, here up to 1250. Measured 7.5e-5,
+    # most of it in Torch (benchmarks/rust_backend.py agreement).
+    values, lam, prior, _ = from_benchmark(5000, 1250)
+    (R, map_run_lengths), (R_rust, map_rust) = both_backends(
+        torch.tensor(values), lam, prior
+    )
+    assert R_rust.sub_(R).abs_().max().item() <= 2e-4
+    assert torch.equal(map_rust, map_run_lengths)
+
+
+@needs_rust
+@pytest.mark.behavior
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32], ids=str)
 @pytest.mark.parametrize("bounded", [False, True], ids=["exact", "bounded"])
 @pytest.mark.parametrize("name", SERIES)

@@ -133,7 +133,10 @@ supports one model: `functools.partial(constant_hazard, lam)` with
 
 The backends differ in these ways:
 
-- Probabilities differ by rounding, by at most 2e-5 on our test series.
+- Probabilities differ by float32 rounding, which grows with the run length. The
+  largest difference is 1.1e-5 on a benchmark series of 1,000 points and 7.5e-5
+  on one of 5,000. There, Rust is within 2.3e-5 of a float64 recursion, and
+  PyTorch is within 7.9e-5.
 - If an observation is so unlikely that its density under every run length is
   below the float32 range, the PyTorch posterior becomes zero for the rest of the
   series. The Rust posterior stays correct.

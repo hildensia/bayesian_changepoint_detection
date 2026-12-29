@@ -777,8 +777,9 @@ def online_changepoint_detection(
     ``changepoint_probabilities`` for the lagged probability.
 
     **What differs with** ``backend="rust"``. The return values have the same
-    types, dtypes and shapes. Probabilities differ by float32 rounding, at
-    most 2e-5 on the series in ``tests/test_rust_backend.py``. Otherwise:
+    types, dtypes and shapes. Probabilities differ by float32 rounding, which
+    grows with the run length: by 1.1e-5 on a benchmark series of 1,000
+    points, and by 7.5e-5 on one of 5,000. Otherwise:
 
     - The recursion runs on logarithms. When every predictive density of an
       observation is below the float32 range, the Torch posterior is all

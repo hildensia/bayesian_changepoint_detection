@@ -119,8 +119,10 @@ full reference, and the crate documentation names the data shapes.
   later index. The crate returns the float64 posterior.
   `torch_underflow.txt` pins both behaviors.
 - The Student-t normalizing constant of each run length is computed once,
-  in `f64`. Torch computes it in float32 at every step. Both stay within
-  5e-6 of a float64 recursion on the benchmark series.
+  in `f64`. Torch computes it in float32 at every step. On the benchmark
+  series of 1,000 points, the `f32` state stays within 3.8e-6 of a float64
+  recursion and Torch within 9.3e-6. On 5,000 points, the numbers are 2.3e-5
+  and 7.9e-5.
 - `StudentT::new` rejects a prior with `alpha`, `beta` or `kappa` that is
   not positive and finite. The Python class accepts it and returns NaN.
 - An `update` that cannot produce a finite posterior returns
