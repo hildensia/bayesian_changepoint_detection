@@ -781,9 +781,10 @@ def online_changepoint_detection(
     grows with the run length: by 1.1e-5 on a benchmark series of 1,000
     points, and by 7.5e-5 on one of 5,000. Otherwise:
 
-    - The recursion runs on logarithms. When every predictive density of an
-      observation is below the float32 range, the Torch posterior is all
-      zeros from that column on. The Rust one stays a distribution.
+    - The recursion runs on logarithms, so an outlier whose predictive
+      densities are below the float32 range keeps a correct posterior. In
+      Torch, the posterior is all zeros from that column on if every density
+      underflows. If only some do, it still sums to 1 but can be wrong.
     - A prior with ``alpha``, ``beta`` or ``kappa`` that is not positive and
       finite, or with ``mu`` not finite, raises ``ValueError``. Torch returns
       NaN or zeros.

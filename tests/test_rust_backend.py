@@ -24,6 +24,7 @@ import torch
 
 from bayesian_changepoint_detection import (
     OnlineChangepointDetector,
+    _rust_backend,
     changepoint_probabilities,
     constant_hazard,
     get_map_changepoints,
@@ -35,6 +36,7 @@ from bayesian_changepoint_detection import (
 )
 from benchmarks.workloads import make_data
 from tests._backends import needs_rust
+from tests._reference_bocpd import reference_mv_bocpd
 
 FIXTURES = Path(__file__).parent.parent / "rust" / "bcp-core" / "tests" / "fixtures"
 
@@ -188,6 +190,30 @@ def test_densities_below_the_float32_range_keep_the_posterior(bounded):
             # Measured: 2.9e-5 with the bound, 1.8e-7 without.
             assert np.abs(posterior - f[f"{prefix}col.{t}"]).max() < 5e-4
         assert detector.map_run_length == f[f"{prefix}map_run_lengths"][t]
+
+
+@needs_rust
+@pytest.mark.math
+def test_one_outlier_keeps_the_posterior():
+    # Only some densities of the outlier are below the float32 range. The
+    # reference is written from Adams & MacKay (2007) and Murphy (2007), in
+    # float64. Torch differs from it by more than 0.9 here.
+    data = np.random.default_rng(7).normal(size=200)
+    data[150] = 25.0
+    expected = reference_mv_bocpd(
+        data[:, None],
+        lam=250,
+        dof0=200.0,
+        kappa0=1.0,
+        mu0=np.zeros(1),
+        W0=np.array([[1 / 200]]),
+    )
+    prior = online_likelihoods.StudentT(100.0, 100.0, 1.0, 0.0, device="cpu")
+    R, map_run_lengths = online_changepoint_detection(
+        data, hazard(250), prior, backend="rust"
+    )
+    assert np.abs(R.numpy() - expected).max() < 1e-5
+    assert map_run_lengths.tolist() == expected.argmax(axis=0).tolist()
 
 
 @needs_rust
@@ -550,7 +576,7 @@ def test_memory_layouts_and_shapes_give_the_same_result():
 @needs_rust
 @pytest.mark.behavior
 def test_the_extension_rejects_a_matrix_it_would_transpose():
-    native = pytest.importorskip("bayesian_changepoint_rust")
+    native = _rust_backend._load_extension()
     out = np.zeros((4, 4), dtype=np.float32, order="F")
     with pytest.raises(ValueError, match="C-contiguous"):
         native.online_changepoint_detection(np.zeros(3), out, 50, 0.1, 0.1, 1, 0)

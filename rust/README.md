@@ -117,7 +117,9 @@ full reference, and the crate documentation names the data shapes.
   observation is below the float32 range, the Torch posterior becomes all
   zeros from that column on, and `get_map_changepoints` then reports every
   later index. The crate returns the float64 posterior.
-  `torch_underflow.txt` pins both behaviors.
+  `torch_underflow.txt` pins both behaviors. When only some densities are
+  below the range, the Torch posterior sums to 1 but can be wrong
+  (`test_one_outlier_keeps_the_posterior` in `tests/test_rust_backend.py`).
 - The Student-t normalizing constant of each run length is computed once,
   in `f64`. Torch computes it in float32 at every step. On the benchmark
   series of 1,000 points, the `f32` state stays within 3.8e-6 of a float64

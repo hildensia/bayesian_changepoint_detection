@@ -143,9 +143,11 @@ The backends differ in these ways:
   largest difference is 1.1e-5 on a benchmark series of 1,000 points and 7.5e-5
   on one of 5,000. There, Rust is within 2.3e-5 of a float64 recursion, and
   PyTorch is within 7.9e-5.
-- If an observation is so unlikely that its density under every run length is
-  below the float32 range, the PyTorch posterior becomes zero for the rest of the
-  series. The Rust posterior stays correct.
+- An outlier can have densities below the float32 range. If this happens under
+  every run length, the PyTorch posterior becomes zero for the rest of the series.
+  If it happens under some of them, the PyTorch posterior still sums to 1 but can
+  be wrong. On 300 points with one outlier of 25 standard deviations, a
+  probability was wrong by 0.996. The Rust posterior stays correct in both cases.
 - Rust rejects a prior with `alpha`, `beta`, or `kappa` that is not positive and
   finite, or with a `mu` that is not finite. PyTorch accepts it and returns NaN or
   zeros.
