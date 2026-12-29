@@ -85,7 +85,7 @@ Two things that surprise people:
 | `bayesian_changepoint_detection/device.py` | Device selection and tensor coercion |
 | `bayesian_changepoint_detection/generate_data.py` | Synthetic series for tests and examples |
 | `tests/` | Test suite |
-| `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`); protocols in its README, results in `benchmarks/results/` |
+| `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`), protocols in its README; `backend="rust"` against Torch (`rust_backend.py`), protocol in its docstring; results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
 | `rust/` | Cargo workspace: `bcp-core`, an experimental Rust core of the online detector, and `bcp-py`, its Python bindings, the optional extension behind `backend="rust"`. Build, checks, fixtures and differences from Torch in `rust/README.md` |
 | `docs/`, `mkdocs.yml` | Documentation site. Each topic lives on one page here, and `README.md` stays a short front page that links to it. `docs/index.md` and `docs/citing.md` include the README's `intro`, `features`, `quickstart` and `citation` sections through `<!-- --8<-- [start:name] -->` markers, so keep those markers intact |

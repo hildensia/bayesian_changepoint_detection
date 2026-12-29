@@ -392,7 +392,7 @@ def print_report(report):
             )
     print("\n| Import | Seconds |")
     print("|---|---|")
-    for key, values in report["import_seconds"].items():
+    for key, values in report.get("import_seconds", {}).items():  # last to be saved
         print(f"| {key} | {_spread(values)} |")
     discarded = sum(len(case["discarded"]) for case in report["results"])
     print(f"\nRounds discarded because of other processes: {discarded}")

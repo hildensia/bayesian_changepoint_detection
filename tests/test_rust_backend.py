@@ -205,12 +205,6 @@ UNSUPPORTED = {
         None,
         "constant_hazard, lam",
     ),
-    "partial-with-r": (partial(constant_hazard, r=5), None, "constant_hazard, lam"),
-    "partial-with-two-lam": (
-        partial(constant_hazard, 50, lam=60),
-        None,
-        "constant_hazard, lam",
-    ),
     "multivariate": (
         None,
         lambda: online_likelihoods.MultivariateT(dims=1, device="cpu"),
@@ -278,7 +272,6 @@ def test_an_unknown_backend_is_rejected():
     "hazard_function",
     [
         partial(constant_hazard, 40),
-        partial(constant_hazard, lam=40),
         partial(partial(constant_hazard, device="cpu"), 40),
         partial(constant_hazard, np.float64(40)),
     ],
@@ -286,6 +279,31 @@ def test_an_unknown_backend_is_rejected():
 def test_every_spelling_of_the_constant_hazard_is_read(hazard_function):
     R, _ = batch(hazard_function, StudentT(device="cpu"))
     assert torch.allclose(R[0, 1:], torch.tensor(1 / 40), rtol=0, atol=1e-7)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [batch, streaming])
+@pytest.mark.parametrize(
+    "hazard_function",
+    [
+        partial(constant_hazard),
+        partial(constant_hazard, lam=40),
+        partial(constant_hazard, 40, lam=50),
+        partial(constant_hazard, r=5),
+        partial(constant_hazard, 40, torch.zeros(1)),
+        partial(constant_hazard, "40"),
+    ],
+    ids=str,
+)
+def test_a_partial_that_torch_cannot_call_raises_what_torch_raises(
+    hazard_function, run
+):
+    with pytest.raises(Exception) as on_torch:  # noqa: B017, PT011
+        online_changepoint_detection(
+            torch.zeros(5), hazard_function, StudentT(device="cpu")
+        )
+    with pytest.raises(on_torch.type):
+        run(hazard_function, StudentT(device="cpu"))
 
 
 # --- the extension is optional -----------------------------------------------
@@ -467,6 +485,15 @@ def test_memory_layouts_and_shapes_give_the_same_result():
         )
         assert torch.equal(R, expected)
         assert not R.requires_grad
+
+
+@needs_rust
+@pytest.mark.behavior
+def test_the_extension_rejects_a_matrix_it_would_transpose():
+    native = pytest.importorskip("bayesian_changepoint_rust")
+    out = np.zeros((4, 4), dtype=np.float32, order="F")
+    with pytest.raises(ValueError, match="C-contiguous"):
+        native.online_changepoint_detection(np.zeros(3), out, 50, 0.1, 0.1, 1, 0)
 
 
 @needs_rust

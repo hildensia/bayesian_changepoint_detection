@@ -115,9 +115,9 @@ fn online_changepoint_detection<'py>(
 ) -> PyResult<Bound<'py, PyArray1<i64>>> {
     let data = contiguous(&data);
     let side = data.len() + 1;
-    if out.shape() != [side, side] {
+    if out.shape() != [side, side] || !out.is_c_contiguous() {
         return Err(PyValueError::new_err(format!(
-            "out must have shape ({side}, {side}), got {:?}",
+            "out must be C-contiguous with shape ({side}, {side}), got {:?}",
             out.shape()
         )));
     }
@@ -137,8 +137,8 @@ fn online_changepoint_detection<'py>(
 
 /// The detector fed one observation, or one batch, at a time.
 ///
-/// With `max_run_length = k` it keeps run lengths `0..=k` only. A call from a
-/// second thread during an update raises `RuntimeError`.
+/// With `max_run_length = k` it keeps run lengths `0..=k` only. Any use from
+/// a second thread during an update raises `RuntimeError`.
 #[pyclass(module = "bayesian_changepoint_rust")]
 struct OnlineDetector(Detector);
 

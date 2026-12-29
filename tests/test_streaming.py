@@ -9,6 +9,7 @@ its agreement with ``online_changepoint_detection`` (the same recursion
 through a second code path), the bound, and the input checks.
 """
 
+import pickle
 from functools import partial
 
 import numpy as np
@@ -24,6 +25,7 @@ from bayesian_changepoint_detection import (
 from bayesian_changepoint_detection.online_likelihoods import (
     BaseLikelihood,
     MultivariateT,
+    Poisson,
     StudentT,
 )
 from tests._backends import needs_rust
@@ -265,6 +267,31 @@ def test_update_many_rejects_a_bad_series_as_a_whole(backend):
             detector.update_many(data)
     assert detector.t == 3
     assert torch.equal(detector.run_length_posterior, before)
+
+
+@pytest.mark.behavior
+def test_update_many_keeps_what_precedes_an_observation_the_model_rejects():
+    detector = OnlineChangepointDetector(HAZARD, Poisson(device="cpu"))
+    detector.update_many([3, 4])
+    with pytest.raises(ValueError, match="non-negative integer"):
+        detector.update_many([5, 6, -1, 7])
+    assert detector.t == 4
+    expected = OnlineChangepointDetector(HAZARD, Poisson(device="cpu"))
+    expected.update_many([3, 4, 5, 6])
+    assert torch.equal(detector.run_length_posterior, expected.run_length_posterior)
+
+
+@pytest.mark.behavior
+def test_a_detector_pickled_by_an_earlier_version_continues():
+    detector = OnlineChangepointDetector(HAZARD, StudentT(device="cpu"))
+    detector.update_many([0.1, -0.3, 0.2])
+    # The attributes that version 1.3.1 pickled.
+    state = dict(vars(detector), _t=3, _posterior=detector.run_length_posterior)
+    del state["_state"], state["backend"]
+    loaded = OnlineChangepointDetector.__new__(OnlineChangepointDetector)
+    loaded.__setstate__(pickle.loads(pickle.dumps(state)))
+    assert loaded.t == 3
+    assert torch.equal(loaded.update(0.4), detector.update(0.4))
 
 
 @pytest.mark.behavior

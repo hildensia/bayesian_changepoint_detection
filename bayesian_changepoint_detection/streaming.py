@@ -71,7 +71,9 @@ class OnlineChangepointDetector:
         the Notes there list how the two backends differ. The detector then
         reads the hazard and the prior once, when it is created, so an
         invalid ``lam`` raises there and not at the first update. It cannot
-        be pickled or deep-copied.
+        be pickled or deep-copied. While one thread is in ``update`` or
+        ``update_many``, any use of the detector from another thread raises
+        ``RuntimeError``.
 
     Examples
     --------
@@ -136,6 +138,13 @@ class OnlineChangepointDetector:
         self._state = _TorchState(
             torch.ones(1, device=self.device, dtype=torch.float32)
         )
+
+    def __setstate__(self, state):
+        # Versions up to 1.3.1 pickled the recursion as `_posterior` and `_t`.
+        if "_posterior" in state:
+            state = dict(state, backend="torch")
+            state["_state"] = _TorchState(state.pop("_posterior"), state.pop("_t"))
+        self.__dict__.update(state)
 
     @property
     def t(self) -> int:
@@ -270,9 +279,7 @@ class OnlineChangepointDetector:
         ----------
         data : torch.Tensor or array-like
             Series of shape ``[T]``, or ``[T, dims]`` for a multivariate
-            likelihood, with at least one observation. It is checked before
-            the state changes: a rejected series leaves the detector as it
-            was.
+            likelihood, with at least one observation.
 
         Returns
         -------
@@ -283,11 +290,12 @@ class OnlineChangepointDetector:
         Raises
         ------
         ValueError
-            If ``data`` breaks the input contract of
-            ``online_changepoint_detection``. With ``backend="rust"`` also if
-            an observation overflows the float32 statistics. The detector
-            then keeps the observations before that one, and ``t`` counts
-            them.
+            If ``data`` has a wrong shape or a value that is NaN or Inf. This
+            is checked first, and the detector stays as it was. Also if the
+            model rejects one observation: ``Poisson`` a value that is not a
+            count, and ``backend="rust"`` a value that overflows the float32
+            statistics. The detector then keeps the observations before that
+            one, and ``t`` counts them.
         """
         data = _validate_data(
             ensure_tensor(data, device=self.device), self.likelihood_model

@@ -81,11 +81,10 @@ def _constant_hazard_lam(hazard_function: Callable) -> float:
         isinstance(hazard_function, functools.partial)
         and hazard_function.func is constant_hazard
     ):
-        # `device` says where the hazard tensor would live. There is none here.
-        named = {k: v for k, v in hazard_function.keywords.items() if k != "device"}
-        values = [*hazard_function.args, *named.values()]
-        if len(values) == 1 and named.keys() <= {"lam"}:
-            return float(values[0])
+        # The first call of the Torch recursion. It raises the same error for
+        # a partial that cannot take a run length or has an invalid `lam`.
+        hazard_function(torch.zeros(1))
+        return float(hazard_function.args[0])
     raise ValueError(
         'backend="rust" supports one hazard, functools.partial(constant_hazard, '
         f"lam), got {hazard_function!r}"

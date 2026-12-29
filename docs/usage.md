@@ -145,7 +145,8 @@ The backends differ in these ways:
 - Rust reads the likelihood and does not update it. The posterior parameters stay
   in the extension.
 - A streaming detector on Rust reads the hazard and the prior when you create it.
-  You cannot pickle or deep-copy it.
+  You cannot pickle or deep-copy it. While one thread updates it, any use from
+  another thread raises `RuntimeError`.
 
 ## Offline detection
 
