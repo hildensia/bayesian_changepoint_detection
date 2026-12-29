@@ -79,6 +79,7 @@ Two things that surprise people:
 | `bayesian_changepoint_detection/streaming.py` | `OnlineChangepointDetector`, the online recursion one observation at a time |
 | `bayesian_changepoint_detection/offline_likelihoods.py` | Segment likelihoods for the offline algorithm |
 | `bayesian_changepoint_detection/online_likelihoods.py` | Predictive likelihoods for the online algorithm |
+| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"`: maps the hazard and the likelihood to numbers, and calls the optional extension module |
 | `bayesian_changepoint_detection/priors.py` | Segment-length priors (offline) |
 | `bayesian_changepoint_detection/hazard_functions.py` | Hazard functions (online) |
 | `bayesian_changepoint_detection/device.py` | Device selection and tensor coercion |
@@ -86,7 +87,7 @@ Two things that surprise people:
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`); protocols in its README, results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
-| `rust/` | Cargo workspace with `bcp-core`, an experimental Rust core of the online detector that the Python package does not use yet. Checks, fixtures and differences from Torch in `rust/README.md` |
+| `rust/` | Cargo workspace: `bcp-core`, an experimental Rust core of the online detector, and `bcp-py`, its Python bindings, the optional extension behind `backend="rust"`. Build, checks, fixtures and differences from Torch in `rust/README.md` |
 | `docs/`, `mkdocs.yml` | Documentation site. Each topic lives on one page here, and `README.md` stays a short front page that links to it. `docs/index.md` and `docs/citing.md` include the README's `intro`, `features`, `quickstart` and `citation` sections through `<!-- --8<-- [start:name] -->` markers, so keep those markers intact |
 
 ## Things that are easy to get wrong

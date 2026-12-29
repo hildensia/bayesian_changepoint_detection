@@ -8,13 +8,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `backend="rust"` on `online_changepoint_detection` and
+  `OnlineChangepointDetector` (experimental): the recursion runs in a
+  compiled extension module, for `partial(constant_hazard, lam)` with the
+  univariate `online_likelihoods.StudentT`, on the CPU. The default stays
+  `backend="torch"`. The extension is a separate distribution that you build
+  from `rust/bcp-py`, and it is not published. The dependencies of this
+  package do not change. "Rust backend" in `docs/usage.md` says how to build
+  it and how the backends differ.
+- `OnlineChangepointDetector.update_many(data)`, on both backends, processes
+  a series and returns the MAP run length after each observation.
 - `rust/`: a Cargo workspace with the crate `bcp-core`, a Rust
   implementation of the online detector (Adams & MacKay 2007) with the
   univariate Student-t likelihood, in `f32` or `f64`. It has the semantics
   of `online_changepoint_detection` and `OnlineChangepointDetector`
   (`max_run_length` included) and runs the recursion in log space. The
-  crate is experimental: the Python package does not use it, and nothing in
-  the Python distribution changes. Its tests compare it with `scipy`, with
+  crate is experimental and not published. Its tests compare it with `scipy`, with
   an enumeration of all segmentations, with the NumPy references and with
   the Torch detectors (`rust/README.md`).
 

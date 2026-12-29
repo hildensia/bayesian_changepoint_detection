@@ -95,6 +95,58 @@ print(starts)  # [50, 100]
 drops longer run lengths, so set the bound above your longest expected segment.
 Without `max_run_length`, the results match `online_changepoint_detection`.
 
+`detector.update_many(series)` processes several observations in one call and
+returns the most probable run length after each.
+
+## Rust backend (experimental)
+
+Both online detectors can run in a compiled extension module instead of
+PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
+neither backend falls back to the other.
+
+The extension is not on PyPI. Build it from a checkout of the repository, with
+[Rust](https://rustup.rs) 1.85 or later, and install the library from the same
+checkout:
+
+```bash
+git clone https://github.com/hildensia/bayesian_changepoint_detection.git
+cd bayesian_changepoint_detection
+pip install -e . ./rust/bcp-py
+```
+
+```python
+def prior():
+    return online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
+
+
+R_rust, _ = online_changepoint_detection(data, hazard, prior(), backend="rust")
+print(get_map_changepoints(R_rust, min_separation=10))  # tensor([ 50, 100])
+
+detector = OnlineChangepointDetector(hazard, prior(), max_run_length=500, backend="rust")
+map_run_lengths = detector.update_many(data)  # or detector.update(x), as above
+```
+
+The results are CPU tensors with the types and shapes of the PyTorch ones, so
+`get_map_changepoints` and `changepoint_probabilities` accept them. The extension
+supports one model: `functools.partial(constant_hazard, lam)` with
+`online_likelihoods.StudentT`. Anything else raises `ValueError`.
+
+The backends differ in these ways:
+
+- Probabilities differ by rounding, by at most 2e-5 on our test series.
+- If an observation is so unlikely that its density under every run length is
+  below the float32 range, the PyTorch posterior becomes zero for the rest of the
+  series. The Rust posterior stays correct.
+- Rust rejects a prior with `alpha`, `beta`, or `kappa` that is not positive and
+  finite, or with a `mu` that is not finite. PyTorch accepts it and returns NaN or
+  zeros.
+- Rust raises `ValueError` when observations are so far apart (more than about
+  1e19) that the float32 statistics overflow. PyTorch returns zeros.
+- Rust reads the likelihood and does not update it. The posterior parameters stay
+  in the extension.
+- A streaming detector on Rust reads the hazard and the prior when you create it.
+  You cannot pickle or deep-copy it.
+
 ## Offline detection
 
 The offline detector uses the data on both sides of each position.

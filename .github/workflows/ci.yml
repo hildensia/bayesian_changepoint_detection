@@ -130,9 +130,10 @@ jobs:
           path: site/
 
   rust:
-    # The Rust core in rust/: formatting, lints and tests. The tests read the
-    # fixtures committed in rust/bcp-core/tests/fixtures, so the job needs no
-    # Python. Linux only for now.
+    # The crates in rust/: formatting, lints and the tests of bcp-core, which
+    # read the fixtures committed in rust/bcp-core/tests/fixtures. PyO3 only
+    # needs some Python to compile the bindings; the rust-backend job runs
+    # them. Linux only for now.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -150,6 +151,41 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Run tests
         run: cargo test --locked
+
+  rust-backend:
+    # Build the extension module of backend="rust" with Maturin and run the
+    # whole Python suite with it, on the oldest and the newest Python of the
+    # test matrix. The other jobs run without the extension, as users of the
+    # published package do, and skip the tests that need it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install the stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Install PyTorch (CPU), the package and test requirements
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e . pytest numpy scipy maturin
+      - name: Build and install the extension
+        run: |
+          maturin build --release --locked --manifest-path rust/bcp-py/Cargo.toml --interpreter python --out wheels
+          pip install wheels/*.whl
+      - name: Check that the extension loads
+        # The tests skip themselves without it, so its absence must fail here.
+        run: python -c "import bayesian_changepoint_rust as m; assert m.BUILD_PROFILE == 'release'"
+      - name: Run tests
+        run: pytest tests/ -q
 
   build:
     # Build the sdist and wheel, check their metadata, then install the wheel
