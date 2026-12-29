@@ -23,6 +23,7 @@ import re
 import sys
 import time
 from collections import Counter
+from functools import partial
 
 import numpy as np
 import torch
@@ -105,12 +106,20 @@ def fit_steps(run_lengths, nanoseconds):
     return fixed, slope
 
 
+def _detector(max_run_length, hazard=None):
+    """The detector of the streaming benchmark."""
+    return bcd.OnlineChangepointDetector(
+        hazard or partial(bcd.constant_hazard, STREAMING_SEGMENT),
+        onl.StudentT(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0),
+        max_run_length=max_run_length,
+    )
+
+
 def _step_times(workload, n_obs, max_run_length):
     """Run lengths held and nanoseconds, per observation, of one run."""
     segment = STREAMING_SEGMENT if workload == "streaming" else None
     data, _ = make_data(n_obs, segment_length=segment)
     x = torch.as_tensor(data)
-    likelihood = onl.StudentT(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0)
     clock = []
 
     def hazard(run_lengths):  # called once per observation
@@ -118,11 +127,10 @@ def _step_times(workload, n_obs, max_run_length):
         return bcd.constant_hazard(segment or n_obs / 4, run_lengths)
 
     if workload == "online":
+        likelihood = onl.StudentT(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0)
         bcd.online_changepoint_detection(x, hazard, likelihood)
     else:
-        detector = bcd.OnlineChangepointDetector(
-            hazard, likelihood, max_run_length=max_run_length
-        )
+        detector = _detector(max_run_length, hazard)
         for value in x:
             detector.update(value)
             _ = detector.map_run_length
@@ -133,7 +141,7 @@ def _step_times(workload, n_obs, max_run_length):
 def steps(args):
     if args.workload not in ("online", "streaming"):
         sys.exit("steps: the offline detectors have no per-observation step")
-    _step_times(args.workload, 200, args.max_run_length)
+    _step_times(args.workload, 500, args.max_run_length)
     runs = [
         _step_times(args.workload, args.n, args.max_run_length)
         for _ in range(args.repeats)
@@ -160,14 +168,38 @@ def steps(args):
         )
 
 
-def ops(args):
-    segment = STREAMING_SEGMENT if args.workload == "streaming" else None
-    data, _ = make_data(args.n, segment_length=segment)
-    clock_ns = np.zeros(args.n + 1, dtype=np.int64)
-    run = _runner("current", args.workload, "cpu", args.n, 1, clock_ns)
+def _profiled_call(workload, n_obs):
+    """The call to profile, over ``n_obs`` observations, after a warm-up.
+
+    The profiler's event log grows with every operator call. For streaming,
+    the detector therefore reaches its bound of 1,000 before the profiler
+    starts, and only the next ``n_obs`` observations are recorded.
+    """
+    if workload == "streaming":
+        filled = 1100
+        data, _ = make_data(filled + n_obs, segment_length=STREAMING_SEGMENT)
+        x = torch.as_tensor(data)
+        detector = _detector(max_run_length=1000)
+        for value in x[:filled]:
+            detector.update(value)
+
+        def update():
+            for value in x[filled:]:
+                detector.update(value)
+                _ = detector.map_run_length
+
+        return update
+    data, _ = make_data(n_obs)
+    clock_ns = np.zeros(n_obs + 1, dtype=np.int64)
+    run = _runner("current", workload, "cpu", n_obs, 1, clock_ns)
     run(data[:40])
+    return partial(run, data)
+
+
+def ops(args):
+    call = _profiled_call(args.workload, args.n)
     with profile(activities=[ProfilerActivity.CPU], profile_memory=True) as prof:
-        run(data)
+        call()
     events = prof.profiler.kineto_results.events()
     allocated = [e.nbytes() for e in events if e.name() == "[memory]"]
     allocated = [size for size in allocated if size > 0]

@@ -133,10 +133,12 @@ python benchmarks/profile_detectors.py steps --workload streaming --n 5000 --max
 python benchmarks/profile_detectors.py steps --workload streaming --n 5000 --max-run-length 1
 ```
 
-Count operator calls and tensor allocations with PyTorch's profiler:
+Count operator calls and tensor allocations with PyTorch's profiler. Its event
+log took 1.9 GB of memory for 3,000 observations, so keep `--n` near 1,000:
 
 ```bash
 python benchmarks/profile_detectors.py ops --workload online --n 1000
+python benchmarks/profile_detectors.py ops --workload streaming --n 200
 ```
 
 Sample one benchmark case with [py-spy](https://github.com/benfred/py-spy)
@@ -149,8 +151,9 @@ python benchmarks/profile_detectors.py stacks online.folded --within online_chan
 ```
 
 For a flame graph, replace `-f raw -o online.folded` with `-o online.svg`. The
-functions to look inside are `streaming`, `offline_changepoint_detection` and
-`offline_changepoint_marginals` for the other workloads.
+functions to look inside for the other workloads are
+`OnlineChangepointDetector.update`, `offline_changepoint_detection` and
+`offline_changepoint_marginals`.
 
 ## Detection quality on real data (TCPD)
 

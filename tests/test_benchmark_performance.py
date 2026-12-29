@@ -176,3 +176,11 @@ def test_step_fit_recovers_the_fixed_cost_and_ignores_interruptions():
     fixed, slope = profile_detectors.fit_steps(run_lengths, elapsed)
     assert fixed == pytest.approx(250_000, rel=1e-2)
     assert slope == pytest.approx(70.0, rel=1e-2)
+
+
+@pytest.mark.parametrize("max_run_length, longest", [(None, 500), (10, 11)])
+def test_step_times_cover_every_observation_but_the_last(max_run_length, longest):
+    lengths, elapsed = profile_detectors._step_times("streaming", 501, max_run_length)
+    assert len(lengths) == len(elapsed) == 500
+    assert lengths.max() == longest
+    assert (elapsed > 0).all()
