@@ -15,6 +15,7 @@ Run from the repository root::
     python benchmarks/performance.py --versions current    # this checkout only
     python benchmarks/performance.py --suite quick         # seconds; CI smoke run
     python benchmarks/performance.py --report benchmarks/results/<file>.json
+    python benchmarks/performance.py --rerun benchmarks/results/<file>.json
 
 Versions: ``current`` (this checkout, uncommitted changes included) and any
 git ref (a tag, a branch such as ``origin/master``, a commit), by default
@@ -34,6 +35,23 @@ import sys
 import tempfile
 from statistics import median
 
+# Seconds to import the package in a fresh interpreter, and the part of it that
+# is ``import torch`` (null for v0.4, which does not use it).
+IMPORT_PROBE = """
+import json, sys, time
+uses_torch = sys.argv[1] != "v0.4"
+start = time.perf_counter()
+if uses_torch:
+    import torch
+torch_done = time.perf_counter()
+import bayesian_changepoint_detection
+end = time.perf_counter()
+print(json.dumps({
+    "import_seconds": end - start,
+    "import_torch_seconds": torch_done - start if uses_torch else None,
+}))
+"""
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 
@@ -44,6 +62,7 @@ SUITES = {
     "full": [
         ("offline", 1, (250, 500, 1000, 2000), ALL_VERSIONS),
         ("offline", 5, (250, 500, 1000), ("current", "v1.1.0", "v1.0.0")),
+        ("marginals", 1, (250, 500, 1000, 2000), ("current",)),
         ("online", 1, (250, 500, 1000, 2000, 5000), ALL_VERSIONS),
         ("online", 5, (250, 500, 1000), ALL_VERSIONS),
         ("streaming", 1, (10_000, 50_000), ("current",)),
@@ -51,11 +70,25 @@ SUITES = {
     "quick": [
         ("offline", 1, (100, 200), ALL_VERSIONS),
         ("offline", 5, (100,), ("current", "v1.1.0", "v1.0.0")),
+        ("marginals", 1, (100,), ("current",)),
         ("online", 1, (100, 200), ALL_VERSIONS),
         ("online", 5, (100,), ALL_VERSIONS),
         ("streaming", 1, (1000,), ("current",)),
     ],
 }
+
+
+# What defines a case; the worker's result repeats them and adds the rest.
+CASE_KEYS = (
+    "version",
+    "workload",
+    "dims",
+    "n",
+    "device",
+    "repeats",
+    "budget",
+    "threads",
+)
 
 
 def _git(*args):
@@ -103,6 +136,11 @@ def _cpu_name():
     return platform.processor() or "unknown"
 
 
+def _load_average():
+    """1, 5 and 15 minute load averages."""
+    return [round(load, 2) for load in os.getloadavg()]
+
+
 def _environment(args):
     import numpy
     import torch
@@ -118,6 +156,8 @@ def _environment(args):
         "numpy": numpy.__version__,
         "torch": torch.__version__,
         "torch_threads": args.threads or torch.get_num_threads(),
+        "threads_pinned": args.threads is not None,
+        "load_average": _load_average(),
         "device": args.device,
         "repeats": args.repeats,
         "budget_seconds": args.budget,
@@ -126,6 +166,16 @@ def _environment(args):
 
 def _run_case(case, pythonpath):
     env = dict(os.environ, PYTHONPATH=pythonpath)
+    case = {**case, "load_average": _load_average()}
+    probe = subprocess.run(
+        [sys.executable, "-c", IMPORT_PROBE, case["version"]],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=HERE,  # "-c" puts the working directory ahead of PYTHONPATH
+    )
+    if probe.returncode == 0:
+        case.update(json.loads(probe.stdout.strip().splitlines()[-1]))
     completed = subprocess.run(
         [sys.executable, os.path.join(HERE, "_worker.py"), json.dumps(case)],
         capture_output=True,
@@ -194,6 +244,48 @@ def run(args):
     return report
 
 
+def _spread(result):
+    """Slowest timed run over the fastest one."""
+    return max(result["times"]) / min(result["times"])
+
+
+def rerun(report, spread, run_case):
+    """Measure again, in place, the cases whose runs spread more than ``spread``.
+
+    The new measurement replaces the old one whichever is faster, and keeps it
+    under ``"superseded"``, so the file shows every run that was made.
+    """
+    for i, old in enumerate(report["results"]):
+        if "times" not in old or _spread(old) <= spread:
+            continue
+        case = {key: old[key] for key in CASE_KEYS}
+        new = run_case(case)
+        print(_line(new), flush=True)
+        if "times" in new:
+            earlier = old.pop("superseded", [])
+            report["results"][i] = {**new, "superseded": [*earlier, old]}
+
+
+def _rerun_file(path, spread):
+    with open(path) as f:
+        report = json.load(f)
+    with tempfile.TemporaryDirectory() as workdir:
+        paths = {}
+        for version, commit in report["versions"].items():
+            paths[version], now = _export(version, workdir)
+            if now != commit:
+                sys.exit(f"{version} is now {now}, but {path} measured {commit}")
+        rerun(report, spread, lambda case: _run_case(case, paths[case["version"]]))
+    _write(report, path)
+    return report
+
+
+def _write(report, path):
+    with open(path, "w") as f:
+        json.dump(report, f, indent=1)
+        f.write("\n")
+
+
 def _line(result):
     head = f"{result['workload']:>9} d={result['dims']} n={result['n']:>6} {result['version']:>8}"
     if "skipped" in result:
@@ -219,16 +311,72 @@ def _cell(result):
     return f"{text} (F1 {result['f1']:.2f})"
 
 
+def _threads(env):
+    """``torch_threads`` and, where the file records it, who chose it."""
+    if "threads_pinned" not in env:  # files before 2026-12-29
+        return f"{env['torch_threads']} threads"
+    origin = "--threads" if env["threads_pinned"] else "PyTorch's default"
+    plural = "" if env["torch_threads"] == 1 else "s"
+    return f"{env['torch_threads']} thread{plural} ({origin})"
+
+
+def _import_lines(report):
+    """Import time per version, over one fresh process per case."""
+    lines = []
+    for version in report["versions"]:
+        probes = [
+            r
+            for r in report["results"]
+            if r["version"] == version and "import_seconds" in r
+        ]
+        if not probes:
+            continue
+        total = [r["import_seconds"] for r in probes]
+        line = (
+            f"- {version}: import in a fresh process {median(total):.2f} s "
+            f"({min(total):.2f} to {max(total):.2f}, {len(total)} processes)"
+        )
+        torch_part = [r["import_torch_seconds"] for r in probes]
+        if None not in torch_part:
+            line += f", of which `import torch` {median(torch_part):.2f} s"
+        lines.append(line + ".")
+    return [*lines, ""] if lines else []
+
+
+def _latency_lines(rows):
+    """Per-observation latency of the streaming cases that recorded it."""
+    rows = [r for r in rows if "latency_us" in r]
+    if not rows:
+        return []
+    lines = [
+        "Per observation, median over the runs of each run's percentile:",
+        "",
+        "| n | version | p50 | p95 | p99 | observations per second |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        cells = [
+            f"{median(run[p] for run in r['latency_us']):.0f} µs"
+            for p in ("p50", "p95", "p99")
+        ]
+        rate = f"{median(r['observations_per_second']):,.0f}"
+        lines.append(
+            "| " + " | ".join([f"{r['n']:,}", r["version"], *cells, rate]) + " |"
+        )
+    return [*lines, ""]
+
+
 def markdown(report):
     """One table per workload: sizes down, versions across."""
     env = report["environment"]
     lines = [
         f"Measured {env['date']} on {env['cpu']} ({env['platform']}), "
         f"Python {env['python']}, torch {env['torch']}, "
-        f"{env['torch_threads']} threads, device `{env['device']}`. "
+        f"{_threads(env)}, device `{env['device']}`. "
         "Median wall-clock time of the detector call; F1 against the true "
         "changepoints with a margin of 5 observations.",
         "",
+        *_import_lines(report),
     ]
     versions = list(report["versions"])
     keys = []
@@ -255,6 +403,7 @@ def markdown(report):
                 cells.append(_cell(match[0] if match else None))
             lines.append("| " + " | ".join(cells) + " |")
         lines.append("")
+        lines.extend(_latency_lines(rows))
         if workload != "offline" and any(r.get("mps_hidden") for r in rows):
             lines.append(
                 "- v1.0.0 was timed with MPS hidden: on a machine with MPS its "
@@ -268,6 +417,13 @@ def markdown(report):
     return "\n".join(lines)
 
 
+def _positive_int(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--suite", choices=sorted(SUITES), default="full")
@@ -277,23 +433,37 @@ def main():
     parser.add_argument(
         "--budget", type=float, default=300.0, help="seconds per case (soft)"
     )
-    parser.add_argument("--threads", type=int, default=None, help="torch threads")
     parser.add_argument(
-        "--workloads", help="comma-separated subset: offline, online, streaming"
+        "--threads",
+        type=_positive_int,
+        default=None,
+        help="torch intra-op threads (default: PyTorch's own choice)",
+    )
+    parser.add_argument(
+        "--workloads",
+        help="comma-separated subset: offline, marginals, online, streaming",
     )
     parser.add_argument("--output", help="write the JSON report here")
     parser.add_argument("--report", help="print the Markdown tables of a saved report")
+    parser.add_argument(
+        "--rerun",
+        metavar="REPORT",
+        help="measure again, in place, the cases of a saved report whose slowest "
+        "run took more than --spread times the fastest",
+    )
+    parser.add_argument("--spread", type=float, default=1.25)
     args = parser.parse_args()
 
     if args.report:
         with open(args.report) as f:
             print(markdown(json.load(f)))
         return
-    report = run(args)
-    if args.output:
-        with open(args.output, "w") as f:
-            json.dump(report, f, indent=1)
-            f.write("\n")
+    if args.rerun:
+        report = _rerun_file(args.rerun, args.spread)
+    else:
+        report = run(args)
+        if args.output:
+            _write(report, args.output)
     print()
     print(markdown(report))
 
