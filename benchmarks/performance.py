@@ -141,21 +141,28 @@ def _load_average():
     return [round(load, 2) for load in os.getloadavg()]
 
 
-def _environment(args):
+def _machine(threads):
+    """What must be equal for two measurements to share a result file."""
     import numpy
     import torch
 
     return {
-        "date": datetime.datetime.now(datetime.timezone.utc).isoformat(
-            timespec="seconds"
-        ),
         "platform": platform.platform(),
         "cpu": _cpu_name(),
         "cpu_count": os.cpu_count(),
         "python": platform.python_version(),
         "numpy": numpy.__version__,
         "torch": torch.__version__,
-        "torch_threads": args.threads or torch.get_num_threads(),
+        "torch_threads": threads or torch.get_num_threads(),
+    }
+
+
+def _environment(args):
+    return {
+        "date": datetime.datetime.now(datetime.timezone.utc).isoformat(
+            timespec="seconds"
+        ),
+        **_machine(args.threads),
         "threads_pinned": args.threads is not None,
         "load_average": _load_average(),
         "device": args.device,
@@ -256,11 +263,12 @@ def disturbed(result, spread, other_cpu):
     return median(result.get("other_cpu") or [0.0]) > other_cpu
 
 
-def rerun(report, spread, other_cpu, run_case):
+def rerun(report, spread, other_cpu, run_case, save):
     """Measure the ``disturbed`` cases again, in place.
 
     The new measurement replaces the old one whichever is faster, and keeps it
     under ``"superseded"``, so the file shows every run that was made.
+    ``save`` is called after each case, so an interruption loses only one.
     """
     for i, old in enumerate(report["results"]):
         if "times" not in old or not disturbed(old, spread, other_cpu):
@@ -271,14 +279,22 @@ def rerun(report, spread, other_cpu, run_case):
         if "times" in new:
             earlier = old.pop("superseded", [])
             report["results"][i] = {**new, "superseded": [*earlier, old]}
+            save()
 
 
 def _rerun_file(path, spread, other_cpu):
     with open(path) as f:
         report = json.load(f)
+    threads = report["results"][0]["threads"]
+    for key, value in _machine(threads).items():
+        if value != report["environment"][key]:
+            measured = report["environment"][key]
+            sys.exit(f"{key} is now {value}, but {path} measured {measured}")
     with tempfile.TemporaryDirectory() as workdir:
         paths = {}
         for version, commit in report["versions"].items():
+            if commit.endswith("-dirty"):
+                sys.exit(f"{path} measured uncommitted changes ({commit})")
             paths[version], now = _export(version, workdir)
             if now != commit:
                 sys.exit(f"{version} is now {now}, but {path} measured {commit}")
@@ -287,8 +303,8 @@ def _rerun_file(path, spread, other_cpu):
             spread,
             other_cpu,
             lambda case: _run_case(case, paths[case["version"]]),
+            lambda: _write(report, path),
         )
-    _write(report, path)
     return report
 
 
@@ -462,7 +478,8 @@ def main():
         metavar="REPORT",
         help="measure again, in place, the cases of a saved report whose slowest "
         "run took more than --spread times the fastest, or during which other "
-        "processes used more than --other-cpu cores",
+        "processes used more than --other-cpu cores. Every other setting comes "
+        "from the report",
     )
     parser.add_argument("--spread", type=float, default=1.25)
     parser.add_argument("--other-cpu", type=float, default=0.3)
@@ -472,6 +489,8 @@ def main():
         with open(args.report) as f:
             print(markdown(json.load(f)))
         return
+    if args.rerun and args.output:
+        parser.error("--rerun writes to its own file; copy it first, drop --output")
     if args.rerun:
         report = _rerun_file(args.rerun, args.spread, args.other_cpu)
     else:

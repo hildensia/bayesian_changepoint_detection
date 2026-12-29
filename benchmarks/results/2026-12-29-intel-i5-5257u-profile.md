@@ -31,7 +31,10 @@ Test suites of another project used one to three cores for much of the session.
 The first attempt at both files was discarded for this reason. In the
 published files, 24 of the 42 cases were measured more than once, because other
 processes used more than 0.3 cores or the runs spread by more than 1.25 times.
-Each repeat waited for 10 seconds with less than 0.25 cores in use. The last
+The first round of repeats ran `--rerun` on the 1-thread file. For the later
+repeats, a local script that is not in the repository waited before each case
+for 10 seconds with less than 0.25 cores in use. It then called
+`performance.rerun`. The last
 measurement is the result, and `superseded` keeps the 55 earlier ones. All 97
 measurements detect the same changepoints as the published one of their case.
 

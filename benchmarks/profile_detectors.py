@@ -141,6 +141,10 @@ def _step_times(workload, n_obs, max_run_length):
 def steps(args):
     if args.workload not in ("online", "streaming"):
         sys.exit("steps: the offline detectors have no per-observation step")
+    if args.workload == "online" and args.max_run_length is not None:
+        sys.exit("steps: only streaming takes --max-run-length")
+    if args.workload == "streaming" and args.n < STREAMING_SEGMENT:
+        sys.exit(f"steps: streaming needs --n of at least {STREAMING_SEGMENT}")
     _step_times(args.workload, 500, args.max_run_length)
     runs = [
         _step_times(args.workload, args.n, args.max_run_length)

@@ -66,7 +66,10 @@ clone has none; `git fetch --tags`).
   whose slowest run took more than `--spread` times the fastest (default 1.25),
   and the cases whose median `other_cpu` exceeds `--other-cpu` (default 0.3
   cores). The new runs replace the old ones even when
-  they are slower, and the old runs stay in the file under `superseded`.
+  they are slower, and the old runs stay in the file under `superseded`. A rerun
+  needs a clean checkout of the commit, the machine, the library versions and the
+  thread count that the file records, and it stops if one of them differs. It
+  does not wait for the machine to be idle.
 - **Import time.** Before each case, a separate fresh process times `import
   bayesian_changepoint_detection`, and `import torch` within it. The process is
   new, but the files are usually in the operating system's cache already.

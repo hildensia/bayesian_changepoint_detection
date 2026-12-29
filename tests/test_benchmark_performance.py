@@ -130,13 +130,36 @@ def test_rerun_replaces_only_disturbed_cases_and_keeps_the_old_runs():
         asked.append(case)
         return {**case, "times": [3.0, 3.1], "f1": 1.0}
 
-    performance.rerun(report, 1.25, 0.3, run_case)
+    saves = []
+    performance.rerun(report, 1.25, 0.3, run_case, lambda: saves.append(len(asked)))
+    assert saves == [1, 2]
     assert asked == [_streaming_case(n=700), _streaming_case(n=900)]
     assert report["results"][0] == before["results"][0]
     assert report["results"][2] == before["results"][2]
     assert report["results"][1]["times"] == [3.0, 3.1]
     assert report["results"][1]["superseded"] == [wide]
     assert report["results"][3]["superseded"] == [shared]
+
+
+@pytest.mark.parametrize(
+    "environment, commit, message",
+    [
+        ({"torch": "0.0"}, None, "torch is now"),
+        ({"cpu": "another"}, None, "cpu is now"),
+        ({}, "abc1234-dirty", "uncommitted changes"),
+        ({}, "abc1234", "current is now"),
+    ],
+)
+def test_rerun_refuses_another_environment(tmp_path, environment, commit, message):
+    wide = _streaming_case(times=[1.0, 2.0], f1=1.0)
+    report = _report([wide], **{**performance._machine(1), **environment})
+    if commit:
+        report["versions"]["current"] = commit
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report))
+    with pytest.raises(SystemExit, match=message):
+        performance._rerun_file(str(path), 1.25, 0.3)
+    assert json.loads(path.read_text()) == report
 
 
 def test_threads_must_be_positive():
