@@ -42,11 +42,37 @@ def _peak_rss_bytes():
     return peak if platform.system() == "Darwin" else peak * 1024
 
 
-def _runner(version, workload, device, n_obs, dims):
+def _other_cpu_seconds():
+    """CPU seconds used so far by everything but this process (Linux only)."""
+    try:
+        with open("/proc/stat") as f:
+            ticks = [int(field) for field in f.readline().split()[1:9]]
+    except OSError:
+        return None
+    user, nice, system, _idle, _iowait, irq, softirq, steal = ticks
+    busy = user + nice + system + irq + softirq + steal
+    own = os.times()
+    return busy / os.sysconf("SC_CLK_TCK") - own.user - own.system
+
+
+def latency_summary(clock_ns):
+    """Per-observation latency of one streaming run, from its clock readings.
+
+    ``clock_ns`` has one reading before the first observation and one after
+    each, so observation ``t`` took ``clock_ns[t + 1] - clock_ns[t]``.
+    """
+    latency_us = np.diff(clock_ns) / 1e3
+    p50, p95, p99 = np.percentile(latency_us, (50, 95, 99))
+    return {"p50": p50, "p95": p95, "p99": p99, "max": float(latency_us.max())}
+
+
+def _runner(version, workload, device, n_obs, dims, clock_ns):
     """Return ``run(data) -> starts`` for this version and workload.
 
     Each call builds fresh likelihood objects: online likelihoods are
     stateful and single-use, and v0.4's offline likelihood caches per data.
+    The streaming runner writes the clock into ``clock_ns[0]`` before the
+    first observation and into ``clock_ns[t + 1]`` after observation ``t``.
     """
     if version == "v0.4":
         import bayesian_changepoint_detection.bayesian_models as bm
@@ -97,6 +123,15 @@ def _runner(version, workload, device, n_obs, dims):
         )
         return offline_starts(torch.exp(Pcp).sum(0).cpu().numpy())
 
+    def marginals(data):
+        x = torch.as_tensor(data, dtype=dtype)
+        likelihood = offl.StudentT(device=device)
+        prior = partial(bcd.const_prior, p=1.0 / (len(data) + 1))
+        log_marginals = bcd.offline_changepoint_marginals(
+            x, prior, likelihood, device=device
+        )
+        return offline_starts(torch.exp(log_marginals).cpu().numpy())
+
     def online(data):
         x = torch.as_tensor(data, dtype=dtype)
         if dims == 1:
@@ -122,12 +157,20 @@ def _runner(version, workload, device, n_obs, dims):
             device=device,
         )
         map_run_lengths = np.empty(len(x), dtype=np.int64)
-        for t, value in enumerate(x):
+        observations = enumerate(x)  # splits x into scalar tensors here
+        clock_ns[0] = time.perf_counter_ns()
+        for t, value in observations:
             detector.update(value)
             map_run_lengths[t] = detector.map_run_length
+            clock_ns[t + 1] = time.perf_counter_ns()
         return starts_from_map_run_lengths(map_run_lengths)
 
-    return {"offline": offline, "online": online, "streaming": streaming}[workload]
+    return {
+        "offline": offline,
+        "marginals": marginals,
+        "online": online,
+        "streaming": streaming,
+    }[workload]
 
 
 def main():
@@ -151,7 +194,8 @@ def main():
 
         torch.set_num_threads(case["threads"])
 
-    run = _runner(version, workload, device, n_obs, dims)
+    clock_ns = np.zeros(n_obs + 1, dtype=np.int64)
+    run = _runner(version, workload, device, n_obs, dims, clock_ns)
     segment = STREAMING_SEGMENT if workload == "streaming" else None
     data, truth = make_data(
         n_obs, dims, seed=case.get("seed", 0), segment_length=segment
@@ -170,15 +214,20 @@ def main():
     run(warmup)  # imports, kernel compilation, allocator warm-up
     baseline_rss = _peak_rss_bytes()
 
-    times, starts = [], []
+    times, starts, latencies, other_cpu = [], [], [], []
     budget = case.get("budget", float("inf"))
     for _ in range(case.get("repeats", 5)):
         run(warmup)  # also resets v0.4's per-data cache between timed runs
         synchronize()
+        other = _other_cpu_seconds()
         start = time.perf_counter()
         starts = run(data)
         synchronize()
         times.append(time.perf_counter() - start)
+        if other is not None:
+            other_cpu.append(max(_other_cpu_seconds() - other, 0.0) / times[-1])
+        if workload == "streaming":
+            latencies.append(latency_summary(clock_ns))
         if sum(times) > budget:
             break
 
@@ -186,12 +235,16 @@ def main():
     result = {
         **case,
         "times": times,
+        "other_cpu": other_cpu,
         "peak_rss_increase_bytes": max(_peak_rss_bytes() - baseline_rss, 0),
         "detected": [int(s) for s in starts],
         "truth": truth,
         **score(starts, truth),
         "module_file": getattr(module, "__file__", None),
     }
+    if latencies:
+        result["latency_us"] = latencies
+        result["observations_per_second"] = [n_obs / seconds for seconds in times]
     if version != "v0.4":
         import torch
 

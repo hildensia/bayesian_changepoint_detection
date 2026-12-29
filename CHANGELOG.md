@@ -26,6 +26,13 @@ All notable changes to this project are documented here. The format follows
   crate is experimental and not published. Its tests compare it with `scipy`, with
   an enumeration of all segmentations, with the NumPy references and with
   the Torch detectors (`rust/README.md`).
+- `benchmarks/performance.py` records the import time, the streaming latency
+  per observation (p50, p95, p99), the load during each run, and who chose the
+  thread count. `--rerun` repeats the cases that other processes disturbed. The
+  suite now times `offline_changepoint_marginals`.
+- `benchmarks/profile_detectors.py` separates arithmetic from tensor overhead.
+  Timings and a profile of 1.3.1 on an Intel i5-5257U are in
+  `benchmarks/results/2026-12-29-*`.
 
 ## [1.3.1] — 2026-12-20
 

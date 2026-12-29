@@ -41,6 +41,11 @@ Detections are the same in both. The online and streaming code did not
 change, so the differences between the two versions in their times, up to
 1.8 times, are noise from that one run.
 
+A newer run of 1.3.1 on that machine, with 1 and 2 threads, is in the results
+folder as `2026-12-29-intel-i5-5257u-cpu-1-thread.json` and
+`2026-12-29-intel-i5-5257u-cpu-default-threads.json`. The report
+`2026-12-29-intel-i5-5257u-profile.md` says what limits each detector.
+
 ### Offline, probability at each position only
 
 `offline_changepoint_marginals` returns what `torch.exp(Pcp).sum(0)` gives,
