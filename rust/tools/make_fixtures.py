@@ -1,0 +1,418 @@
+"""
+Write the reference results that the tests of the `bcp-core` crate read.
+
+Rust cannot call Python from `cargo test`, so this script runs the Python
+references once and stores their results as text in
+`rust/bcp-core/tests/fixtures/`. The fixtures are committed. Run the script
+again after a change to a reference, from the repository root:
+
+    PYTHONPATH=. python rust/tools/make_fixtures.py
+
+It needs the development install (`pip install -e ".[dev]"`): torch, NumPy
+and scipy. The same versions give the same files; a different torch build
+can move the float32 results in their last digits.
+
+Three kinds of reference, by file name:
+
+- `math_*`: independent mathematics. `scipy` densities on posteriors
+  computed in closed form from each segment, and an enumeration of every
+  segmentation with closed-form marginal likelihoods. They share no code
+  and no recursion with either implementation.
+- `numpy_*`: `tests/_reference_bocpd.py`, the float64 NumPy recursion the
+  Python suite uses, with and without a bound on the run length.
+- `torch_*`: the Torch detectors of this package (float32 state). They pin
+  the behavior of the Python backend. Each also carries a float64 NumPy
+  recursion on the same series (`f64.*` keys), to tell which side an
+  observed difference comes from.
+
+A fixture is a text file of lines `key value value ...`. A column of the
+run-length matrix `R` is stored under `col.<t>` (the posterior after `t`
+observations, run lengths `0..`). Long series store a sample of the columns
+and the MAP run length of every column.
+"""
+
+import itertools
+import math
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+import torch
+from scipy import stats
+from scipy.special import gammaln
+
+from bayesian_changepoint_detection import (
+    OnlineChangepointDetector,
+    constant_hazard,
+    get_map_changepoints,
+    online_changepoint_detection,
+)
+from bayesian_changepoint_detection.online_likelihoods import StudentT
+from benchmarks.workloads import make_data
+from tests._reference_bocpd import reference_mv_bocpd
+
+FIXTURES = Path(__file__).resolve().parents[1] / "bcp-core" / "tests" / "fixtures"
+
+# (alpha, beta, kappa, mu). The second prior has no parameter equal to
+# another or to a round number, so a swapped argument cannot go unnoticed.
+LIBRARY_PRIOR = (0.1, 0.01, 1.0, 0.0)
+BENCHMARK_PRIOR = (0.1, 0.1, 1.0, 0.0)
+ODD_PRIOR = (1.5, 0.7, 2.5, -0.4)
+
+
+def write(name, entries):
+    """Write one fixture. `entries` maps a key to a scalar or a sequence;
+    float32 arrays are written with 9 significant digits, which identifies
+    a float32, everything else with `repr` (17 digits)."""
+    lines = [f"# {name}: written by rust/tools/make_fixtures.py, do not edit"]
+    for key, value in entries.items():
+        array = np.atleast_1d(np.asarray(value))
+        if array.dtype == np.float32:
+            text = [f"{v:.9g}" for v in array.tolist()]
+        elif array.dtype.kind in "iub":
+            text = [str(int(v)) for v in array.tolist()]
+        else:
+            text = [repr(float(v)) for v in array.tolist()]
+        lines.append(" ".join([key, *text]))
+    (FIXTURES / f"{name}.txt").write_text("\n".join(lines) + "\n")
+
+
+def prior_entries(prior):
+    return dict(zip(("alpha", "beta", "kappa", "mu"), prior))
+
+
+def sampled(n_obs, every):
+    """Columns to store: the first 9, every `every`-th one, and the last."""
+    return sorted({t for t in range(n_obs + 1) if t <= 8 or t % every == 0} | {n_obs})
+
+
+def three_segments(offset, length, seed, shift=3.0):
+    rng = np.random.default_rng(seed)
+    parts = [rng.normal(level, 1.0, length) for level in (0.0, shift, 0.0)]
+    return np.concatenate(parts) + offset
+
+
+# ---------------------------------------------------------------------------
+# Independent mathematics
+# ---------------------------------------------------------------------------
+
+
+def normal_gamma_posterior(segment, prior):
+    """Normal-Gamma posterior of a whole segment in closed form (Murphy 2007,
+    equations 86 to 89), with no recursion over its observations."""
+    alpha, beta, kappa, mu = prior
+    n = len(segment)
+    if n == 0:
+        return alpha, beta, kappa, mu
+    mean = float(np.mean(segment))
+    scatter = float(np.sum((segment - mean) ** 2))
+    return (
+        alpha + n / 2,
+        beta + scatter / 2 + kappa * n * (mean - mu) ** 2 / (2 * (kappa + n)),
+        kappa + n,
+        (kappa * mu + n * mean) / (kappa + n),
+    )
+
+
+def log_predictive(x, segment, prior):
+    """`ln p(x | segment)` from `scipy.stats.t` (Murphy 2007, equation 110)."""
+    alpha, beta, kappa, mu = normal_gamma_posterior(segment, prior)
+    scale = math.sqrt(beta * (kappa + 1) / (alpha * kappa))
+    return float(stats.t.logpdf(x, df=2 * alpha, loc=mu, scale=scale))
+
+
+def log_marginal(segment, prior):
+    """`ln p(segment)` in closed form (Murphy 2007, equation 95)."""
+    alpha0, beta0, kappa0, _ = prior
+    alpha, beta, kappa, _ = normal_gamma_posterior(segment, prior)
+    return float(
+        gammaln(alpha)
+        - gammaln(alpha0)
+        + alpha0 * math.log(beta0)
+        - alpha * math.log(beta)
+        + 0.5 * (math.log(kappa0) - math.log(kappa))
+        - 0.5 * len(segment) * math.log(2 * math.pi)
+    )
+
+
+def enumerate_run_length_posterior(x, prior, hazard):
+    """Column `t` of `R` for every `t`, by summing over all segmentations.
+
+    After each observation the run ends with probability `hazard(r)`, where
+    `r` is the run length before that observation, or goes on. A
+    segmentation of the first `t` observations is a choice of end or no end
+    after each of them. Its probability is the product of those transition
+    probabilities and of the marginal likelihood of each segment, the open
+    one included. Exponential in `len(x)`.
+    """
+    columns = [np.array([1.0])]
+    for t in range(1, len(x) + 1):
+        weights = np.full(t + 1, -np.inf)
+        for ends in itertools.product([False, True], repeat=t):
+            log_p, start = 0.0, 0
+            for i, end in enumerate(ends):
+                h = hazard(i - start)
+                if h == (0.0 if end else 1.0):
+                    log_p = -np.inf
+                    break
+                log_p += math.log(h) if end else math.log1p(-h)
+                if end:
+                    log_p += log_marginal(x[start : i + 1], prior)
+                    start = i + 1
+            else:
+                log_p += log_marginal(x[start:t], prior)
+                weights[t - start] = np.logaddexp(weights[t - start], log_p)
+        weights -= weights.max()
+        columns.append(np.exp(weights) / np.exp(weights).sum())
+    return columns
+
+
+def math_fixtures():
+    grid = np.concatenate(
+        [np.logspace(-3, 7, 61), np.arange(1, 41) / 2, [0.1, 0.6, 1e3 + 0.1]]
+    )
+    write("math_lgamma", {"x": grid, "lgamma": gammaln(grid)})
+
+    rng = np.random.default_rng(7)
+    x = np.concatenate([rng.normal(0.3, 1.0, 6), rng.normal(4.0, 0.5, 6)])
+    for label, prior in (("library", LIBRARY_PRIOR), ("odd", ODD_PRIOR)):
+        entries = {**prior_entries(prior), "data": x}
+        for t in range(len(x)):
+            entries[f"logpdf.{t}"] = [
+                log_predictive(x[t], x[t - r : t], prior) for r in range(t + 1)
+            ]
+        write(f"math_predictive_{label}", entries)
+
+    x = x[2:11]  # 9 observations around the change: 2^9 segmentations at most
+    for label, hazard in (
+        ("constant", lambda r: 0.25),
+        ("varying", lambda r: 1.0 / (r + 2)),
+    ):
+        entries = {**prior_entries(ODD_PRIOR), "data": x}
+        columns = enumerate_run_length_posterior(x, ODD_PRIOR, hazard)
+        for t, column in enumerate(columns):
+            entries[f"col.{t}"] = column
+        write(f"math_enumeration_{label}", entries)
+
+
+# ---------------------------------------------------------------------------
+# NumPy references (float64)
+# ---------------------------------------------------------------------------
+
+
+def numpy_reference(x, lam, prior, max_run_length=None):
+    """`reference_mv_bocpd` in one dimension. A Normal-Wishart with `nu`
+    degrees of freedom and scale `W` on a scalar precision is the Gamma with
+    `alpha = nu / 2` and `beta = 1 / (2 W)`."""
+    alpha, beta, kappa, mu = prior
+    return reference_mv_bocpd(
+        np.asarray(x, dtype=np.float64)[:, None],
+        lam=lam,
+        dof0=2 * alpha,
+        kappa0=kappa,
+        mu0=np.array([mu]),
+        W0=np.array([[1 / (2 * beta)]]),
+        max_run_length=max_run_length,
+    )
+
+
+def scaled_reference(x, lam, prior, max_run_length=None):
+    """The same recursion with `gammaln` densities divided by their largest
+    value at each step, so that it survives a density below the float64
+    range. Used where the `scipy` densities of `reference_mv_bocpd`
+    underflow, and for long series, where that reference is slow."""
+    alpha0, beta0, kappa0, mu0 = prior
+    n_obs = len(x)
+    R = np.zeros((n_obs + 1, n_obs + 1))
+    R[0, 0] = 1.0
+    a, b = np.array([alpha0]), np.array([beta0])
+    k, m = np.array([kappa0]), np.array([mu0])
+    for t in range(n_obs):
+        n = len(a)
+        scale2 = b * (k + 1) / (a * k)
+        log_p = (
+            gammaln(a + 0.5)
+            - gammaln(a)
+            - 0.5 * np.log(2 * np.pi * a * scale2)
+            - (a + 0.5) * np.log1p((x[t] - m) ** 2 / (2 * a * scale2))
+        )
+        p = np.exp(log_p - log_p.max())
+        R[1 : n + 1, t + 1] = R[:n, t] * p * (1 - 1 / lam)
+        R[0, t + 1] = np.sum(R[:n, t] * p / lam)
+        m_new = (k * m + x[t]) / (k + 1)
+        b_new = b + k * (x[t] - m) ** 2 / (2 * (k + 1))
+        m, k = np.r_[mu0, m_new], np.r_[kappa0, k + 1]
+        a, b = np.r_[alpha0, a + 0.5], np.r_[beta0, b_new]
+        if max_run_length is not None:
+            keep = max_run_length + 1
+            R[keep:, t + 1] = 0.0
+            m, k, a, b = m[:keep], k[:keep], a[:keep], b[:keep]
+        R[:, t + 1] /= R[:, t + 1].sum()
+    return R
+
+
+def matrix_entries(R, columns, prefix="", max_run_length=None):
+    """`col.<t>` for the sampled columns and the MAP run length of all."""
+    n_obs = R.shape[1] - 1
+    limit = n_obs + 1 if max_run_length is None else max_run_length + 1
+    entries = {f"{prefix}columns": columns}
+    for t in columns:
+        entries[f"{prefix}col.{t}"] = R[: min(t + 1, limit), t]
+    entries[f"{prefix}map_run_lengths"] = R.argmax(axis=0)
+    return entries
+
+
+def numpy_fixtures():
+    lam = 40.0
+    x = three_segments(0.0, length=50, seed=0)
+    for bound in (None, 1, 5, 20):
+        R = numpy_reference(x, lam, LIBRARY_PRIOR, max_run_length=bound)
+        name = "numpy_unbounded" if bound is None else f"numpy_bounded_{bound}"
+        entries = {**prior_entries(LIBRARY_PRIOR), "lam": lam, "data": x}
+        if bound is not None:
+            entries["max_run_length"] = bound
+        entries.update(matrix_entries(R, sampled(len(x), 10), max_run_length=bound))
+        write(name, entries)
+
+
+# ---------------------------------------------------------------------------
+# Torch detectors (float32 state)
+# ---------------------------------------------------------------------------
+
+
+def torch_batch(x, lam, prior):
+    alpha, beta, kappa, mu = prior
+    R, map_run_lengths = online_changepoint_detection(
+        torch.tensor(x, dtype=torch.float64),
+        partial(constant_hazard, lam, device="cpu"),
+        StudentT(alpha=alpha, beta=beta, kappa=kappa, mu=mu, device="cpu"),
+        device="cpu",
+    )
+    assert torch.equal(map_run_lengths, torch.argmax(R, dim=0))
+    return R
+
+
+def torch_streaming(x, lam, prior, max_run_length=None):
+    """The posterior after each observation, as a matrix like `R`."""
+    alpha, beta, kappa, mu = prior
+    detector = OnlineChangepointDetector(
+        partial(constant_hazard, lam, device="cpu"),
+        StudentT(alpha=alpha, beta=beta, kappa=kappa, mu=mu, device="cpu"),
+        max_run_length=max_run_length,
+        device="cpu",
+    )
+    n_obs = len(x)
+    R = np.zeros((n_obs + 1, n_obs + 1), dtype=np.float32)
+    R[0, 0] = 1.0
+    for t, value in enumerate(torch.tensor(x, dtype=torch.float64)):
+        posterior = detector.update(value).numpy()
+        R[: len(posterior), t + 1] = posterior
+    return R
+
+
+def torch_case(name, x, lam, prior, every, bound, centered=None):
+    """One series through the Torch batch function, the Torch streaming
+    class with and without a bound, and the float64 recursion.
+
+    `centered` is the series and prior mean with a large offset removed.
+    The float64 recursion runs on it, because at the offset itself float64
+    loses the residuals that the comparison is about.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    columns = sampled(len(x), every)
+    entries = {**prior_entries(prior), "lam": lam, "data": x, "max_run_length": bound}
+
+    R = torch_batch(x, lam, prior)
+    entries.update(matrix_entries(R.numpy(), columns))
+    for separation in (0, 5):
+        entries[f"map_changepoints.{separation}"] = get_map_changepoints(
+            R, min_separation=separation
+        ).numpy()
+
+    stream = torch_streaming(x, lam, prior)
+    entries["streaming_equals_batch"] = int(np.array_equal(stream, R.numpy()))
+    entries.update(matrix_entries(stream, columns, prefix="streaming."))
+    bounded = torch_streaming(x, lam, prior, max_run_length=bound)
+    entries.update(
+        matrix_entries(bounded, columns, prefix="bounded.", max_run_length=bound)
+    )
+
+    exact_x, exact_prior = (x, prior) if centered is None else centered
+    exact = scaled_reference(exact_x, lam, exact_prior)
+    entries.update(matrix_entries(exact, columns, prefix="f64."))
+    exact = scaled_reference(exact_x, lam, exact_prior, max_run_length=bound)
+    entries.update(
+        matrix_entries(exact, columns, prefix="f64.bounded.", max_run_length=bound)
+    )
+    write(name, entries)
+
+
+def torch_fixtures():
+    # The series and settings of benchmarks/_worker.py: four segments,
+    # hazard 1 / (n / 4), the benchmark prior.
+    for n_obs in (250, 1000):
+        x, _ = make_data(n_obs)
+        torch_case(
+            f"torch_benchmark_{n_obs}",
+            x,
+            n_obs / 4,
+            BENCHMARK_PRIOR,
+            every=n_obs // 5,
+            bound=n_obs // 5,
+        )
+    # The streaming workload: segments of 250, a bound above them.
+    x, _ = make_data(1500, segment_length=250)
+    torch_case(
+        "torch_benchmark_streaming",
+        x,
+        250.0,
+        BENCHMARK_PRIOR,
+        every=300,
+        bound=400,
+    )
+
+    offset = 1e10
+    base = three_segments(0.0, length=100, seed=0)
+    x = base + offset
+    alpha, beta, kappa, _ = LIBRARY_PRIOR
+    torch_case(
+        "torch_offset_1e10",
+        x,
+        250.0,
+        (alpha, beta, kappa, offset),
+        every=50,
+        bound=120,
+        # x - offset is exact in float64: both are multiples of the spacing
+        # of floats near 1e10.
+        centered=(x - offset, (alpha, beta, kappa, 0.0)),
+    )
+
+    torch_case("torch_length_1", [0.7], 100.0, LIBRARY_PRIOR, every=1, bound=1)
+    torch_case(
+        "torch_constant", np.full(60, 3.0), 100.0, LIBRARY_PRIOR, every=10, bound=25
+    )
+
+    # A confident prior (100 degrees of freedom, scale 0.2) and a jump of
+    # 150 scales: every predictive density of the first point after the jump
+    # is below exp(-103), the smallest float32. The Torch posterior becomes
+    # all zeros from that column on (PR #130 describes the same failure for
+    # the Poisson likelihood).
+    rng = np.random.default_rng(3)
+    x = np.concatenate([rng.normal(0.0, 0.1, 40), rng.normal(30.0, 0.1, 40)])
+    torch_case("torch_underflow", x, 100.0, (50.0, 1.0, 1.0, 0.0), every=10, bound=30)
+
+
+def main():
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    for stale in FIXTURES.glob("*.txt"):
+        stale.unlink()
+    math_fixtures()
+    numpy_fixtures()
+    torch_fixtures()
+    files = sorted(FIXTURES.glob("*.txt"))
+    total = sum(f.stat().st_size for f in files)
+    print(f"wrote {len(files)} fixtures, {total / 1024:.0f} KiB, to {FIXTURES}")
+
+
+if __name__ == "__main__":
+    main()
