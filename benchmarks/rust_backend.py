@@ -30,6 +30,8 @@ state, ``StudentT(0.1, 0.1, 1, 0)``, 1 thread):
   ``constant_hazard(250)``, one ``update`` and one read of ``map_run_length``
   per observation. One latency covers both and the loop.
 - ``update_many``: the same detector, one call for the whole series.
+- ``online_mv``, ``update_mv`` and ``update_many_mv``: the same three with
+  ``make_data(n, dims=5)`` and the default ``MultivariateT(dims=5)``.
 
 Offline workloads (the same series, float64 throughout, the default
 ``offline_likelihoods.StudentT`` and ``const_prior(p=1 / (n + 1))``, 1 thread):
@@ -83,6 +85,10 @@ CASES = [
     ("update", 50_000, ("torch", "rust")),
     ("update_many", 10_000, ("torch", "rust")),
     ("update_many", 50_000, ("torch", "rust")),
+    ("online_mv", 1000, ("torch", "rust")),
+    ("online_mv", 5000, ("torch", "rust")),
+    ("update_mv", 10_000, ("torch", "rust")),
+    ("update_many_mv", 10_000, ("torch", "rust")),
     ("offline", 500, ("torch", "rust")),
     ("offline", 1000, ("torch", "rust")),
     ("offline", 2000, ("torch", "rust")),
@@ -94,6 +100,7 @@ WORKLOADS = tuple(dict.fromkeys(workload for workload, _, _ in CASES))
 OFFLINE = ("offline", "marginals")
 SEGMENT = 250
 MAX_RUN_LENGTH = 1000
+DIMS = 5  # of the workloads whose name ends in `_mv`
 ONE_THREAD = dict.fromkeys(
     ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"), "1"
 )
@@ -118,24 +125,30 @@ def _peak_rss():
 # --- one timed run, in its own process ---------------------------------------
 
 
-def _detector(backend, max_run_length=MAX_RUN_LENGTH):
+def _student_t():
+    return online_likelihoods.StudentT(
+        alpha=0.1, beta=0.1, kappa=1.0, mu=0.0, device="cpu"
+    )
+
+
+def _multivariate_t(dims=DIMS):
+    return online_likelihoods.MultivariateT(dims=dims, device="cpu")
+
+
+def _detector(backend, max_run_length=MAX_RUN_LENGTH, likelihood=_student_t):
     return bcd.OnlineChangepointDetector(
         partial(hazard_functions.constant_hazard, SEGMENT),
-        online_likelihoods.StudentT(
-            alpha=0.1, beta=0.1, kappa=1.0, mu=0.0, device="cpu"
-        ),
+        likelihood(),
         max_run_length=max_run_length,
         backend=backend,
     )
 
 
-def _online(backend, data):
+def _online(backend, data, likelihood=_student_t):
     return bayesian_models.online_changepoint_detection(
         data,
         partial(hazard_functions.constant_hazard, len(data) / 4),
-        online_likelihoods.StudentT(
-            alpha=0.1, beta=0.1, kappa=1.0, mu=0.0, device="cpu"
-        ),
+        likelihood(),
         backend=backend,
     )
 
@@ -171,15 +184,17 @@ def _runner(side, workload, clock):
     one reading per observation of ``update``."""
     if side == "v0.4":
         return _online_v04
+    likelihood = _multivariate_t if workload.endswith("_mv") else _student_t
+    workload = workload.removesuffix("_mv")
     if workload == "online":
-        return partial(_online, side)
+        return partial(_online, side, likelihood=likelihood)
     if workload == "offline":
         return partial(_offline, side)
     if workload == "marginals":
         return partial(_marginals, side)
 
     def update(data):
-        detector = _detector(side)
+        detector = _detector(side, likelihood=likelihood)
         map_run_lengths = np.empty(len(data), dtype=np.int64)
         clock.append(time.perf_counter_ns())
         for t, x in enumerate(data):
@@ -190,10 +205,11 @@ def _runner(side, workload, clock):
 
     if workload == "update":
         return update
-    return lambda data: _detector(side).update_many(data)
+    return lambda data: _detector(side, likelihood=likelihood).update_many(data)
 
 
 def _detections(workload, output):
+    workload = workload.removesuffix("_mv")
     if workload == "online":
         return online_starts(np.asarray(output[0]))
     if workload == "offline":
@@ -205,9 +221,12 @@ def _detections(workload, output):
 
 def worker(case):
     side, workload, n_obs = case["side"], case["workload"], case["n"]
-    streaming = workload in ("update", "update_many")
-    data, truth = make_data(n_obs, segment_length=SEGMENT if streaming else None)
-    warmup, _ = make_data(40, seed=12345)
+    streaming = workload.removesuffix("_mv") in ("update", "update_many")
+    dims = DIMS if workload.endswith("_mv") else 1
+    data, truth = make_data(
+        n_obs, dims=dims, segment_length=SEGMENT if streaming else None
+    )
+    warmup, _ = make_data(40, dims=dims, seed=12345)
     if side != "v0.4":
         torch.set_num_threads(1)
         data, warmup = torch.as_tensor(data), torch.as_tensor(warmup)
@@ -277,7 +296,8 @@ extension = None
 if not {blocked}:
     start = time.perf_counter()
     from bayesian_changepoint_detection._rust_backend import _load_extension
-    _load_extension().OnlineDetector(250.0, 0.1, 0.1, 1.0, 0.0).update(0.0)
+    prior = ("student_t", 0.1, 0.1, 1.0, 0.0)
+    _load_extension().OnlineDetector(250.0, prior).update(0.0)
     extension = time.perf_counter() - start
 print(json.dumps([package, extension, loaded]))
 """
@@ -384,7 +404,7 @@ def run(args):
                 }
             )
             _save(report, args.output)
-    if set(args.workloads) - set(OFFLINE):
+    if "online" in args.workloads:
         _wait_until_quiet(args.other_cpu)
         report["import_seconds"] = import_times(args.rounds)
         _save(report, args.output)
@@ -501,21 +521,35 @@ def agreement(args):
     torch.set_num_threads(1)
     if set(args.workloads) & set(OFFLINE):
         offline_agreement()
-    if not set(args.workloads) - set(OFFLINE):
-        return
-    for n_obs in (1000, 5000):
-        data = torch.as_tensor(make_data(n_obs)[0])
-        (R, m), (R_rust, m_rust) = _online("torch", data), _online("rust", data)
-        worst = (R - R_rust).abs_().max().item()
-        print(f"online {n_obs}: {worst:.2e}, same MAP run lengths {m.equal(m_rust)}")
-    data = torch.as_tensor(make_data(50_000, segment_length=SEGMENT)[0])
-    on_torch, on_rust = _detector("torch"), _detector("rust")
-    worst, same = 0.0, True
-    for x in data:
-        difference = on_torch.update(x).sub_(on_rust.update(x))
-        worst = max(worst, difference.abs_().max().item())
-        same &= on_torch.map_run_length == on_rust.map_run_length
-    print(f"streaming 50000: {worst:.2e}, same MAP run lengths {same}")
+    for suffix, dims, likelihood, stream in (
+        ("", 1, _student_t, 50_000),
+        ("_mv", DIMS, _multivariate_t, 10_000),
+    ):
+        if not {"online", "update", "update_many"} & {
+            workload.removesuffix(suffix)
+            for workload in args.workloads
+            if workload.endswith("_mv") == bool(suffix)
+        }:
+            continue
+        for n_obs in (1000, 5000):
+            data = torch.as_tensor(make_data(n_obs, dims=dims)[0])
+            R, m = _online("torch", data, likelihood)
+            R_rust, m_rust = _online("rust", data, likelihood)
+            worst = R.sub_(R_rust).abs_().max().item()
+            print(
+                f"online{suffix} {n_obs}: {worst:.2e}, "
+                f"same MAP run lengths {m.equal(m_rust)}"
+            )
+        data = make_data(stream, dims=dims, segment_length=SEGMENT)[0]
+        on_torch, on_rust = (
+            _detector(side, likelihood=likelihood) for side in ("torch", "rust")
+        )
+        worst, same = 0.0, True
+        for x in torch.as_tensor(data):
+            difference = on_torch.update(x).sub_(on_rust.update(x))
+            worst = max(worst, difference.abs_().max().item())
+            same &= on_torch.map_run_length == on_rust.map_run_length
+        print(f"streaming{suffix} {stream}: {worst:.2e}, same MAP run lengths {same}")
 
 
 def _timed(f):
@@ -559,6 +593,52 @@ def offline_breakdown(show):
         )
 
 
+def multivariate_breakdown(show):
+    """The kernel of the multivariate model by dimension, and the layers
+    above it. A series of ``n`` points has ``n (n + 1) / 2`` pairs of an
+    observation and a run length, which the kernel scores and updates."""
+    n_obs = 2000
+    pairs = n_obs * (n_obs + 1) / 2
+    series = {dims: make_data(n_obs, dims=dims)[0] for dims in (1, 2, 5, 10, 20)}
+    series[1] = series[1][:, None]
+
+    def kernel(dims):
+        model = bcd._rust_backend.parse_model(
+            partial(hazard_functions.constant_hazard, n_obs / 4),
+            _multivariate_t(dims),
+            torch.device("cpu"),
+        )
+        return native.OnlineDetector(model.lam, model.likelihood).update_many(
+            series[dims]
+        )
+
+    student_t = ("student_t", 0.1, 0.1, 1.0, 0.0)
+    print(f"online_mv {n_obs}, kernel per observation and run length")
+    show(
+        "ns",
+        1e9 / pairs,
+        {
+            "StudentT": lambda: native.OnlineDetector(n_obs / 4, student_t).update_many(
+                series[1]
+            ),
+            **{
+                f"MultivariateT, {dims} dimensions": partial(kernel, dims)
+                for dims in series
+            },
+        },
+    )
+    data = torch.as_tensor(series[DIMS])
+    print(f"online_mv {n_obs}, {DIMS} dimensions")
+    show(
+        "ms",
+        1e3,
+        {
+            "kernel (no matrix)": partial(kernel, DIMS),
+            "the public function": lambda: _online("rust", data, _multivariate_t),
+        },
+    )
+
+
 def breakdown(args):
     """Times the layers of the Rust backend on one series, alternating."""
     torch.set_num_threads(1)
@@ -578,8 +658,11 @@ def breakdown(args):
 
     if set(args.workloads) & set(OFFLINE):
         offline_breakdown(show)
-    if not set(args.workloads) - set(OFFLINE):
+    if "online_mv" in args.workloads:
+        multivariate_breakdown(show)
+    if not {"online", "update", "update_many"} & set(args.workloads):
         return
+    prior = ("student_t", *prior)
     for n_obs in (1000, 5000):
         x = make_data(n_obs)[0]
         data, side = torch.as_tensor(x), n_obs + 1
@@ -590,10 +673,10 @@ def breakdown(args):
             1e3,
             {
                 "kernel (no matrix)": lambda x=x, n=n_obs: native.OnlineDetector(
-                    n / 4, *prior
-                ).update_many(x),
+                    n / 4, prior
+                ).update_many(x[:, None]),
                 "+ matrix, memory already mapped": lambda x=x, n=n_obs, warm=warm: (
-                    native.online_changepoint_detection(x, warm, n / 4, *prior)
+                    native.online_changepoint_detection(x[:, None], warm, n / 4, prior)
                 ),
                 "+ new memory, Python (the public function)": lambda data=data: _online(
                     "rust", data
@@ -617,7 +700,7 @@ def breakdown(args):
                     "rust", k
                 ).update_many(data),
                 "+ one native call each, array result": lambda k=bound: loop(
-                    native.OnlineDetector(SEGMENT, *prior, k).update, floats
+                    native.OnlineDetector(SEGMENT, prior, k).update, floats
                 ),
                 "+ Python, tensor result, float input": lambda k=bound: loop(
                     _detector("rust", k).update, floats
