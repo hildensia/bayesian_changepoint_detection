@@ -270,17 +270,13 @@ UNSUPPORTED = {
         None,
         "constant_hazard, lam",
     ),
-    "normal-known-variance": (
+    "subclass": (
         None,
-        lambda: online_likelihoods.NormalKnownVariance(device="cpu"),
-        "online_likelihoods.StudentT and online_likelihoods.MultivariateT",
+        CustomStudentT,
+        "online_likelihoods.StudentT, online_likelihoods.NormalKnownVariance, "
+        "online_likelihoods.Poisson, online_likelihoods.MultivariateT, got "
+        "tests.test_rust_backend.CustomStudentT",
     ),
-    "poisson": (
-        None,
-        lambda: online_likelihoods.Poisson(device="cpu"),
-        "online_likelihoods.StudentT",
-    ),
-    "subclass": (None, CustomStudentT, "online_likelihoods.StudentT"),
     "offline-likelihood": (
         None,
         lambda: offline_likelihoods.StudentT(device="cpu"),

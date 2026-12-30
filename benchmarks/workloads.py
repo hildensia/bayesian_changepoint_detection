@@ -42,6 +42,26 @@ def make_data(n_obs, dims=1, seed=0, segment_length=None):
     return data, [int(t) for t in truth]
 
 
+# Rates of the count series. Each change is several standard deviations of
+# a count, as the changes of ``SEGMENT_MEANS`` are of the Gaussian noise.
+SEGMENT_RATES = (4.0, 12.0, 2.0, 8.0)
+
+
+def make_counts(n_obs, seed=0, segment_length=None):
+    """Poisson counts with a piecewise-constant rate, float64.
+
+    Returns ``(data, truth)`` with the segments of ``make_data``, whose
+    rates cycle through ``SEGMENT_RATES``.
+    """
+    rng = np.random.default_rng(seed)
+    count = n_obs // segment_length if segment_length else len(SEGMENT_RATES)
+    sizes = [n_obs // count] * (count - 1)
+    sizes.append(n_obs - sum(sizes))
+    rates = [SEGMENT_RATES[i % len(SEGMENT_RATES)] for i in range(count)]
+    data = np.concatenate([rng.poisson(rate, size) for rate, size in zip(rates, sizes)])
+    return data.astype(np.float64), [int(t) for t in np.cumsum(sizes)[:-1]]
+
+
 def offline_starts(changepoint_probs, threshold=0.5):
     """Segment starts from the offline marginal changepoint probabilities.
 

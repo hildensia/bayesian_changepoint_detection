@@ -966,6 +966,12 @@ def online_changepoint_detection(
       where Torch adds jitter and runs, or raises ``LinAlgError``. Rust
       updates the Cholesky factor of each run length, so it adds no jitter
       and raises no ``LinAlgError`` later in the series, as Torch can.
+    - ``NormalKnownVariance`` and ``Poisson`` also raise ``ValueError`` for a
+      parameter that is not finite, which the classes accept.
+    - The ``Poisson`` density is computed in float64 and then rounded. Torch
+      computes it in float32, where two ``lgamma`` terms cancel, so the
+      backends differ by more: up to 7.8e-4 on counts of 150 to 400. A value
+      that is not a count raises ``ValueError`` that names its position.
     - ``likelihood_model`` is read and not updated.
     - Any other hazard, likelihood or device raises ``ValueError``, and a
       missing extension raises ``ImportError``. Neither falls back to Torch.

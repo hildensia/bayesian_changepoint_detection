@@ -324,8 +324,8 @@ def test_the_extension_checks_the_shape_of_its_arguments():
         native.online_changepoint_detection(np.zeros((3, 3)), out, 50, likelihood)
     with pytest.raises(ValueError, match="scale_inv must hold 4 values, got 3"):
         native.OnlineDetector(50, (*likelihood[:4], [1.0, 0.0, 1.0]))
-    with pytest.raises(ValueError, match='unknown likelihood "poisson"'):
-        native.OnlineDetector(50, ("poisson", 1.0, 1.0))
+    with pytest.raises(ValueError, match='unknown likelihood "gamma"'):
+        native.OnlineDetector(50, ("gamma", 1.0, 1.0))
     detector = native.OnlineDetector(50, likelihood)
     with pytest.raises(ValueError, match="observation 0 has 1 components"):
         detector.update(0.5)

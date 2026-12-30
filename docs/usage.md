@@ -130,7 +130,8 @@ map_run_lengths = detector.update_many(data)  # or detector.update(x), as above
 The results are CPU tensors with the types and shapes of the PyTorch ones, so
 `get_map_changepoints` and `changepoint_probabilities` accept them. The extension
 supports `functools.partial(constant_hazard, lam)` with
-`online_likelihoods.StudentT` or `online_likelihoods.MultivariateT`. Anything
+`online_likelihoods.StudentT`, `online_likelihoods.NormalKnownVariance`,
+`online_likelihoods.Poisson`, or `online_likelihoods.MultivariateT`. Anything
 else raises `ValueError`.
 
 On a 2-core Intel laptop with one thread, the Rust backend took 1/15 of the time
@@ -156,6 +157,17 @@ The backends differ in these ways:
   observation. Rust updates a Cholesky factor per run length, so it adds no
   jitter and raises no `LinAlgError` later in the series. PyTorch factors the
   matrix at every step and can do both.
+- For `NormalKnownVariance` and `Poisson`, Rust rejects a parameter that is not
+  finite, and a `variance` whose reciprocal is outside float32. The classes
+  reject only a parameter that is not positive.
+- For `Poisson`, Rust computes the density in float64 and rounds the result.
+  PyTorch computes it in float32, where two `lgamma` terms cancel. On a stream
+  of counts with `max_run_length=300`, Rust is within 1.6e-5 of a float64
+  recursion and PyTorch within 2.1e-4. The backends differ by up to 7.8e-4 on
+  counts of 150 to 400.
+- For `Poisson`, the error for a value that is not a count names its position.
+  PyTorch rounds the value to float32 before it checks, so it accepts
+  `16777216.5`, and Rust rejects it.
 - With `MultivariateT` and `max_run_length`, Rust allocates the state of up to
   65,536 run lengths when you create the detector, and raises `MemoryError` if
   it does not fit. At 100 dimensions that is 1.3 GB.

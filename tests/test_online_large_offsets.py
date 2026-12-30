@@ -5,8 +5,9 @@ The online state is float32. Before the likelihoods kept their means
 relative to the first observation, an offset of 1e6 with unit noise moved
 the run-length posterior by up to 0.84 and added three spurious
 changepoints. ``math`` tests compare with float64 references that share no
-code with the library (a NumPy Normal-Gamma recursion written here, and
-``reference_mv_bocpd``); ``behavior`` tests pin translation equivariance.
+code with the library (a NumPy Normal-Gamma recursion written here,
+``reference_mv_bocpd``, and a recursion on ``scipy.stats.norm`` densities);
+``behavior`` tests pin translation equivariance.
 """
 
 from functools import partial
@@ -23,6 +24,11 @@ from bayesian_changepoint_detection.online_likelihoods import (
     StudentT,
 )
 from tests._reference_bocpd import reference_mv_bocpd
+from tests.test_online_underflow import (
+    NormalKnownVarianceReference,
+    constant,
+    reference_log_bocpd,
+)
 
 HAZARD = partial(constant_hazard, 250, device="cpu")
 
@@ -112,6 +118,26 @@ def test_multivariate_t_matches_float64_reference(offset, backend):
     assert np.array_equal(R.numpy().argmax(axis=0), expected.argmax(axis=0))
 
 
+@pytest.mark.math
+@pytest.mark.parametrize("offset", [0.0, 1e3, 1e5, 1e6, 1e8, 1e10])
+def test_normal_known_variance_matches_float64_reference(offset, backend):
+    base = three_segments(0.0)
+    # The reference runs on the series before the offset is added: at 1e10
+    # float64 itself keeps 6 digits of a residual.
+    expected = reference_log_bocpd(
+        base, NormalKnownVarianceReference(1.0, 0.0, 9.0), constant(250)
+    )
+    R, map_run_lengths = online_changepoint_detection(
+        torch.tensor(base + offset, dtype=torch.float64),
+        HAZARD,
+        NormalKnownVariance(variance=1.0, mu=offset, prior_variance=9.0, device="cpu"),
+        device="cpu",
+        backend=backend,
+    )
+    assert np.abs(R.double().numpy() - expected).max() < 1e-4  # 8e-6 measured
+    assert np.array_equal(map_run_lengths.numpy(), expected.argmax(axis=0))
+
+
 @pytest.mark.behavior
 @pytest.mark.parametrize(
     "make",
@@ -123,14 +149,18 @@ def test_multivariate_t_matches_float64_reference(offset, backend):
     ],
     ids=["StudentT", "NormalKnownVariance"],
 )
-def test_translation_equivariance(make):
+def test_translation_equivariance(make, backend):
     # Shifting the data and the prior mean together must not change R.
     x = three_segments(0.0, length=60, seed=2)
-    base, _ = online_changepoint_detection(
-        torch.tensor(x, dtype=torch.float64), HAZARD, make(0.0), device="cpu"
-    )
-    shifted, _ = online_changepoint_detection(
-        torch.tensor(x + 1e7, dtype=torch.float64), HAZARD, make(1e7), device="cpu"
+    base, shifted = (
+        online_changepoint_detection(
+            torch.tensor(x + offset, dtype=torch.float64),
+            HAZARD,
+            make(offset),
+            device="cpu",
+            backend=backend,
+        )[0]
+        for offset in (0.0, 1e7)
     )
     assert torch.allclose(base, shifted, atol=1e-5)
 

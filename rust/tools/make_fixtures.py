@@ -34,6 +34,9 @@ The fixtures of the multivariate Student-t model have `mv` in their name.
 Their `data` holds the observations one after the other, `dims` values each,
 and `scale_inv` the inverse scale matrix by rows.
 
+The fixtures of the Normal model with known variance and of the Poisson
+model have `normal` and `poisson` in their name.
+
 The fixtures of the offline recursions have `offline` in their name. A row
 of segment log likelihoods is stored under `loglik.<a>` (the segments
 `data[a:b]` for `b = a + 1 .. n`), the log prior mass of the segment lengths
@@ -424,6 +427,104 @@ def torch_fixtures():
 
 
 # ---------------------------------------------------------------------------
+# Normal with known variance, and Poisson (online)
+# ---------------------------------------------------------------------------
+
+# (variance, mu, prior_variance) and (alpha, beta). No parameter equals
+# another or a round number.
+NORMAL_ODD_PRIOR = (0.7, -0.4, 2.5)
+POISSON_ODD_PRIOR = (1.5, 0.4)
+
+
+def normal_log_predictive(x, segment, prior):
+    """`ln p(x | segment)` from `scipy.stats.norm`, on the posterior of the
+    mean after the whole segment in closed form (Murphy 2007, equations 20,
+    24 and 36), with no recursion over its observations."""
+    variance, mu, prior_variance = prior
+    posterior_variance = 1 / (1 / prior_variance + len(segment) / variance)
+    mean = posterior_variance * (mu / prior_variance + np.sum(segment) / variance)
+    scale = math.sqrt(posterior_variance + variance)
+    return float(stats.norm.logpdf(x, loc=mean, scale=scale))
+
+
+def normal_log_marginal(segment, prior):
+    """`ln p(segment)`: the segment is jointly Gaussian with mean `mu` and
+    covariance `variance I + prior_variance 1 1^T`."""
+    variance, mu, prior_variance = prior
+    n = len(segment)
+    if n == 0:
+        return 0.0
+    covariance = variance * np.eye(n) + prior_variance * np.ones((n, n))
+    return float(
+        stats.multivariate_normal.logpdf(segment, mean=np.full(n, mu), cov=covariance)
+    )
+
+
+def poisson_log_predictive(x, segment, prior):
+    """`ln p(x | segment)` from `scipy.stats.nbinom`, on the Gamma posterior
+    of the whole segment (Gelman et al. 2013, section 2.6)."""
+    alpha, beta = prior
+    rate = beta + len(segment)
+    return float(stats.nbinom.logpmf(x, alpha + np.sum(segment), rate / (rate + 1)))
+
+
+def poisson_log_marginal(segment, prior):
+    """`ln p(segment)` in closed form: the ratio of the Gamma normalizing
+    constants of the prior and of the posterior, over the factorials."""
+    alpha, beta = prior
+    total, n = float(np.sum(segment)), len(segment)
+    return float(
+        gammaln(alpha + total)
+        - gammaln(alpha)
+        + alpha * math.log(beta)
+        - (alpha + total) * math.log(beta + n)
+        - np.sum(gammaln(np.asarray(segment) + 1.0))
+    )
+
+
+def scalar_fixtures():
+    rng = np.random.default_rng(11)
+    levels = np.concatenate([rng.normal(0.3, 0.8, 6), rng.normal(4.0, 0.8, 6)])
+    counts = np.concatenate([rng.poisson(2.0, 6), rng.poisson(9.0, 6)]).astype(float)
+    # At these rates the two lgamma terms of the predictive are near 4e5.
+    large_counts = rng.poisson(5e4, 12).astype(float)
+    # Counts on both sides of 16, where the crate changes its formula.
+    middle_counts = np.array([15, 16, 17, 0, 18, 16, 1, 17, 14, 16, 30, 15.0])
+    cases = (
+        ("normal", "odd", levels, NORMAL_ODD_PRIOR),
+        ("normal", "default", levels, (1.0, 0.0, 1.0)),
+        ("poisson", "odd", counts, POISSON_ODD_PRIOR),
+        ("poisson", "large", large_counts, POISSON_ODD_PRIOR),
+        ("poisson", "middle", middle_counts, POISSON_ODD_PRIOR),
+    )
+    names = {
+        "normal": ("variance", "mu", "prior_variance"),
+        "poisson": ("alpha", "beta"),
+    }
+    predictive = {"normal": normal_log_predictive, "poisson": poisson_log_predictive}
+    marginal = {"normal": normal_log_marginal, "poisson": poisson_log_marginal}
+    for model, label, x, prior in cases:
+        entries = {**dict(zip(names[model], prior)), "data": x}
+        for t in range(len(x)):
+            entries[f"logpdf.{t}"] = [
+                predictive[model](x[t], x[t - r : t], prior) for r in range(t + 1)
+            ]
+        write(f"math_{model}_predictive_{label}", entries)
+
+    for model, _, x, prior in (cases[0], cases[2]):
+        x = x[2:11]  # 9 observations around the change
+        for label, hazard in (
+            ("constant", lambda r: 0.25),
+            ("varying", lambda r: 1.0 / (r + 2)),
+        ):
+            entries = {**dict(zip(names[model], prior)), "data": x}
+            columns = enumerate_run_length_posterior(x, prior, hazard, marginal[model])
+            for t, column in enumerate(columns):
+                entries[f"col.{t}"] = column
+            write(f"math_{model}_enumeration_{label}", entries)
+
+
+# ---------------------------------------------------------------------------
 # Multivariate Student-t (online)
 # ---------------------------------------------------------------------------
 
@@ -804,6 +905,7 @@ def main():
     math_fixtures()
     numpy_fixtures()
     torch_fixtures()
+    scalar_fixtures()
     multivariate_fixtures()
     offline_math_fixtures()
     offline_torch_fixtures()

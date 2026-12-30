@@ -129,7 +129,8 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     ///
     /// [`Error::NonFiniteObservation`] for a NaN or infinite observation,
     /// [`Error::ObservationDimension`] for one with a wrong number of
-    /// components, [`Error::DegeneratePosterior`] if no run length keeps a
+    /// components, [`Error::NotACount`] for one that a model of counts
+    /// does not take, [`Error::DegeneratePosterior`] if no run length keeps a
     /// finite, positive probability, [`Error::HazardOutOfRange`] if the
     /// hazard is not a probability at the run length this observation
     /// reaches, and [`Error::OutOfMemory`] if the likelihood cannot allocate

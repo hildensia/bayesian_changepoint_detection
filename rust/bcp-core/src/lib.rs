@@ -19,9 +19,11 @@
 //!   that depends on `r` only (`kappa`, `alpha`, the normalizing constant)
 //!   is a table that never moves. For [`MultivariateT`] the record is the
 //!   Normal-Wishart posterior: the mean and the Cholesky factor of the
-//!   inverse scale matrix.
-//! - **Observations.** An `f64` for [`StudentT`], and a `[f64]` with one
-//!   entry per dimension for [`MultivariateT`].
+//!   inverse scale matrix. For [`NormalKnownVariance`] it is the posterior
+//!   mean, and for [`Poisson`] the shape of the Gamma posterior of the rate.
+//! - **Observations.** An `f64` for [`StudentT`], [`NormalKnownVariance`]
+//!   and [`Poisson`], and a `[f64]` with one entry per dimension for
+//!   [`MultivariateT`].
 //! - **Hazard.** `H(r)`, a probability per run length, from a [`Hazard`].
 //!   The detector stores `ln H(r)` and `ln(1 - H(r))` per run length.
 //! - **Output.** [`OnlineDetector`] exposes the current posterior.
@@ -79,7 +81,9 @@ mod length_prior;
 mod likelihood;
 mod logspace;
 mod multivariate_t;
+mod normal_known_variance;
 mod offline;
+mod poisson;
 mod real;
 mod segment;
 mod student_t;
@@ -92,10 +96,12 @@ pub use hazard::{ConstantHazard, Hazard};
 pub use length_prior::LengthPrior;
 pub use likelihood::{Likelihood, Rejection};
 pub use multivariate_t::MultivariateT;
+pub use normal_known_variance::NormalKnownVariance;
 pub use offline::{
     offline_changepoint_detection, offline_changepoint_detection_into,
     offline_changepoint_marginals, offline_changepoint_marginals_with, OfflineTables,
 };
+pub use poisson::Poisson;
 pub use real::Real;
 pub use segment::{SegmentLikelihood, SegmentStudentT};
 pub use student_t::StudentT;
