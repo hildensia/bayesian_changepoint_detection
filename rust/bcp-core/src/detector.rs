@@ -110,6 +110,8 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     ///
     /// [`Error::HazardOutOfRange`] if the hazard is not a probability at a
     /// run length that the updates for those observations read.
+    /// [`Error::OutOfMemory`] if the likelihood cannot allocate its
+    /// statistics.
     pub fn reserve(&mut self, additional: usize) -> Result<(), Error> {
         // The last of those updates starts from one run length fewer than
         // it ends with, and reads the hazard for the ones it starts from.
@@ -264,7 +266,7 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// lengths, and evaluates the hazard for the first `hazard_values`.
     fn prepare(&mut self, run_lengths: usize, hazard_values: usize) -> Result<(), Error> {
         self.extend_hazard(hazard_values)?;
-        self.likelihood.reserve(run_lengths);
+        self.likelihood.reserve(run_lengths)?;
         for buffer in [
             &mut self.log_posterior,
             &mut self.posterior,

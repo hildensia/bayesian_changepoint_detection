@@ -421,3 +421,43 @@ fn an_overflow_drops_the_run_and_keeps_the_posterior() {
     let posterior = detector.update(&[0.1, 0.1]).unwrap();
     assert!((posterior.iter().sum::<f32>() - 1.0).abs() < 1e-6);
 }
+
+/// The model is equivariant to the unit of the data: data times `c` with
+/// `scale_inv` times `c^2` have the posterior of `c = 1`. At these units the
+/// squares of the factor's entries leave the range of `f32`, and the entries
+/// do not.
+#[test]
+fn the_posterior_does_not_depend_on_the_unit_of_the_data() {
+    let rows = [[0.3, -0.1], [0.2, 0.4], [2.5, 1.5], [2.4, 1.9], [0.0, 0.0]];
+    let posterior = |unit: f64| {
+        let scale_inv: Vec<f64> = identity(2).iter().map(|v| v * unit * unit).collect();
+        let model = MultivariateT::<f32>::new(3.0, 1.0, &[0.0, 0.0], &scale_inv).unwrap();
+        let mut detector =
+            OnlineDetector::new(ConstantHazard::new(20.0).unwrap(), model, None).unwrap();
+        for row in rows {
+            detector.update(&row.map(|v| v * unit)).unwrap();
+        }
+        detector.run_length_posterior().to_vec()
+    };
+    let expected = posterior(1.0);
+    for unit in [1e-23, 1e19] {
+        let got = posterior(unit);
+        let difference = expected
+            .iter()
+            .zip(&got)
+            .map(|(a, b)| f64::from((a - b).abs()))
+            .fold(0.0, f64::max);
+        check(&format!("unit {unit:e} against unit 1"), difference, 1e-5);
+    }
+}
+
+/// A preallocation that cannot succeed is an error and not an abort.
+#[test]
+fn a_reserve_that_does_not_fit_is_an_error() {
+    let mut model = MultivariateT::<f32>::new(3.0, 1.0, &[0.0, 0.0], &identity(2)).unwrap();
+    assert!(matches!(
+        model.reserve(usize::MAX / 2),
+        Err(Error::OutOfMemory { .. })
+    ));
+    assert_eq!(model.run_lengths(), 1);
+}

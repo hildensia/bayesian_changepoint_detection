@@ -963,7 +963,7 @@ def online_changepoint_detection(
       observation whose densities are not finite.
     - For ``MultivariateT`` the same holds for ``dof0`` at or below
       ``dims - 1`` and for a ``scale_inv0`` that is not positive definite,
-      where Torch raises ``LinAlgError`` at the first observation. Rust
+      where Torch adds jitter and runs, or raises ``LinAlgError``. Rust
       updates the Cholesky factor of each run length, so it adds no jitter
       and raises no ``LinAlgError`` later in the series, as Torch can.
     - ``likelihood_model`` is read and not updated.

@@ -188,13 +188,18 @@ The offline functions match in these ways:
   raises `LinAlgError` when that fails too. The crate never needs either.
 - `MultivariateT::new` rejects `dof` at or below `dims - 1`, a `kappa` that is
   not positive and finite, a `mu` that is not finite and a `scale_inv` that is
-  not positive definite. The Python class accepts them, and Torch raises
-  at the first observation: `ValueError` for `dof` and `kappa`, `LinAlgError`
-  for the matrix.
+  not positive definite. The Python class accepts them. Torch raises
+  `ValueError` at the first observation for `dof` and `kappa`. For the
+  matrix it adds a multiple of the identity and runs, or raises `LinAlgError`
+  when that does not make it positive definite.
 - A run length whose statistics overflow the state type gets probability 0,
   and the rest of the posterior is kept.
 - Up to 16 dimensions an `update` with `max_run_length` allocates nothing.
   Above, it allocates its scratch space once per call.
+- A detector with `max_run_length` allocates the statistics of up to 65,536
+  run lengths when it is created, `4 (dims (dims + 3) / 2 + 1)` bytes each.
+  If that fails, the crate returns `Error::OutOfMemory` and Python raises
+  `MemoryError`. Torch allocates as the stream grows.
 
 Both run the recursion on logarithms, so a predictive density below the
 float32 range keeps its run length (`torch_underflow.txt`). Up to 1.3.1 the

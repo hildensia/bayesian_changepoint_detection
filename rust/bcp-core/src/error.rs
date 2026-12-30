@@ -117,7 +117,8 @@ pub enum Error {
     },
     /// The caller's `interrupt` callback asked the computation to stop.
     Interrupted,
-    /// The transition matrix of the offline table could not be allocated.
+    /// An allocation failed: the transition matrix of the offline table, or
+    /// the statistics of a likelihood.
     OutOfMemory {
         /// The size of the allocation that failed.
         bytes: usize,
@@ -200,10 +201,7 @@ impl fmt::Display for Error {
                 got,
             } => write!(f, "{name} must hold {expected} values, got {got}"),
             Error::Interrupted => write!(f, "the computation was interrupted"),
-            Error::OutOfMemory { bytes } => write!(
-                f,
-                "could not allocate {bytes} bytes for the transition matrix"
-            ),
+            Error::OutOfMemory { bytes } => write!(f, "could not allocate {bytes} bytes"),
         }
     }
 }

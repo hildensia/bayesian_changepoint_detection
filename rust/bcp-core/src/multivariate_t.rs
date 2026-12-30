@@ -267,7 +267,8 @@ fn cholesky(matrix: &[f64], dims: usize) -> Option<Vec<f64>> {
 /// 28(126), section 3, as LINPACK's `dchud` does it. A plane rotation of
 /// column `k` and `v` makes `v_k` zero. The new diagonal entry is
 /// `sqrt(L_kk^2 + v_k^2)`, which is at least `L_kk`, and a rotation loses
-/// no digits however large `v` is.
+/// no digits however large `v` is. Where the squares overflow or underflow
+/// `T`, the root is taken with scaling, as `drotg` does.
 fn update_factor<T: Real>(source: &[T], target: &mut [T], vector: &mut [T]) -> T {
     // The product of the diagonal, with its logarithm taken before the
     // product can leave the range of `f64`.
@@ -278,7 +279,13 @@ fn update_factor<T: Real>(source: &[T], target: &mut [T], vector: &mut [T]) -> T
     for k in 0..vector.len() {
         let pivot = source[diagonal];
         let (head, rest) = vector[k..].split_first_mut().expect("k < dims");
-        let updated = (pivot * pivot + *head * *head).sqrt();
+        let squares = pivot * pivot + *head * *head;
+        // The squares leave the range of `T` before their root does.
+        let updated = if squares >= T::MIN_POSITIVE && squares.is_finite() {
+            squares.sqrt()
+        } else {
+            pivot.hypot(*head)
+        };
         let cosine = pivot / updated;
         let sine = *head / updated;
         target[diagonal] = updated;
@@ -317,11 +324,15 @@ impl<T: Real> Likelihood<T> for MultivariateT<T> {
         }
     }
 
-    fn reserve(&mut self, run_lengths: usize) {
-        self.extend_constants(run_lengths);
+    fn reserve(&mut self, run_lengths: usize) -> Result<(), Error> {
         let values = run_lengths.saturating_mul(self.stride());
         self.statistics
-            .reserve(values.saturating_sub(self.statistics.len()));
+            .try_reserve(values.saturating_sub(self.statistics.len()))
+            .map_err(|_| Error::OutOfMemory {
+                bytes: values.saturating_mul(size_of::<T>()),
+            })?;
+        self.extend_constants(run_lengths);
+        Ok(())
     }
 
     fn run_lengths(&self) -> usize {

@@ -182,10 +182,11 @@ impl<T: Real> Likelihood<T> for StudentT<T> {
         }
     }
 
-    fn reserve(&mut self, run_lengths: usize) {
+    fn reserve(&mut self, run_lengths: usize) -> Result<(), Error> {
         self.extend_constants(run_lengths);
         self.statistics
             .reserve(run_lengths.saturating_sub(self.statistics.len()));
+        Ok(())
     }
 
     fn run_lengths(&self) -> usize {

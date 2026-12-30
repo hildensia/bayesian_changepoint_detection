@@ -59,7 +59,12 @@ pub trait Likelihood<T: Real> {
 
     /// Prepares for `run_lengths` tracked run lengths, so that later calls
     /// to `absorb` do not allocate while the count stays within it.
-    fn reserve(&mut self, run_lengths: usize);
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutOfMemory`] if the model checks its allocation and it
+    /// fails.
+    fn reserve(&mut self, run_lengths: usize) -> Result<(), Error>;
 
     /// The number of run lengths tracked now, the prior included.
     fn run_lengths(&self) -> usize;

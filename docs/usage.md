@@ -151,11 +151,14 @@ The backends differ in these ways:
   finite, or with a `mu` that is not finite. PyTorch does not check the prior. It
   raises `ValueError` at the first observation whose densities are not finite.
 - For `MultivariateT`, Rust also rejects `dof0` at or below `dims - 1` and a
-  `scale_inv0` that is not positive definite, with `ValueError`. PyTorch raises
-  at the first observation, `LinAlgError` for the matrix. Rust updates a
-  Cholesky factor per run length, so it adds no jitter and raises no
-  `LinAlgError` later in the series. PyTorch factors the matrix at every step
-  and can do both.
+  `scale_inv0` that is not positive definite, with `ValueError`. PyTorch adds
+  jitter to such a matrix and runs, or raises `LinAlgError` at the first
+  observation. Rust updates a Cholesky factor per run length, so it adds no
+  jitter and raises no `LinAlgError` later in the series. PyTorch factors the
+  matrix at every step and can do both.
+- With `MultivariateT` and `max_run_length`, Rust allocates the state of up to
+  65,536 run lengths when you create the detector, and raises `MemoryError` if
+  it does not fit. At 100 dimensions that is 1.3 GB.
 - Rust reads the likelihood and does not update it. The posterior parameters stay
   in the extension.
 - A streaming detector on Rust reads the hazard and the prior when you create it.

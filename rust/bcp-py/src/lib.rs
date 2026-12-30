@@ -91,7 +91,7 @@ impl Likelihood<f32> for Model {
         }
     }
 
-    fn reserve(&mut self, run_lengths: usize) {
+    fn reserve(&mut self, run_lengths: usize) -> Result<(), Error> {
         match self {
             Self::StudentT(model) => model.reserve(run_lengths),
             Self::MultivariateT(model) => model.reserve(run_lengths),
@@ -127,7 +127,10 @@ const CHUNK: usize = 256;
 const ROWS: usize = 64;
 
 fn value_error(error: Error) -> PyErr {
-    PyValueError::new_err(error.to_string())
+    match error {
+        Error::OutOfMemory { .. } => PyMemoryError::new_err(error.to_string()),
+        other => PyValueError::new_err(other.to_string()),
+    }
 }
 
 fn new_detector(
@@ -265,10 +268,7 @@ fn offline<T: Send>(
     });
     match signal {
         Some(raised) => Err(raised),
-        None => result.map_err(|error| match error {
-            Error::OutOfMemory { .. } => PyMemoryError::new_err(error.to_string()),
-            other => value_error(other),
-        }),
+        None => result.map_err(value_error),
     }
 }
 
