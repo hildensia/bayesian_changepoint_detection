@@ -1,4 +1,4 @@
-# Bayesian changepoint detection
+# 📈 Bayesian changepoint detection
 
 [![CI](https://github.com/hildensia/bayesian_changepoint_detection/actions/workflows/ci.yml/badge.svg)](https://github.com/hildensia/bayesian_changepoint_detection/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/bayesian-changepoint.svg)](https://pypi.org/project/bayesian-changepoint/)
@@ -14,7 +14,7 @@ multivariate series. It runs on PyTorch and has no other dependency.
 
 <!-- --8<-- [end:intro] -->
 
-## Features
+## ✨ Features
 
 <!-- --8<-- [start:features] -->
 
@@ -30,7 +30,7 @@ multivariate series. It runs on PyTorch and has no other dependency.
 
 <!-- --8<-- [end:features] -->
 
-## Quick start
+## 🚀 Quick Start
 
 <!-- --8<-- [start:quickstart] -->
 
@@ -78,7 +78,7 @@ old one.
 
 <!-- --8<-- [end:quickstart] -->
 
-## Documentation
+## 📖 Documentation
 
 - [Installation](https://estcarisimo.github.io/bayesian_changepoint_detection/installation/) covers CUDA wheels, the `plot` extra, and
   replacing the older `bayescd` package.
@@ -93,7 +93,7 @@ The [`examples/`](https://github.com/hildensia/bayesian_changepoint_detection/tr
 folder has scripts and notebooks. They need the `plot` extra:
 `pip install "bayesian-changepoint[plot]"`.
 
-## Contributing
+## 🤝 Contributing
 
 Read [CONTRIBUTING.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/CONTRIBUTING.md)
 for the development setup and the review process. Coding agents should also read
@@ -101,7 +101,7 @@ for the development setup and the review process. Coding agents should also read
 Report vulnerabilities as [SECURITY.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/SECURITY.md)
 describes.
 
-## Citation
+## 📝 Citation
 
 <!-- --8<-- [start:citation] -->
 
@@ -120,11 +120,11 @@ detector you used, Adams & MacKay (2007) or Fearnhead (2006).
 
 <!-- --8<-- [end:citation] -->
 
-## Acknowledgements
+## 🙏 Acknowledgements
 
 Johannes Kulick wrote the original NumPy implementation and owns this
 repository. Esteban Carisimo wrote the PyTorch version and maintains it.
 
-## License
+## 📄 License
 
 [MIT](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/LICENSE).

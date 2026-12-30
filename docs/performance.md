@@ -1,6 +1,6 @@
 # Performance
 
-This page has timings across versions and accuracy on annotated real series.
+Timings across versions, and accuracy on annotated real series.
 [Devices](devices.md) covers GPUs and memory.
 
 ## Speed
@@ -31,10 +31,7 @@ row of that column works out to 144 µs per observation.
 
 ### 1.3.1 against 1.3.0
 
-Versions 1.3.0 and 1.3.1 have no column above. The Apple M1 was not available
-for the 1.3.0 release. That version adds `offline_changepoint_marginals`, which
-the next section times, and changes nothing that affects the timings above.
-
+The table above stops at 1.2.2. Version 1.3.0 changes none of its timings.
 Version 1.3.1 changes the offline table from 400 points on. One run on an Intel
 i5-5257U with 2 threads times both versions:
 
@@ -44,9 +41,8 @@ i5-5257U with 2 threads times both versions:
 | Offline `StudentT`, 2,000 points | 1.6 s | 8.1 s |
 | Offline `MultivariateT`, 5-D, 1,000 points | 1.9 s | 2.6 s |
 
-Detections are the same in both. The online and streaming code did not change.
-The two versions differ there by up to 1.8 times, which is noise from that one
-run.
+Detections are the same in both, and the online and streaming code did not
+change.
 
 The [benchmark README](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/README.md#results)
 lists the other runs on that Intel machine. The
@@ -88,12 +84,11 @@ default settings.
 
 `offline_changepoint_marginals` gives the offline row exactly. On each of the 31
 series that the offline detector runs on, it reports the same changepoints, with
-probabilities within 3.2e-12 of those of `offline_changepoint_detection`. The
-benchmark scores both.
+probabilities within 3.2e-12 of those of `offline_changepoint_detection`.
 
 For a finished series, use the offline detector. `get_map_changepoints` reports
-changes as the data arrive. Without hindsight, it scores below reporting no
-changes at all.
+changes as the data arrive. Without hindsight, trends and slow drifts restart
+the run length, and it scores below reporting no changes at all.
 
 ## Reproduce these numbers
 

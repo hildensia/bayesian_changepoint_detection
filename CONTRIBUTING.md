@@ -123,9 +123,7 @@ PyPI credentials, and review settings need the repository owner.
 
 ## Releasing
 
-1. Bump `version` in `pyproject.toml`. The version lives only there.
-   `bayesian_changepoint_detection.__version__` reads it from the installed
-   package metadata.
+1. Bump `version` in `pyproject.toml`, the only place the version lives.
 2. Move the `[Unreleased]` section of `CHANGELOG.md` under a new
    `[X.Y.Z] — YYYY-MM-DD` heading.
 3. Update `version` and `date-released` in `CITATION.cff`, and the version in
@@ -134,31 +132,26 @@ PyPI credentials, and review settings need the repository owner.
    `benchmarks/performance.py --versions current`, as `benchmarks/README.md`
    describes.
 5. Open a PR with these changes and merge it.
-6. To rehearse, which is optional, run `gh workflow run cd.yml -f target=testpypi`.
-   The `CD` workflow builds and uploads to TestPyPI. Install the result in a
-   clean environment.
+6. To rehearse, which is optional, run `gh workflow run cd.yml -f target=testpypi`
+   and install the result from TestPyPI in a clean environment.
 7. Tag and create the GitHub release on the upstream repository, not on a fork.
-   The workflow file is in every clone, but the PyPI publisher is bound to
-   `hildensia/bayesian_changepoint_detection`.
+   The PyPI publisher is bound to `hildensia/bayesian_changepoint_detection`.
 
     ```bash
     git tag vX.Y.Z && git push <upstream-remote> vX.Y.Z
     gh release create vX.Y.Z --repo hildensia/bayesian_changepoint_detection --generate-notes
     ```
 
-The release starts the `CD` workflow, which does these steps:
+The release starts the `CD` workflow. It builds the sdist and the wheel, runs
+`twine check --strict`, and stops if the version in `pyproject.toml` does not
+match the tag. Then it uploads to PyPI with Trusted Publishing, which needs no
+stored token, and attaches both files to the GitHub release.
 
-1. It builds the sdist and the wheel and runs `twine check --strict`.
-2. It stops if the version in `pyproject.toml` does not match the tag.
-3. It uploads to PyPI with Trusted Publishing (OpenID Connect), so there is no
-   stored token or password.
-4. It attaches both files to the GitHub release.
-
-The distribution is `bayesian-changepoint`. Its PyPI publisher is configured for
-this repository and the `cd.yml` workflow, with the environment left blank. The
-upload job runs in the `pypi` GitHub environment, or `testpypi` for rehearsals,
-so that the upload shows up under "Deployments" on the repository page. A new
-distribution name needs a matching publisher on PyPI before the first upload.
+The PyPI publisher of `bayesian-changepoint` is configured for this repository
+and the `cd.yml` workflow, with the environment left blank. The upload job runs
+in the `pypi` GitHub environment, or `testpypi` for rehearsals, so that the
+upload shows up under "Deployments" on the repository page. A new distribution
+name needs a matching publisher on PyPI before the first upload.
 
 ## Reporting issues
 
