@@ -308,10 +308,10 @@ tolerance. The largest differences measured when the tolerances were set:
 
 The last row has the prior mean at the data. With the prior mean at 0 and the
 data at `1e6`, both backends stay within 1.1e-7 of a float64 recursion
-(`tests/test_online_large_offsets.py`). Before that test, the recursion added
-the logarithm of the hazard to log densities near `-1e11` and lost it in
-`f32`. It now subtracts the largest log density of each observation first, as
-Torch does.
+(`tests/test_online_large_offsets.py`). The log densities of the short runs
+are near `-1e11` there, where two neighboring `f32` values are 8192 apart. The
+recursion subtracts the largest log density of each observation before it
+adds the logarithm of the hazard, as Torch does, so the hazard is not lost.
 
 Their comparison with Torch and with a float64 recursion on `scipy` densities
 is in Python, in `tests/test_rust_scalar_likelihoods.py` and

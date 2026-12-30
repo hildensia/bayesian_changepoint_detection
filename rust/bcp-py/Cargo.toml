@@ -12,7 +12,7 @@ publish = false
 # The name Python imports.
 name = "bayesian_changepoint_rust"
 crate-type = ["cdylib"]
-# The tests are in Python, in `tests/test_rust_backend.py`.
+# The tests are in Python, in `tests/test_rust_*.py`.
 test = false
 doctest = false
 

@@ -158,8 +158,9 @@ The backends differ in these ways:
   jitter and raises no `LinAlgError` later in the series. PyTorch factors the
   matrix at every step and can do both.
 - For `NormalKnownVariance` and `Poisson`, Rust rejects a parameter that is not
-  finite, and a `variance` whose reciprocal is outside float32. The classes
-  reject only a parameter that is not positive.
+  finite. For `NormalKnownVariance` it also rejects a `variance` or a
+  `prior_variance` whose reciprocal is outside float32, such as `1e-60` or
+  `1e60`. The classes reject only a parameter that is not positive.
 - For `Poisson`, Rust computes the density in float64 and rounds the result.
   PyTorch computes it in float32, where two `lgamma` terms cancel. On a stream
   of counts with `max_run_length=300`, Rust is within 1.6e-5 of a float64

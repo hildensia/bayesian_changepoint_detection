@@ -74,8 +74,9 @@ const STIRLING_SHAPE: f64 = 1e3;
 ///   `lgamma(z) = (z - 1/2) ln(z) - z + ln(2 pi) / 2 + 1 / (12 z) - ...`.
 ///   The first term left out is below `1 / (360 shape^3)`, which is `3e-12`
 ///   at a shape of `1e3`.
-/// - Otherwise both `lgamma` values are below `1e4`, and their difference
-///   keeps 12 digits.
+/// - Otherwise the shape is below `1e3` and the count is above 16. The
+///   difference of the two `lgamma` values is then more than a sixtieth of
+///   the larger one, so it loses at most two digits.
 fn log_rising(shape: f64, count: f64) -> f64 {
     if count <= PRODUCT_COUNTS && shape < 1e18 {
         let mut product = 1.0;
