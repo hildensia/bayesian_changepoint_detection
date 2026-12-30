@@ -191,9 +191,10 @@ ways:
   updates it in float32 at every step.
 - `Poisson` keeps the shape of each run length and computes the density in
   `f64`, then rounds it to the state type. Torch computes it in float32, as a
-  difference of two `lgamma` terms that cancel. For a count up to 16 the
-  crate takes the logarithm of the product `alpha (alpha + 1) ...` instead,
-  which is the same quantity. On a stream of counts with
+  difference of two `lgamma` terms that cancel. The crate takes that
+  difference without the cancellation: as the logarithm of the product
+  `alpha (alpha + 1) ...` for a count up to 16, and from Stirling's series
+  for a shape of 1,000 or more. On a stream of counts with
   rates of 2 to 12 and `max_run_length = 300`, the `f32` state stays within
   1.6e-5 of a float64 recursion and Torch within 2.1e-4.
 - `Poisson` rejects an observation that is negative or has a fractional part
@@ -304,6 +305,13 @@ tolerance. The largest differences measured when the tolerances were set:
 | The same, counts near 5e4 | independent math | 3.3e-11 relative | 5.7e-8 relative |
 | Enumeration of all segmentations, both models | independent math | 8.8e-15 | 7.0e-8 |
 | `NormalKnownVariance` at an offset of `1e10` against the same series at 0 | one formula, two inputs | | 3.0e-8 |
+
+The last row has the prior mean at the data. With the prior mean at 0 and the
+data at `1e6`, both backends stay within 1.1e-7 of a float64 recursion
+(`tests/test_online_large_offsets.py`). Before that test, the recursion added
+the logarithm of the hazard to log densities near `-1e11` and lost it in
+`f32`. It now subtracts the largest log density of each observation first, as
+Torch does.
 
 Their comparison with Torch and with a float64 recursion on `scipy` densities
 is in Python, in `tests/test_rust_scalar_likelihoods.py` and

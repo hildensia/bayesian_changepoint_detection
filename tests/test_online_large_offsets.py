@@ -138,6 +138,27 @@ def test_normal_known_variance_matches_float64_reference(offset, backend):
     assert np.array_equal(map_run_lengths.numpy(), expected.argmax(axis=0))
 
 
+@pytest.mark.math
+@pytest.mark.parametrize("offset", [1e4, 1e5, 1e6])
+def test_normal_known_variance_with_the_prior_mean_far_from_the_data(offset, backend):
+    # The log densities of the short runs reach -1e11 here, where float32
+    # values are 8192 apart, and the logarithm of the hazard is -3.9.
+    rng = np.random.default_rng(0)
+    x = np.concatenate([rng.normal(0, 1, 30), rng.normal(5, 1, 30)]) + offset
+    expected = reference_log_bocpd(
+        x, NormalKnownVarianceReference(1.0, 0.0, 1.0), constant(50)
+    )
+    R, map_run_lengths = online_changepoint_detection(
+        torch.tensor(x, dtype=torch.float64),
+        partial(constant_hazard, 50, device="cpu"),
+        NormalKnownVariance(device="cpu"),
+        device="cpu",
+        backend=backend,
+    )
+    assert np.abs(R.double().numpy() - expected).max() < 1e-5  # 1.1e-7 measured
+    assert np.array_equal(map_run_lengths.numpy(), expected.argmax(axis=0))
+
+
 @pytest.mark.behavior
 @pytest.mark.parametrize(
     "make",

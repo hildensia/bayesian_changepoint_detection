@@ -163,8 +163,8 @@ The backends differ in these ways:
 - For `Poisson`, Rust computes the density in float64 and rounds the result.
   PyTorch computes it in float32, where two `lgamma` terms cancel. On a stream
   of counts with `max_run_length=300`, Rust is within 1.6e-5 of a float64
-  recursion and PyTorch within 2.1e-4. The backends differ by up to 7.8e-4 on
-  counts of 150 to 400.
+  recursion and PyTorch within 2.1e-4. The backends differ by up to 8.5e-4 on a
+  benchmark series of 5,000 counts.
 - For `Poisson`, the error for a value that is not a count names its position.
   PyTorch rounds the value to float32 before it checks, so it accepts
   `16777216.5`, and Rust rejects it.

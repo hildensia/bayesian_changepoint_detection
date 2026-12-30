@@ -970,7 +970,8 @@ def online_changepoint_detection(
       parameter that is not finite, which the classes accept.
     - The ``Poisson`` density is computed in float64 and then rounded. Torch
       computes it in float32, where two ``lgamma`` terms cancel, so the
-      backends differ by more: up to 7.8e-4 on counts of 150 to 400. A value
+      backends differ by more: up to 8.5e-4 on a benchmark series of 5,000
+      counts. A value
       that is not a count raises ``ValueError`` that names its position.
     - ``likelihood_model`` is read and not updated.
     - Any other hazard, likelihood or device raises ``ValueError``, and a

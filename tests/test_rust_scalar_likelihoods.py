@@ -56,8 +56,9 @@ def poisson(*prior):
 #
 # The tolerance bounds the absolute difference of a posterior probability
 # between the backends. Measured for NormalKnownVariance: at most 5.2e-6. For
-# Poisson: 2.1e-4 on the benchmark series, and 7.8e-4 with a bound on the
-# counts of 150 to 400. Torch computes the Poisson density in float32, as a
+# Poisson: 2.1e-4 on the benchmark series here (8.5e-4 on the one of 5,000
+# points, which `benchmarks/rust_backend.py agreement` measures), and 7.8e-4
+# with a bound on the counts of 150 to 400. Torch computes the Poisson density in float32, as a
 # difference of two lgamma terms that reach 1e5 there. Rust computes it in
 # float64 (`test_poisson_is_closer_to_float64_than_torch`).
 SERIES = {
@@ -205,6 +206,21 @@ def test_poisson_is_closer_to_float64_than_torch():
     # Measured: Rust 1.6e-5, Torch 2.1e-4.
     assert worst["rust"] < 5e-5
     assert worst["rust"] < worst["torch"]
+
+
+@pytest.mark.math
+def test_poisson_keeps_the_hazard_at_counts_in_the_millions():
+    # The log probabilities are near -1e7 here, where float32 values are 1
+    # apart, and the logarithm of the hazard is -3.9.
+    rng = np.random.default_rng(0)
+    data = np.concatenate([rng.poisson(2e6, 30), rng.poisson(3e6, 30)]).astype(float)
+    expected = reference_log_bocpd(data, PoissonReference(1.0, 1.0), constant(50))
+    R, map_run_lengths = online_changepoint_detection(
+        data, hazard(50), poisson()(), backend="rust"
+    )
+    # Measured: 2.4e-5. Torch is within 4.5e-3.
+    assert np.abs(R.numpy() - expected).max() < 1e-4
+    assert map_run_lengths.tolist() == expected.argmax(axis=0).tolist()
 
 
 @pytest.mark.math

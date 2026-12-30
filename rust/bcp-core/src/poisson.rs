@@ -57,13 +57,25 @@ pub struct Poisson<T: Real> {
 /// Up to this count, [`log_rising`] multiplies the factors.
 const PRODUCT_COUNTS: f64 = 16.0;
 
-/// `lgamma(shape + count) - lgamma(shape)` for a count `0, 1, 2, ...`.
+/// From this shape on, [`log_rising`] uses Stirling's series.
+const STIRLING_SHAPE: f64 = 1e3;
+
+/// `lgamma(shape + count) - lgamma(shape)` for a count `0, 1, 2, ...`,
+/// without the cancellation of that difference.
 ///
-/// The ratio of the two Gamma functions is the product
-/// `shape (shape + 1) ... (shape + count - 1)`. For a small count the
-/// logarithm of that product costs less than two `lgamma` calls, and nothing
-/// cancels in it. With `shape` below `1e18` the product of 16 factors is
-/// below `1e289`, inside `f64`.
+/// - The ratio of the two Gamma functions is the product
+///   `shape (shape + 1) ... (shape + count - 1)`. For a small count the
+///   logarithm of that product costs less than two `lgamma` calls. With
+///   `shape` below `1e18` the product of 16 factors is below `1e289`, inside
+///   `f64`.
+/// - For a large shape the two `lgamma` values are large and their
+///   difference is not, so the difference of two Stirling series is taken
+///   term by term (Abramowitz and Stegun 1964, equation 6.1.41):
+///   `lgamma(z) = (z - 1/2) ln(z) - z + ln(2 pi) / 2 + 1 / (12 z) - ...`.
+///   The first term left out is below `1 / (360 shape^3)`, which is `3e-12`
+///   at a shape of `1e3`.
+/// - Otherwise both `lgamma` values are below `1e4`, and their difference
+///   keeps 12 digits.
 fn log_rising(shape: f64, count: f64) -> f64 {
     if count <= PRODUCT_COUNTS && shape < 1e18 {
         let mut product = 1.0;
@@ -73,6 +85,11 @@ fn log_rising(shape: f64, count: f64) -> f64 {
             factor += 1.0;
         }
         product.ln()
+    } else if shape >= STIRLING_SHAPE {
+        let sum = shape + count;
+        (shape - 0.5) * (count / shape).ln_1p()
+            + count * (sum.ln() - 1.0)
+            + (1.0 / sum - 1.0 / shape) / 12.0
     } else {
         libm::lgamma(shape + count) - libm::lgamma(shape)
     }

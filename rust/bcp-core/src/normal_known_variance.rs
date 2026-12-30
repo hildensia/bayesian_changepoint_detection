@@ -15,6 +15,9 @@ struct RunConstants<T> {
     half_precision: T,
     /// `v_(r + 1) / variance`: the step of the mean toward a new observation.
     gain: T,
+    /// `v_(r + 1) / v_r`, which is `1 - gain`: the share of the old mean in
+    /// the new one.
+    retain: T,
 }
 
 /// Normal model with known variance and a Normal prior on its mean, one
@@ -33,7 +36,8 @@ struct RunConstants<T> {
 /// ```
 ///
 /// so `v_r = 1 / (1 / prior_variance + r / variance)`, and the mean moves by
-/// `mu' = mu + (v' / variance) (x - mu)`. The predictive (Murphy, equation
+/// `mu' = mu + (v' / variance) (x - mu)`, which is also
+/// `mu' = x + (v' / v) (mu - x)`. The predictive (Murphy, equation
 /// 36) is `Normal(mu_r, v_r + variance)`, with the logarithm
 ///
 /// ```text
@@ -45,7 +49,11 @@ struct RunConstants<T> {
 ///
 /// Means are kept relative to the first observation, as in
 /// [`StudentT`](crate::StudentT): the subtraction is done in `f64` before
-/// rounding to `T`, so data near `1e10` keep the precision of data near 0.
+/// rounding to `T`. With `mu` near the data, data near `1e10` keep the
+/// precision of data near 0. With `mu` far from them, the log densities of
+/// the short runs are large, and `T` rounds them: at a distance of `1e6`
+/// standard deviations they are near `1e11`, where two neighboring `f32`
+/// values are 8192 apart.
 #[derive(Debug, Clone)]
 pub struct NormalKnownVariance<T: Real> {
     variance: f64,
@@ -143,6 +151,7 @@ impl<T: Real> NormalKnownVariance<T> {
                 log_norm: T::from_f64(log_norm),
                 half_precision: T::from_f64(0.5 / predictive_variance),
                 gain: T::from_f64(self.posterior_variance(r + 1) / self.variance),
+                retain: T::from_f64(self.posterior_variance(r + 1) / self.posterior_variance(r)),
             });
         }
     }
@@ -203,7 +212,15 @@ impl<T: Real> Likelihood<T> for NormalKnownVariance<T> {
         // Downward, so that each run is read before it is overwritten.
         for r in (0..kept - 1).rev() {
             let mean = self.means[r];
-            self.means[r + 1] = mean + (x - mean) * self.constants[r].gain;
+            let constants = self.constants[r];
+            // Two forms of one update. Each multiplies by the smaller of
+            // `gain` and `retain`, because the larger one rounds to 1 in `T`
+            // when the other is below the spacing of `T` at 1.
+            self.means[r + 1] = if constants.gain <= constants.retain {
+                mean + (x - mean) * constants.gain
+            } else {
+                x + (mean - x) * constants.retain
+            };
         }
     }
 }
