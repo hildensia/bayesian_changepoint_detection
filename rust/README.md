@@ -155,7 +155,7 @@ The offline functions match in these ways:
 - The Student-t normalizing constant of each run length is computed once,
   in `f64`. Torch computes it in float32 at every step. On the benchmark
   series of 1,000 points, the `f32` state stays within 3.8e-6 of a float64
-  recursion and Torch within 1.2e-5. On 5,000 points, the numbers are 2.3e-5
+  recursion and Torch within 1.1e-5. On 5,000 points, the numbers are 2.3e-5
   and 7.2e-5.
 - `StudentT::new` rejects a prior with `alpha`, `beta` or `kappa` that is
   not positive and finite. The Python class accepts it, and the Torch
@@ -216,7 +216,7 @@ tolerance. The largest differences measured when the tolerances were set:
 | `scipy.stats.t` log predictive densities | independent math | 3.6e-15 | 5.2e-7 |
 | Enumeration of all segmentations | independent math | 2.2e-15 | 7.4e-8 |
 | `tests/_reference_bocpd.py`, bounded and unbounded | float64 NumPy | 8.2e-15 | 1.1e-6 |
-| Torch detectors, bounded and unbounded | pins Torch (float32) | 4.5e-6 | 2.8e-5 |
+| Torch detectors, bounded and unbounded | pins Torch (float32) | 4.1e-6 | 2.8e-5 |
 | Float64 recursion on the Torch series | float64 NumPy | 4.9e-14 | 2.9e-5 |
 
 The offline recursions are `f64` only:
@@ -236,7 +236,7 @@ over a sample of the table (every 7th start, every 11th end).
 
 The largest `f32` differences are on `torch_underflow` with the bound, where
 dropping the run lengths above it divides by a small retained mass. On the
-other series they are 7.7e-6 against Torch and 4.9e-6 against the float64
+other series they are 7.9e-6 against Torch and 4.9e-6 against the float64
 recursion. On every series the MAP run length of every column and the MAP
 changepoints equal those of Torch.
 

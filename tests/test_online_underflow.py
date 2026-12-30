@@ -169,6 +169,12 @@ def rising(r):
     return (r + 1).clip(max=50) / 100
 
 
+def minimum_length(r):
+    """No changepoint before run length 2. A hazard with zeros keeps run
+    length 0 alive only through the run lengths where it is positive."""
+    return (r >= 2) * 0.1
+
+
 def negative_binomial_reference(k, p):
     """``P(length = r + 1) / P(length >= r + 1)`` for lengths ``k + NB(k, p)``."""
     return lambda r: nbinom.pmf(r + 1 - k, k, p) / nbinom.sf(r - k, k, p)
@@ -188,6 +194,12 @@ def jump_series():
     # first point after it is below the float32 range.
     rng = np.random.default_rng(3)
     return np.concatenate([rng.normal(0.0, 0.1, 40), rng.normal(30.0, 0.1, 40)])
+
+
+def spike_series():
+    # After the level change at index 26 and the spike at index 28, the run
+    # lengths below 2 hold nearly all the mass, and the hazard is zero there.
+    return np.array([10.0] * 26 + [0.0] * 2 + [-100.0] * 3 + [60.0] * 13)
 
 
 def count_series():
@@ -256,6 +268,13 @@ CASES = {
     "student-t-jump-negative-binomial-hazard": student_t_jump(
         partial(negative_binomial_hazard, 3, 0.05, **CPU),
         negative_binomial_reference(3, 0.05),
+    ),
+    "student-t-spikes-minimum-length-hazard": Case(
+        spike_series,
+        lambda: online_likelihoods.StudentT(1000.0, 10.0, 0.01, 0.0, **CPU),
+        lambda: StudentTReference(1000.0, 10.0, 0.01, 0.0),
+        minimum_length,
+        minimum_length,
     ),
     "poisson-rates": Case(
         count_series,

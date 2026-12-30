@@ -85,17 +85,21 @@ def _log_run_length_update(
     Raises
     ------
     ValueError
-        If the sum of the kept ``P'`` is zero, infinite or NaN.
+        If the sum of the kept ``P'`` is zero, infinite or NaN. A hazard
+        outside ``[0, 1]`` makes it NaN.
     """
     # A log density of -5000 is a float32 with steps of 5e-4, which adding
     # log P(r) to it would round to. Only differences of log densities
     # matter, and the differences to the largest are small numbers.
     joint = log_posterior + (pred_log_probs - pred_log_probs.max())
-    # Each sum is taken on probabilities divided by the largest, which is
+    # Each sum is taken on its terms divided by the largest, which is
     # logsumexp written out: on vectors this short, torch.logsumexp costs
-    # more than the rest of the step. A sum of zero gives -inf.
-    peak = joint.max()
-    changepoint = peak + torch.log((torch.exp(joint - peak) * H).sum())
+    # more than the rest of the step. The hazard is inside the terms, so
+    # the largest is one that the hazard keeps. Where the hazard is zero for
+    # every run length, the clamp makes the sum -inf and not NaN.
+    terms = joint + torch.log(H)
+    peak = terms.max().clamp(min=torch.finfo(terms.dtype).min)
+    changepoint = peak + torch.log(torch.exp(terms - peak).sum())
     new = torch.cat([changepoint.reshape(1), joint + torch.log1p(-H)])
     if keep is not None:
         new = new[:keep]
@@ -105,7 +109,8 @@ def _log_run_length_update(
         raise ValueError(
             "no run length has a finite, positive probability after "
             f"observation {index}: its predictive density is zero or not "
-            "finite under every run length that is kept"
+            "finite under every run length that is kept, or the hazard is "
+            "not a probability"
         )
     return new - total
 
@@ -898,7 +903,8 @@ def online_changepoint_detection(
         to the mean overflows float32 (with ``StudentT`` and ``beta=0.1``,
         a distance of about 1e19), and so does a prior that is no
         distribution. Up to 1.3.1 the posterior was zeros or NaN from that
-        column on.
+        column on. A hazard that returns a value outside ``[0, 1]`` raises
+        the same error.
 
     Examples
     --------
@@ -945,7 +951,7 @@ def online_changepoint_detection(
 
     **What differs with** ``backend="rust"``. The return values have the same
     types, dtypes and shapes. Probabilities differ by float32 rounding, which
-    grows with the run length: by 1.3e-5 on a benchmark series of 1,000
+    grows with the run length: by 1.2e-5 on a benchmark series of 1,000
     points, and by 8.1e-5 on one of 5,000. Otherwise:
 
     - A prior with ``alpha``, ``beta`` or ``kappa`` that is not positive and

@@ -43,9 +43,15 @@ FIXTURES = Path(__file__).parent.parent / "rust" / "bcp-core" / "tests" / "fixtu
 
 # Largest absolute difference of a posterior probability between the backends,
 # by dtype of the input. The state is float32 on both sides either way.
-# Measured on the series below: 1.3e-5 and 2.0e-5, and 6.4e-5 on `underflow`
-# with the bound, where the retained mass that both divide by is small.
-TOLERANCE = {torch.float64: 2e-4, torch.float32: 2e-4}
+# Measured on the series below: 1.3e-5 and 1.7e-5.
+TOLERANCE = {torch.float64: 5e-5, torch.float32: 5e-5}
+# On `underflow` with the bound, the retained mass that both backends divide
+# by is small. Measured: 6.4e-5.
+UNDERFLOW_TOLERANCE = 2e-4
+
+
+def tolerance(name, dtype):
+    return UNDERFLOW_TOLERANCE if name == "underflow" else TOLERANCE[dtype]
 
 
 def fixture(name):
@@ -111,7 +117,7 @@ def test_batch_agrees_with_torch(name, dtype):
         assert actual.device == expected.device
         assert actual.is_contiguous()
     difference = (R - R_rust).abs().max().item()
-    assert difference <= TOLERANCE[dtype], difference
+    assert difference <= tolerance(name, dtype), difference
     # Exactly zero where the run length is impossible.
     assert torch.equal(torch.tril(R_rust, diagonal=-1), torch.zeros_like(R_rust))
     assert torch.equal(map_rust, map_run_lengths)
@@ -126,7 +132,7 @@ def test_batch_agrees_with_torch(name, dtype):
         changepoint_probabilities(R_rust, lag),
         changepoint_probabilities(R, lag),
         rtol=0,
-        atol=TOLERANCE[dtype],
+        atol=tolerance(name, dtype),
     )
 
 
@@ -164,7 +170,7 @@ def test_streaming_agrees_with_torch(name, bounded, dtype):
         expected, actual = on_torch.update(x), on_rust.update(x)
         assert actual.shape == expected.shape
         assert actual.dtype == expected.dtype
-        assert (actual - expected).abs().max().item() <= TOLERANCE[dtype]
+        assert (actual - expected).abs().max().item() <= tolerance(name, dtype)
         assert on_rust.map_run_length == on_torch.map_run_length
     assert on_rust.t == on_torch.t == len(data)
 

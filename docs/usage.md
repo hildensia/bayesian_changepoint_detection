@@ -141,7 +141,7 @@ say how.
 The backends differ in these ways:
 
 - Probabilities differ by float32 rounding, which grows with the run length. The
-  largest difference is 1.3e-5 on a benchmark series of 1,000 points and 8.1e-5
+  largest difference is 1.2e-5 on a benchmark series of 1,000 points and 8.1e-5
   on one of 5,000. There, Rust is within 2.3e-5 of a float64 recursion, and
   PyTorch is within 7.2e-5.
 - Rust rejects a prior with `alpha`, `beta`, or `kappa` that is not positive and

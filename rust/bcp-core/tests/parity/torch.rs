@@ -21,7 +21,7 @@ const SERIES: [&str; 7] = [
 
 /// Largest absolute difference of a posterior probability from Torch, with
 /// the crate in either precision. Torch's float32 rounding sets it.
-/// Measured: 2.8e-5 with `f32` state, 4.5e-6 with `f64` state.
+/// Measured: 2.8e-5 with `f32` state, 4.1e-6 with `f64` state.
 const AGAINST_TORCH: f64 = 1e-4;
 /// The crate with `f64` state against the float64 recursion.
 /// Measured: 4.9e-14.

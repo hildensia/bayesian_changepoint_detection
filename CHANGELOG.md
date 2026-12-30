@@ -72,13 +72,13 @@ All notable changes to this project are documented here. The format follows
 
   Results on such series change and now agree with a float64 recursion for
   every online likelihood (`tests/test_online_underflow.py`). Other results
-  change by float32 rounding: by at most 1.6e-5 on the benchmark series of
-  250 to 5,000 points and 3.4e-6 on the 31 TCPD series, with the same MAP
+  change by float32 rounding: by at most 1.5e-5 on the benchmark series of
+  250 to 5,000 points and 3.1e-6 on the 31 TCPD series, with the same MAP
   run lengths and the same detected changepoints. `R`,
   `run_length_posterior` and the other return values keep their types,
   dtypes and shapes. The step makes more passes over the run lengths, so it
-  is slower: on an Intel i5-5257U with one thread, 11% on 1,000 points,
-  23% on 5,000, 5% with `MultivariateT(dims=5)` on 1,000, and 17% per
+  is slower: on an Intel i5-5257U with one thread, 15% on 1,000 points,
+  27% on 5,000, 6% with `MultivariateT(dims=5)` on 1,000, and 22% per
   streaming update with `max_run_length=1000`.
 - `online_changepoint_detection` and `OnlineChangepointDetector.update`
   raise `ValueError` when, after an observation, no run length has a finite,
@@ -86,7 +86,9 @@ All notable changes to this project are documented here. The format follows
   It happens when the squared distance of an observation to the mean
   overflows float32 under every run length, with a prior that is no
   distribution, and with `lam=inf` once the stream is longer than
-  `max_run_length`. The streaming detector stays as it was before the call.
+  `max_run_length`. A hazard that returns a value outside `[0, 1]` raises
+  the same error. The streaming detector stays as it was before the call.
+
 ## [1.3.1] — 2026-12-20
 
 ### Fixed

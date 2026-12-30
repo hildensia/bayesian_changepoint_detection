@@ -237,7 +237,8 @@ class OnlineChangepointDetector:
         ValueError
             If ``x`` has a wrong shape or is NaN or Inf, or if no run length
             that the detector keeps has a finite, positive probability after
-            ``x``. The detector is then as it was before the call.
+            ``x``, or if the hazard returns a value outside ``[0, 1]``. The
+            detector is then as it was before the call.
         """
         if self.backend == "rust":
             # The extension checks that the value is finite. A float needs no
