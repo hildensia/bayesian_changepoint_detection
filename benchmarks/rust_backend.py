@@ -16,8 +16,11 @@ Needs the extension module, built with optimization (``rust/README.md``), and
     python benchmarks/rust_backend.py agreement    # largest difference of R
     python benchmarks/rust_backend.py breakdown    # where the time of Rust goes
 
-Workloads (series from ``workloads.make_data``, float64 input, float32 state,
-``StudentT(0.1, 0.1, 1, 0)``, 1 thread):
+``run --workloads offline,marginals`` times a subset of the workloads, and
+the three commands that compute take the same option.
+
+Online workloads (series from ``workloads.make_data``, float64 input, float32
+state, ``StudentT(0.1, 0.1, 1, 0)``, 1 thread):
 
 - ``online``: ``online_changepoint_detection``, ``constant_hazard(n / 4)``.
   The third side is version 0.4, the NumPy implementation, in float64.
@@ -27,6 +30,13 @@ Workloads (series from ``workloads.make_data``, float64 input, float32 state,
   ``constant_hazard(250)``, one ``update`` and one read of ``map_run_length``
   per observation. One latency covers both and the loop.
 - ``update_many``: the same detector, one call for the whole series.
+
+Offline workloads (the same series, float64 throughout, the default
+``offline_likelihoods.StudentT`` and ``const_prior(p=1 / (n + 1))``, 1 thread):
+
+- ``offline``: ``offline_changepoint_detection``, the tables ``Q``, ``P`` and
+  ``Pcp``.
+- ``marginals``: ``offline_changepoint_marginals``.
 """
 
 import argparse
@@ -50,7 +60,9 @@ import bayesian_changepoint_detection as bcd
 from bayesian_changepoint_detection import (
     bayesian_models,
     hazard_functions,
+    offline_likelihoods,
     online_likelihoods,
+    priors,
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -58,6 +70,7 @@ sys.path.insert(0, HERE)
 from performance import _cpu_name, _export, _git  # noqa: E402
 from workloads import (  # noqa: E402
     make_data,
+    offline_starts,
     online_starts,
     score,
     starts_from_map_run_lengths,
@@ -70,7 +83,15 @@ CASES = [
     ("update", 50_000, ("torch", "rust")),
     ("update_many", 10_000, ("torch", "rust")),
     ("update_many", 50_000, ("torch", "rust")),
+    ("offline", 500, ("torch", "rust")),
+    ("offline", 1000, ("torch", "rust")),
+    ("offline", 2000, ("torch", "rust")),
+    ("marginals", 1000, ("torch", "rust")),
+    ("marginals", 2000, ("torch", "rust")),
+    ("marginals", 4000, ("torch", "rust")),
 ]
+WORKLOADS = tuple(dict.fromkeys(workload for workload, _, _ in CASES))
+OFFLINE = ("offline", "marginals")
 SEGMENT = 250
 MAX_RUN_LENGTH = 1000
 ONE_THREAD = dict.fromkeys(
@@ -127,6 +148,24 @@ def _online_v04(data):
     )
 
 
+def _offline(backend, data):
+    return bayesian_models.offline_changepoint_detection(
+        data,
+        partial(priors.const_prior, p=1.0 / (len(data) + 1)),
+        offline_likelihoods.StudentT(device="cpu"),
+        backend=backend,
+    )
+
+
+def _marginals(backend, data):
+    return bayesian_models.offline_changepoint_marginals(
+        data,
+        partial(priors.const_prior, p=1.0 / (len(data) + 1)),
+        offline_likelihoods.StudentT(device="cpu"),
+        backend=backend,
+    )
+
+
 def _runner(side, workload, clock):
     """``run(data)``, whose result ``_detections`` reads. ``clock`` receives
     one reading per observation of ``update``."""
@@ -134,6 +173,10 @@ def _runner(side, workload, clock):
         return _online_v04
     if workload == "online":
         return partial(_online, side)
+    if workload == "offline":
+        return partial(_offline, side)
+    if workload == "marginals":
+        return partial(_marginals, side)
 
     def update(data):
         detector = _detector(side)
@@ -153,14 +196,17 @@ def _runner(side, workload, clock):
 def _detections(workload, output):
     if workload == "online":
         return online_starts(np.asarray(output[0]))
+    if workload == "offline":
+        return offline_starts(output[2].exp().sum(0).numpy())
+    if workload == "marginals":
+        return offline_starts(output.exp().numpy())
     return starts_from_map_run_lengths(np.asarray(output))
 
 
 def worker(case):
     side, workload, n_obs = case["side"], case["workload"], case["n"]
-    data, truth = make_data(
-        n_obs, segment_length=None if workload == "online" else SEGMENT
-    )
+    streaming = workload in ("update", "update_many")
+    data, truth = make_data(n_obs, segment_length=SEGMENT if streaming else None)
     warmup, _ = make_data(40, seed=12345)
     if side != "v0.4":
         torch.set_num_threads(1)
@@ -299,12 +345,13 @@ def run(args):
         "protocol": {"rounds": args.rounds, "other_cpu": args.other_cpu},
         "results": [],
     }
+    cases = [case for case in CASES if case[0] in args.workloads]
     with tempfile.TemporaryDirectory() as workdir:
-        v04, commit = _export("v0.4", workdir)
-        report["environment"]["v0.4"] = commit
-        paths = {"v0.4": v04, "torch": os.path.dirname(HERE)}
+        paths = {"torch": os.path.dirname(HERE)}
         paths["rust"] = paths["torch"]
-        for workload, n_obs, sides in CASES:
+        if any("v0.4" in sides for _, _, sides in cases):
+            paths["v0.4"], report["environment"]["v0.4"] = _export("v0.4", workdir)
+        for workload, n_obs, sides in cases:
             kept, discarded = [], []
             while len(kept) < args.rounds:
                 shift = len(kept) % len(sides)
@@ -337,9 +384,10 @@ def run(args):
                 }
             )
             _save(report, args.output)
-    _wait_until_quiet(args.other_cpu)
-    report["import_seconds"] = import_times(args.rounds)
-    _save(report, args.output)
+    if set(args.workloads) - set(OFFLINE):
+        _wait_until_quiet(args.other_cpu)
+        report["import_seconds"] = import_times(args.rounds)
+        _save(report, args.output)
     return report
 
 
@@ -416,10 +464,45 @@ def print_report(report):
 # --- agreement and breakdown, in this process --------------------------------
 
 
+def _log_difference(expected, actual):
+    """The largest difference of two log tables. They must have the same
+    finite entries."""
+    finite = torch.isfinite(expected)
+    assert torch.equal(torch.isfinite(actual), finite)
+    return (actual[finite] - expected[finite]).abs().max().item()
+
+
+def offline_agreement():
+    """The largest difference of a log value between the backends on the
+    benchmark series, over every entry of each table."""
+    for n_obs in (500, 1000, 2000, 4000):
+        data = torch.as_tensor(make_data(n_obs)[0])
+        expected, actual = _marginals("torch", data), _marginals("rust", data)
+        same = offline_starts(expected.exp().numpy()) == offline_starts(
+            actual.exp().numpy()
+        )
+        line = f"marginals {_log_difference(expected, actual):.1e}"
+        if n_obs <= 2000:
+            tables, rust = _offline("torch", data), _offline("rust", data)
+            Q, P, Pcp = (_log_difference(e, a) for e, a in zip(tables, rust))
+            finite = rust[2][torch.isfinite(rust[2])]
+            same &= _detections("offline", tables) == _detections("offline", rust)
+            line += (
+                f", Q {Q:.1e} (|Q[0]| = {-tables[0][0].item():.0f}), P {P:.1e}, "
+                f"Pcp {Pcp:.1e} over {finite.numel()} finite entries, "
+                f"{int((finite < -745).sum())} of them below exp(-745)"
+            )
+        print(f"offline {n_obs}: {line}, same detections {same}")
+
+
 def agreement(args):
     """The largest difference of a probability between the backends on the
     benchmark series, over every entry of ``R`` and every update."""
     torch.set_num_threads(1)
+    if set(args.workloads) & set(OFFLINE):
+        offline_agreement()
+    if not set(args.workloads) - set(OFFLINE):
+        return
     for n_obs in (1000, 5000):
         data = torch.as_tensor(make_data(n_obs)[0])
         (R, m), (R_rust, m_rust) = _online("torch", data), _online("rust", data)
@@ -441,6 +524,41 @@ def _timed(f):
     return time.perf_counter() - start
 
 
+def offline_breakdown(show):
+    """The layers of the offline functions on Rust. The kernel is the call
+    of the extension with the prior already a table."""
+    prior = (1.0, 1.0, 1.0, 0.0)
+    for n_obs in (1000, 2000):
+        x = make_data(n_obs)[0]
+        data = torch.as_tensor(x)
+        prior_function = partial(priors.const_prior, p=1.0 / (n_obs + 1))
+        log_prior = np.array([prior_function(k) for k in range(1, n_obs)])
+        Q = np.zeros(n_obs)
+        P, Pcp = np.zeros((n_obs, n_obs)), np.zeros((n_obs - 1, n_obs - 1))
+        print(f"offline {n_obs}")
+        show(
+            "ms",
+            1e3,
+            {
+                "marginals: kernel": lambda x=x, g=log_prior: (
+                    native.offline_changepoint_marginals(x, g, *prior)
+                ),
+                "marginals: the public function": lambda data=data: _marginals(
+                    "rust", data
+                ),
+                "table: kernel, memory already mapped": (
+                    lambda x=x, g=log_prior, Q=Q, P=P, Pcp=Pcp: (
+                        native.offline_changepoint_detection(x, g, Q, P, Pcp, *prior)
+                    )
+                ),
+                "table: the public function": lambda data=data: _offline("rust", data),
+                "the prior, one call per length": lambda n=n_obs, f=prior_function: (
+                    bayesian_models._log_length_prior(f, n, torch.device("cpu"))
+                ),
+            },
+        )
+
+
 def breakdown(args):
     """Times the layers of the Rust backend on one series, alternating."""
     torch.set_num_threads(1)
@@ -458,6 +576,10 @@ def breakdown(args):
         for name, values in times.items():
             print(f"  {name:<44} {_spread(values, scale)} {unit}")
 
+    if set(args.workloads) & set(OFFLINE):
+        offline_breakdown(show)
+    if not set(args.workloads) - set(OFFLINE):
+        return
     for n_obs in (1000, 5000):
         x = make_data(n_obs)[0]
         data, side = torch.as_tensor(x), n_obs + 1
@@ -512,14 +634,28 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "breakdown"):
+
+    def workloads(text):
+        chosen = text.split(",")
+        if unknown := set(chosen) - set(WORKLOADS):
+            raise argparse.ArgumentTypeError(f"unknown workloads: {sorted(unknown)}")
+        return chosen
+
+    for name in ("run", "breakdown", "agreement"):
         command = commands.add_parser(name)
+        command.add_argument(
+            "--workloads",
+            type=workloads,
+            default=list(WORKLOADS),
+            help=f"comma-separated subset of {', '.join(WORKLOADS)}",
+        )
+        if name == "agreement":
+            continue
         command.add_argument("--rounds", type=int, default=5)
         command.add_argument("--other-cpu", type=float, default=0.3, metavar="CORES")
         if name == "run":
             command.add_argument("--output", required=True)
     commands.add_parser("report").add_argument("file")
-    commands.add_parser("agreement")
     commands.add_parser("worker").add_argument("case", type=json.loads)
     args = parser.parse_args()
     if args.command == "worker":

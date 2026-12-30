@@ -50,11 +50,11 @@ def _series(n, seed, dims):
 @pytest.mark.parametrize("prior_name", ["const", "geometric", "negative_binomial"])
 @pytest.mark.parametrize("n", [1, 2, 3, 5, 8])
 @pytest.mark.parametrize("seed", [0, 1])
-def test_matches_exhaustive_enumeration_univariate(prior_name, n, seed):
+def test_matches_exhaustive_enumeration_univariate(prior_name, n, seed, backend):
     prior = _priors(n)[prior_name]
     data = _series(n, seed, 1)
     Q, P, Pcp = offline_changepoint_detection(
-        data, prior, StudentT(device="cpu"), device="cpu"
+        data, prior, StudentT(device="cpu"), device="cpu", backend=backend
     )
     log_q0, cp_ref, pcp_ref = reference_offline_posterior(
         P.numpy(), lambda length: float(prior(length))
@@ -88,13 +88,17 @@ def test_matches_exhaustive_enumeration_multivariate(prior_name, n):
 
 
 @pytest.mark.behavior
-def test_geometric_prior_is_usable_end_to_end():
+def test_geometric_prior_is_usable_end_to_end(backend):
     """1.0.x raised ValueError here because the recursion evaluated the prior
     at length 0, which geometric_prior rejected."""
     torch.manual_seed(0)
     data = torch.cat([torch.randn(30), torch.randn(30) + 4])
     Q, P, Pcp = offline_changepoint_detection(
-        data, partial(geometric_prior, p=1 / 30), StudentT(device="cpu"), device="cpu"
+        data,
+        partial(geometric_prior, p=1 / 30),
+        StudentT(device="cpu"),
+        device="cpu",
+        backend=backend,
     )
     cp = torch.exp(Pcp).sum(0)
     assert torch.isfinite(Q).all()
@@ -151,48 +155,48 @@ def test_legacy_truncation_is_off_by_default_and_was_wrong():
 
 @pytest.mark.behavior
 class TestEdgeCases:
-    def _run(self, data, prior=None):
+    def _run(self, data, prior=None, backend="torch"):
         prior = prior or partial(const_prior, p=1 / (max(len(data), 1) + 1))
         return offline_changepoint_detection(
-            data, prior, StudentT(device="cpu"), device="cpu"
+            data, prior, StudentT(device="cpu"), device="cpu", backend=backend
         )
 
-    def test_empty_series_raises(self):
+    def test_empty_series_raises(self, backend):
         with pytest.raises(ValueError, match="at least one observation"):
-            self._run(torch.zeros(0))
+            self._run(torch.zeros(0), backend=backend)
 
     @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
-    def test_non_finite_values_raise(self, bad):
+    def test_non_finite_values_raise(self, bad, backend):
         with pytest.raises(ValueError, match="NaN or Inf"):
-            self._run(torch.tensor([1.0, bad, 2.0, 3.0]))
+            self._run(torch.tensor([1.0, bad, 2.0, 3.0]), backend=backend)
 
-    def test_single_point(self):
-        Q, P, Pcp = self._run(torch.tensor([1.5]))
+    def test_single_point(self, backend):
+        Q, P, Pcp = self._run(torch.tensor([1.5]), backend=backend)
         assert Q.shape == (1,) and P.shape == (1, 1) and Pcp.shape == (0, 0)
         assert torch.isfinite(Q).all() and Q[0] == P[0, 0]
 
-    def test_two_points(self):
-        Q, P, Pcp = self._run(torch.tensor([0.0, 10.0]))
+    def test_two_points(self, backend):
+        Q, P, Pcp = self._run(torch.tensor([0.0, 10.0]), backend=backend)
         assert Pcp.shape == (1, 1)
         cp = torch.exp(Pcp[0, 0]).item()
         assert 0.0 <= cp <= 1.0
 
-    def test_constant_series_is_finite_and_quiet(self):
-        Q, P, Pcp = self._run(torch.ones(25))
+    def test_constant_series_is_finite_and_quiet(self, backend):
+        Q, P, Pcp = self._run(torch.ones(25), backend=backend)
         assert torch.isfinite(Q).all()
         cp = torch.exp(Pcp).sum(0)
         assert torch.isfinite(cp).all() and cp.max() < 0.5
 
-    def test_prior_mass_above_one_raises_instead_of_nan(self):
+    def test_prior_mass_above_one_raises_instead_of_nan(self, backend):
         """const_prior(p=0.25) on 20 points puts mass 4.75 on lengths 1..19;
         1.0.x returned Q = nan and all-zero changepoint probabilities."""
         with pytest.raises(ValueError, match="total mass"):
-            self._run(torch.randn(20), partial(const_prior, p=0.25))
+            self._run(torch.randn(20), partial(const_prior, p=0.25), backend=backend)
 
-    def test_changepoint_probabilities_are_bounded(self):
+    def test_changepoint_probabilities_are_bounded(self, backend):
         torch.manual_seed(4)
         data = torch.cat([torch.randn(15), torch.randn(15) + 5])
-        _, _, Pcp = self._run(data, partial(geometric_prior, p=0.1))
+        _, _, Pcp = self._run(data, partial(geometric_prior, p=0.1), backend=backend)
         cp = torch.exp(Pcp).sum(0)
         assert (cp >= 0).all() and (cp <= 1 + 1e-9).all()
         assert int(torch.argmax(cp)) == 14

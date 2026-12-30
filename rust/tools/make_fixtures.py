@@ -29,6 +29,12 @@ A fixture is a text file of lines `key value value ...`. A column of the
 run-length matrix `R` is stored under `col.<t>` (the posterior after `t`
 observations, run lengths `0..`). Long series store a sample of the columns
 and the MAP run length of every column.
+
+The fixtures of the offline recursions have `offline` in their name. A row
+of segment log likelihoods is stored under `loglik.<a>` (the segments
+`data[a:b]` for `b = a + 1 .. n`), the log prior mass of the segment lengths
+`1 .. n` under `log_prior`, and a row of the changepoint table under
+`pcp.<j>`.
 """
 
 import itertools
@@ -45,11 +51,23 @@ from bayesian_changepoint_detection import (
     OnlineChangepointDetector,
     constant_hazard,
     get_map_changepoints,
+    offline_changepoint_detection,
+    offline_changepoint_marginals,
+    offline_likelihoods,
     online_changepoint_detection,
 )
 from bayesian_changepoint_detection.online_likelihoods import StudentT
+from bayesian_changepoint_detection.priors import const_prior
 from benchmarks.workloads import make_data
+from tests import _exact_marginals
 from tests._reference_bocpd import reference_mv_bocpd
+from tests.test_offline_transition_rows import (
+    _jumps,
+    _log_space_enumeration,
+    _wide_table,
+)
+from tests.test_offline_zero_evidence import MASSES, brute_force_table
+from tests.test_studentt_exactness import sequential_log_marginal
 
 FIXTURES = Path(__file__).resolve().parents[1] / "bcp-core" / "tests" / "fixtures"
 
@@ -402,6 +420,156 @@ def torch_fixtures():
     torch_case("torch_underflow", x, 100.0, (50.0, 1.0, 1.0, 0.0), every=10, bound=30)
 
 
+# ---------------------------------------------------------------------------
+# Offline recursions (float64)
+# ---------------------------------------------------------------------------
+
+
+def log_prior_entries(mass, n):
+    return [
+        math.log(m) if (m := mass(length)) > 0 else -math.inf
+        for length in range(1, n + 1)
+    ]
+
+
+def loglik_entries(n, loglik):
+    return {
+        f"loglik.{a}": [loglik[a, b] for b in range(a + 1, n + 1)] for a in range(n)
+    }
+
+
+def offline_math_fixtures():
+    # Segment marginal likelihoods by the chain rule of `scipy.stats.t`
+    # one-step predictives, which shares no formula with the closed form.
+    rng = np.random.default_rng(11)
+    x = np.concatenate([rng.normal(0.3, 1.0, 14), rng.normal(4.0, 0.5, 14)])
+    n = len(x)
+    chain = {
+        (a, b): sequential_log_marginal(x[a:b], *ODD_PRIOR)
+        for a in range(n)
+        for b in range(a + 1, n + 1)
+    }
+    write(
+        "math_offline_segments",
+        {**prior_entries(ODD_PRIOR), "data": x, **loglik_entries(n, chain)},
+    )
+
+    # The same marginals from exact rational sufficient statistics, at the
+    # offsets and segments of tests/test_offline_large_offsets.py, with the
+    # prior mean at 0 and at the data.
+    generator = torch.Generator().manual_seed(0)
+    base = torch.randn(60, generator=generator, dtype=torch.float64)
+    for offset in (1e4, 1e6, 1e8, 1e10):
+        data = (base + offset).tolist()
+        for label, mu in (("zero", 0.0), ("data", offset)):
+            entries = {**prior_entries((1.0, 1.0, 1.0, mu)), "data": data}
+            entries["starts"] = [0, 10, 55]
+            for a in entries["starts"]:
+                entries[f"loglik.{a}"] = [
+                    _exact_marginals.student_t(data[a:b], 1.0, 1.0, 1.0, mu)
+                    for b in range(a + 1, len(data) + 1)
+                ]
+            write(f"math_offline_exact_{offset:.0e}_{label}".replace("+", ""), entries)
+
+    # The whole posterior by enumeration of all segmentations of 9 points
+    # around a change, with scipy chain-rule likelihoods.
+    x = x[9:18]
+    n = len(x)
+    chain = {
+        (a, b): sequential_log_marginal(x[a:b], *ODD_PRIOR)
+        for a in range(n)
+        for b in range(a + 1, n + 1)
+    }
+    for prior_name, make_mass in MASSES.items():
+        mass = make_mass(n)
+        table, evidence = brute_force_table(n, chain, mass)
+        entries = {
+            **prior_entries(ODD_PRIOR),
+            "data": x,
+            "log_prior": log_prior_entries(mass, n),
+            "log_evidence": math.log(evidence),
+        }
+        entries.update({f"pcp.{j}": row for j, row in enumerate(table)})
+        write(f"math_offline_enumeration_{prior_name}", entries)
+
+    # Tabulated likelihoods spread over tens of nats, some impossible, as in
+    # tests/test_offline_transition_rows.py. The Rust tests send each table
+    # through the row products with several sets of constants.
+    n = 9
+    for prior_name, make_mass in MASSES.items():
+        mass = make_mass(n)
+        for impossible in (0.0, 0.25):
+            for seed in range(4):
+                loglik = _wide_table(n, seed, impossible)
+                table, _ = brute_force_table(n, loglik, mass)
+                entries = {
+                    "observations": n,
+                    "log_prior": log_prior_entries(mass, n),
+                    **loglik_entries(n, loglik),
+                }
+                entries.update({f"pcp.{j}": row for j, row in enumerate(table)})
+                kind = "impossible" if impossible else "possible"
+                write(f"math_offline_table_{prior_name}_{kind}_{seed}", entries)
+
+    # Likelihoods so spread out that much of the table is below exp(-745).
+    # The enumeration is in log space, and so are the stored rows.
+    rng = np.random.default_rng(0)
+    loglik = {
+        (a, b): float(-rng.random() * 300 * (b - a))
+        for a in range(n)
+        for b in range(a + 1, n + 1)
+    }
+    mass = MASSES["geometric"](n)
+    expected = _log_space_enumeration(n, loglik, mass)
+    assert (expected < -745).sum() > 10
+    entries = {
+        "observations": n,
+        "log_prior": log_prior_entries(mass, n),
+        **loglik_entries(n, loglik),
+    }
+    entries.update({f"log_pcp.{j}": row for j, row in enumerate(expected)})
+    write("math_offline_table_deep", entries)
+
+
+def offline_torch_fixtures():
+    # Level shifts of 300 standard deviations: segments across them are
+    # below exp(-600), and thousands of entries of the table below exp(-745).
+    # 450 points is above the size from which Torch takes the row products.
+    n = 450
+    data = _jumps(n, seed=1)
+    prior = partial(const_prior, p=1.0 / (n + 1))
+    Q, P, Pcp = offline_changepoint_detection(
+        data, prior, offline_likelihoods.StudentT(device="cpu"), device="cpu"
+    )
+    marginals = offline_changepoint_marginals(
+        data, prior, offline_likelihoods.StudentT(device="cpu"), device="cpu"
+    )
+    assert int((Pcp[torch.isfinite(Pcp)] < -745).sum()) > 1000
+    rows = [0, 1, 2, 3, 5, 8, 40, 150]
+    starts = [0, 89, 200, 449]
+    entries = {
+        **prior_entries((1.0, 1.0, 1.0, 0.0)),
+        "data": data.numpy(),
+        "log_prior": [prior(length) for length in range(1, n + 1)],
+        "q": Q.numpy(),
+        "marginals": marginals.numpy(),
+        "starts": starts,
+        "rows": rows,
+        "finite": torch.isfinite(Pcp).sum(dim=1).numpy(),
+    }
+    entries.update({f"loglik.{a}": P[a, a:].numpy() for a in starts})
+    entries.update({f"pcp.{j}": Pcp[j].numpy() for j in rows})
+    # The marginal likelihoods of the same segments from exact sums, to tell
+    # which side a difference comes from: the prefix sums lose digits here.
+    values = data.tolist()
+    for a in starts[1:]:
+        entries[f"exact.{a}"] = [
+            _exact_marginals.student_t(values[a:b], 1.0, 1.0, 1.0, 0.0)
+            for b in range(a + 1, n + 1)
+        ]
+    write("torch_offline_jumps", entries)
+
+
 def main():
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for stale in FIXTURES.glob("*.txt"):
@@ -409,6 +577,8 @@ def main():
     math_fixtures()
     numpy_fixtures()
     torch_fixtures()
+    offline_math_fixtures()
+    offline_torch_fixtures()
     files = sorted(FIXTURES.glob("*.txt"))
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} fixtures, {total / 1024:.0f} KiB, to {FIXTURES}")

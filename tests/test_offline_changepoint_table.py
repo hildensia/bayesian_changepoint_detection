@@ -7,7 +7,7 @@ The detector builds the table from a precomputed matrix, by products with
 the transition matrix on long series (``tests/test_offline_transition_rows.py``),
 and stops once a row's total probability falls below exp(-1000). These
 tests pin that the shortcuts leave the table unchanged, for each of the two
-loops: finite entries agree to rounding and
+loops of Torch and for the Rust backend: finite entries agree to rounding and
 every skipped entry is one the direct evaluation puts below exp(-1000),
 i.e. exactly 0 in probability space. (The recursion itself is checked
 against an exhaustive enumeration of segmentations in
@@ -29,6 +29,7 @@ from bayesian_changepoint_detection import (
     offline_changepoint_detection,
 )
 from bayesian_changepoint_detection.offline_likelihoods import StudentT
+from tests._backends import needs_rust
 
 pytestmark = pytest.mark.behavior
 
@@ -47,12 +48,17 @@ def _direct_pcp(P, Q, log_g):
     return pcp
 
 
-@pytest.fixture(params=["log_space", "products"])
-def table_loop(request, monkeypatch):
-    """Fill the table by each of its two loops, whatever the series length."""
+@pytest.fixture(
+    params=["log_space", "products", pytest.param("rust", marks=needs_rust)]
+)
+def backend(request, monkeypatch):
+    """Fill the table by each of the two loops of Torch, whatever the series
+    length, and by the Rust backend. Returns the value of ``backend``."""
+    if request.param == "rust":
+        return "rust"
     size = 0 if request.param == "products" else 10**9
     monkeypatch.setattr(bayesian_models, "_TRANSITION_ROWS_MIN_SIZE", size)
-    return request.param
+    return "torch"
 
 
 def _series(n, seed):
@@ -68,12 +74,12 @@ def _series(n, seed):
         pytest.param(lambda n: partial(geometric_prior, p=0.02), id="geometric"),
     ],
 )
-def test_table_matches_direct_recursion_past_the_cutoff(prior, table_loop):
+def test_table_matches_direct_recursion_past_the_cutoff(prior, backend):
     n = 240
     data = _series(n, seed=3)
     prior_function = prior(n)
     Q, P, Pcp = offline_changepoint_detection(
-        data, prior_function, StudentT(device="cpu"), device="cpu"
+        data, prior_function, StudentT(device="cpu"), device="cpu", backend=backend
     )
     log_g = np.full(n + 1, -np.inf)
     log_g[1:] = [float(prior_function(length)) for length in range(1, n + 1)]
@@ -96,13 +102,13 @@ def test_table_matches_direct_recursion_past_the_cutoff(prior, table_loop):
     )
 
 
-def test_short_series_computes_every_row(table_loop):
+def test_short_series_computes_every_row(backend):
     # Twelve points cannot reach exp(-1000): no row is skipped.
     data = _series(12, seed=0)
     n = len(data)
     prior_function = partial(const_prior, p=1.0 / (n + 1))
     Q, P, Pcp = offline_changepoint_detection(
-        data, prior_function, StudentT(device="cpu"), device="cpu"
+        data, prior_function, StudentT(device="cpu"), device="cpu", backend=backend
     )
     log_g = np.full(n + 1, -np.inf)
     log_g[1:] = [float(prior_function(length)) for length in range(1, n + 1)]
