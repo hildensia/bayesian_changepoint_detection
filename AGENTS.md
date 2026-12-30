@@ -52,10 +52,10 @@ CI runs the Python suite without the Rust extension on Linux x86-64. The
 Rust jobs build the extension as one `abi3` wheel per platform (Linux
 x86-64, Linux ARM64, macOS ARM64, Windows x86-64), run `cargo test` for
 `bcp-core` on each, and run the Python tests with the wheel: the whole
-suite on Linux x86-64, `pytest -k rust` on the other three. `rust-msrv`
-builds with the `rust-version` of `rust/Cargo.toml`. The wheels are
-workflow artifacts, and no job publishes them. The table is in "What CI
-checks" of `rust/README.md`.
+suite on Linux x86-64, the tests that reach the extension on the other
+three. `rust-msrv` builds with the `rust-version` of `rust/Cargo.toml`. The
+wheels are workflow artifacts, and no job publishes them. The table is in
+"What CI checks" of `rust/README.md`.
 
 Every test is marked `math` (checked against an independent computation
 of the same quantity: scipy, an exhaustive enumeration, a closed form from

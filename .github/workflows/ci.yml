@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# No job writes to the repository. Without this block the token of a push to
+# master can, and the third-party actions below receive it.
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -180,7 +185,8 @@ jobs:
   rust-wheels:
     # One release wheel of the extension module per platform, uploaded as a
     # workflow artifact and published nowhere. The wheel is abi3, so the one
-    # file serves CPython 3.9 and every later version. Each leg also runs the
+    # file serves CPython 3.9 and later, except the free-threaded builds,
+    # which cannot load an abi3 module. Each leg also runs the
     # tests of bcp-core on its platform, then installs the wheel into a clean
     # environment on Python 3.9, the oldest that the wheel accepts, and runs
     # the module once. The rust-backend job tests these same files.
@@ -262,10 +268,11 @@ jobs:
     # Install the wheel that rust-wheels built for the platform and run the
     # Python tests with it. Linux x86-64 runs the whole suite, on the oldest
     # and the newest Python of the test matrix. The other platforms run the
-    # tests that reach the extension: `-k rust` selects the modules
-    # test_rust_*.py and the `rust` case of every test that takes the
-    # `backend` fixture. The Torch-only tests stay on Linux, as in the test
-    # job. The other jobs run without the extension, as users of the
+    # tests that reach the extension. `-k` selects the modules
+    # test_rust_*.py, the `rust` case of every test that takes the `backend`
+    # fixture, and the code blocks of the documentation, which include the
+    # `backend="rust"` examples. The Torch-only tests stay on Linux, as in
+    # the test job. The other jobs run without the extension, as users of the
     # published package do, and skip the tests that need it.
     name: rust-backend (${{ matrix.platform }}, ${{ matrix.python-version }})
     needs: rust-wheels
@@ -289,18 +296,18 @@ jobs:
           - platform: linux-aarch64
             runner: ubuntu-24.04-arm
             python-version: "3.13"
-            select: "-k rust"
+            select: '-k "rust or docs_code_blocks"'
           - platform: macos-arm64
             runner: macos-26
             python-version: "3.13"
-            select: "-k rust"
+            select: '-k "rust or docs_code_blocks"'
           - platform: windows-x86_64
             runner: windows-latest
             python-version: "3.13"
             # The benchmark scripts read the peak memory from `resource`,
             # which Windows does not have, so their test module cannot be
             # imported there. It has no test of the extension.
-            select: "-k rust --ignore=tests/test_benchmark_performance.py"
+            select: '-k "rust or docs_code_blocks" --ignore=tests/test_benchmark_performance.py'
     defaults:
       run:
         shell: bash
@@ -330,7 +337,8 @@ jobs:
         # The tests skip themselves without it, so its absence must fail here.
         run: python -c "import bayesian_changepoint_rust as m; assert m.BUILD_PROFILE == 'release'"
       - name: Run tests
-        run: pytest tests/ -q ${{ matrix.select }}
+        # -rs lists every skipped test with its reason.
+        run: pytest tests/ -q -rs ${{ matrix.select }}
 
   build:
     # Build the sdist and wheel, check their metadata, then install the wheel
