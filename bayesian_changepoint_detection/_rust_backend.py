@@ -45,8 +45,8 @@ def _multivariate_t(model: online_likelihoods.MultivariateT) -> tuple[tuple, int
         "multivariate_t",
         float(model.dof0),
         float(model.kappa0),
-        model.mu0.double().flatten().tolist(),
-        model.scale_inv0.double().flatten().tolist(),
+        model.mu0.cpu().double().flatten().tolist(),
+        model.scale_inv0.cpu().double().flatten().tolist(),
     ), model.dims
 
 

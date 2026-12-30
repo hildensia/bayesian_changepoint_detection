@@ -270,8 +270,11 @@ tolerance. The largest differences measured when the tolerances were set:
 | `StudentT` with the same prior, 1 dimension | one formula, two paths | 4.4e-16 | |
 
 The exact arithmetic row has the prior mean at the data. With the prior mean
-at 0 and data at `1e10`, the `f64` state is within 9.7e-7: the posterior mean
-lies between 0 and the data, where `f64` resolves about `1e-6`.
+at 0, the posterior mean of a run lies between 0 and the data, and the state
+type cannot resolve it there. The `f64` state is then within 9.7e-7 at an
+offset of `1e10`. The `f32` state, the one Python uses, is within 5.4e-4 at
+`1e4`, 0.085 at `1e6`, and off by 4.4 and 6.5 at `1e8` and `1e10`. Set `mu`
+near the data when the data are far from 0.
 
 The offline recursions are `f64` only:
 

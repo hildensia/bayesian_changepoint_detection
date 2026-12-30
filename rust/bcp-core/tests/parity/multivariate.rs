@@ -103,6 +103,13 @@ fn log_predictive_matches_exact_arithmetic_far_from_zero() {
             predictive_error::<f64>(&name),
             tolerance,
         );
+        // The same with the spacing of `f32`, 1e-7 times the offset.
+        // Measured: 5.4e-4, 0.085, 4.4 and 6.5.
+        check(
+            &format!("{name} f32"),
+            predictive_error::<f32>(&name),
+            1e-6 * size,
+        );
     }
 }
 
