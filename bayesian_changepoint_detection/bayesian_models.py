@@ -327,6 +327,12 @@ def offline_changepoint_detection(
     device : str, torch.device, or None, optional
         Device to place tensors on; defaults to the likelihood's device
         (the CPU unless the likelihood was built elsewhere).
+    backend : {"torch", "rust"}, optional
+        ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
+        (experimental) runs it in the extension module
+        ``bayesian_changepoint_rust``, on the CPU, for a univariate
+        ``offline_likelihoods.StudentT`` with any ``prior_function``. See
+        Notes.
 
     Returns
     -------
@@ -401,6 +407,29 @@ def offline_changepoint_detection(
     the wrong segment length in the later rows, and included a "length 0"
     term in ``G``; none of that is visible with ``const_prior``, all of it is
     with the geometric and negative binomial priors.
+
+    **What differs with** ``backend="rust"``. The return values have the same
+    types, dtypes and shapes, and the same entries are finite, those below
+    ``exp(-745)`` included. Log values differ by rounding: by at most 2.6e-11
+    on a benchmark series of 2,000 points, where ``|Q[0]|`` is 2,883. On a
+    series with level shifts of 300 standard deviations they differ by
+    9.2e-9, because the prefix sums of both backends lose digits there.
+    Otherwise:
+
+    - Every length takes the row products, where Torch takes them from 400
+      observations.
+    - ``prior_function`` is called once per length, as in Torch. A value that
+      is NaN raises ``ValueError``. Torch returns NaN.
+    - A likelihood prior with ``alpha0``, ``beta0`` or ``kappa0`` that is not
+      positive and finite, or with ``mu0`` not finite, raises ``ValueError``.
+      So does a series whose squared distances to its mean overflow float64.
+      Torch returns NaN in both cases.
+    - ``likelihood_model`` is read and not updated: no statistics are cached
+      on it.
+    - A finite ``truncate``, data that require a gradient, multivariate
+      data, any other likelihood and any device but the CPU raise
+      ``ValueError``. An MPS request is not moved to the CPU. A missing
+      extension raises ``ImportError``. Nothing falls back to Torch.
 
     References
     ----------
@@ -574,6 +603,11 @@ def offline_changepoint_marginals(
     device : str, torch.device, or None, optional
         Device to place tensors on; defaults to the likelihood's device
         (the CPU unless the likelihood was built elsewhere).
+    backend : {"torch", "rust"}, optional
+        ``"torch"`` (default) runs the two passes on Torch tensors.
+        ``"rust"`` (experimental) runs them in the extension module
+        ``bayesian_changepoint_rust``, under the conditions and with the
+        differences that ``offline_changepoint_detection`` lists. See Notes.
 
     Returns
     -------
@@ -661,6 +695,13 @@ def offline_changepoint_marginals(
     ``offline_changepoint_detection`` remains the function to use for the
     evidence ``Q``, the segment table ``P`` (``segment_statistics`` needs
     it) or the distribution of the ``j``-th changepoint.
+
+    With ``backend="rust"`` the forward pass always evaluates the likelihood
+    a second time, so the memory is O(T) at every length. It also leaves out
+    of each sum the terms that are ``exp(-50)`` times the sum so far. ``T``
+    such terms change a log value by at most ``2e-22 T``, which is below its
+    rounding. The log marginals of the two backends differ by at most
+    2.7e-12 on benchmark series of up to 4,000 points.
 
     References
     ----------

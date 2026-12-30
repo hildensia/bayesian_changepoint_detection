@@ -16,6 +16,24 @@ All notable changes to this project are documented here. The format follows
   from `rust/bcp-py`, and it is not published. The dependencies of this
   package do not change. "Rust backend" in `docs/usage.md` says how to build
   it and how the backends differ.
+- `backend="rust"` on `offline_changepoint_detection` and
+  `offline_changepoint_marginals` (experimental, keyword-only, default
+  `"torch"`): the recursions of Fearnhead (2006) run in the extension module,
+  in float64 and in log space, for a univariate `offline_likelihoods.StudentT`
+  with any prior function, on the CPU. The tables have the same finite
+  entries as on Torch, those below `exp(-745)` included, and log values
+  differ by at most 2.6e-11 on a benchmark series of 2,000 points. Default
+  results do not change. "On the Rust backend" in `docs/usage.md` lists the
+  differences, and
+  `benchmarks/results/2026-12-29-intel-i5-5257u-rust-offline.md` has the
+  timings.
+- `bcp-core` gains the offline recursions: `offline_changepoint_detection`,
+  `offline_changepoint_marginals`, the trait `SegmentLikelihood` with
+  `SegmentStudentT`, and `LengthPrior`. Its tests compare them with `scipy`,
+  with exact rational sums, with an enumeration of all segmentations and with
+  the Torch tables.
+- `benchmarks/rust_backend.py` times the workloads `offline` and `marginals`,
+  and `--workloads` selects a subset.
 - `OnlineChangepointDetector.update_many(data)`, on both backends, processes
   a series and returns the MAP run length after each observation.
 - `benchmarks/rust_backend.py` times the two backends in alternating runs. Its

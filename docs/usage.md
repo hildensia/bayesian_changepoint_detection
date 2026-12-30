@@ -102,7 +102,8 @@ returns the most probable run length after each.
 
 Both online detectors can run in a compiled extension module instead of
 PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
-neither backend falls back to the other.
+neither backend falls back to the other. The two offline functions take the same
+argument, and [Offline detection](#on-the-rust-backend) describes it.
 
 The extension is not on PyPI. Build it from a checkout of the repository, with
 [Rust](https://rustup.rs) 1.85 or later, and install the library from the same
@@ -203,6 +204,51 @@ print(torch.allclose(log_marginals.exp(), probs, atol=1e-9))  # True
 
 Use `offline_changepoint_detection` when you need `Q`, `P`, or the position of
 changepoint number `j`.
+
+### On the Rust backend
+
+Both offline functions take `backend="rust"` (experimental). Build the extension
+as [Rust backend](#rust-backend-experimental) says.
+
+```python
+likelihood = offline_likelihoods.StudentT()
+Q_rust, P_rust, log_probs_rust = offline_changepoint_detection(
+    data, prior, likelihood, backend="rust"
+)
+log_marginals_rust = offline_changepoint_marginals(data, prior, likelihood, backend="rust")
+
+print(torch.allclose(log_marginals_rust, log_marginals, atol=1e-9))  # True
+```
+
+The results are float64 CPU tensors with the shapes of the PyTorch ones. The
+extension supports a univariate `offline_likelihoods.StudentT` with any prior
+function, which the library calls once per segment length. Another likelihood,
+multivariate data, or a device other than the CPU raises `ValueError`.
+
+On a 2-core Intel laptop with one thread, the Rust backend took 1/7 of the time
+of PyTorch for the tables of 1,000 points and 1/5 for 2,000 points. For the
+marginals, it took 1/6 and 1/4. The
+[measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-offline.md)
+say how.
+
+The backends differ in these ways:
+
+- Log values differ by rounding. The largest difference is 2.6e-11 on a
+  benchmark series of 2,000 points, where the log evidence is -2,883. The same
+  entries of the table are finite on both backends, including those below
+  `exp(-745)`, the smallest float64.
+- On a series with level shifts of 300 standard deviations, the log values differ
+  by 9.2e-9. Both backends take the segment sums from prefix sums, which lose
+  digits on such a series. Each is within 7.8e-10 of exact sums there.
+- Rust rejects a likelihood prior with `alpha0`, `beta0`, or `kappa0` that is not
+  positive and finite, or with a `mu0` that is not finite. It also rejects a
+  prior function that returns NaN, and a series whose squared distances to its
+  mean overflow float64. PyTorch returns NaN in these cases.
+- Rust raises `ValueError` for a finite `truncate` and for data that require a
+  gradient. It does not move an MPS request to the CPU.
+- Rust reads the likelihood and caches no statistics on it.
+- `offline_changepoint_marginals` on Rust needs memory proportional to `T` at
+  every length.
 
 ## Index conventions
 

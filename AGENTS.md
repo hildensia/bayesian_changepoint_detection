@@ -79,7 +79,7 @@ Two things that surprise people:
 | `bayesian_changepoint_detection/streaming.py` | `OnlineChangepointDetector`, the online recursion one observation at a time |
 | `bayesian_changepoint_detection/offline_likelihoods.py` | Segment likelihoods for the offline algorithm |
 | `bayesian_changepoint_detection/online_likelihoods.py` | Predictive likelihoods for the online algorithm |
-| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"`: maps the hazard and the likelihood to numbers, and calls the optional extension module |
+| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"`, online and offline: maps the hazard or the prior and the likelihood to numbers, and calls the optional extension module |
 | `bayesian_changepoint_detection/priors.py` | Segment-length priors (offline) |
 | `bayesian_changepoint_detection/hazard_functions.py` | Hazard functions (online) |
 | `bayesian_changepoint_detection/device.py` | Device selection and tensor coercion |
@@ -87,7 +87,7 @@ Two things that surprise people:
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`), protocols in its README; `backend="rust"` against Torch (`rust_backend.py`), protocol in its docstring; results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
-| `rust/` | Cargo workspace: `bcp-core`, an experimental Rust core of the online detector, and `bcp-py`, its Python bindings, the optional extension behind `backend="rust"`. Build, checks, fixtures and differences from Torch in `rust/README.md` |
+| `rust/` | Cargo workspace: `bcp-core`, an experimental Rust core of the online detector and of the offline recursions, and `bcp-py`, its Python bindings, the optional extension behind `backend="rust"`. Build, checks, fixtures and differences from Torch in `rust/README.md` |
 | `docs/`, `mkdocs.yml` | Documentation site. Each topic lives on one page here, and `README.md` stays a short front page that links to it. `docs/index.md` and `docs/citing.md` include the README's `intro`, `features`, `quickstart` and `citation` sections through `<!-- --8<-- [start:name] -->` markers, so keep those markers intact |
 
 ## Things that are easy to get wrong
@@ -137,7 +137,13 @@ included (`tests/test_offline_transition_rows.py`).
 `online_changepoint_detection` does not: it exponentiates the predictive
 densities and updates `R` as ordinary probabilities with
 multiplication and sums, renormalizing each column. Its Rust counterpart in
-`rust/bcp-core`, behind `backend="rust"`, stays in log space.
+`rust/bcp-core`, behind `backend="rust"`, stays in log space. The Rust
+offline recursions follow the Torch ones: log space, and the rows of `Pcp`
+as products with the transition matrix at every length
+(`rust/bcp-core/src/transition.rs`). Each block of a row is scaled by a
+power of two, and the same bound sends a column back to the log-space sum.
+The offline tests that take the `backend` fixture run on both backends, so
+a change to the offline mathematics has to hold in both.
 (`viterbi_changepoints`, by
 contrast, keeps its score table `V` in log space and takes a max where the
 forward pass sums.) Check which
@@ -158,7 +164,9 @@ the same fallback. Offline prefix sums are taken on data minus its mean
 the shift back as `mean + (shift - mu0)`; rank-one terms in determinants go
 through `_logdet_plus_rank_one`. `tests/test_offline_large_offsets.py`
 checks every offline likelihood against exact rational arithmetic at
-offsets up to 1e10; a new offline likelihood belongs there too. The online
+offsets up to 1e10; a new offline likelihood belongs there too. The Rust
+offline backend is float64 as well, with the same centered prefix sums
+(`rust/bcp-core/src/segment.rs`). The online
 state is float32 by design (it runs on MPS); the translation-equivariant
 online likelihoods keep means relative to the first observation (`_mu_c`,
 `_shift`, subtraction in float64 where the device has it) and expose the

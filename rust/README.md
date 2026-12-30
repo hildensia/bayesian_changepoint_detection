@@ -3,10 +3,12 @@
 `rust/` is a Cargo workspace with two crates. Both are experimental, and
 neither is published.
 
-- `bcp-core` computes Bayesian online changepoint detection (Adams and MacKay
-  2007) with a univariate Student-t likelihood. It has the semantics of the
-  Python detectors `online_changepoint_detection` and
-  `OnlineChangepointDetector`.
+- `bcp-core` computes Bayesian changepoint detection with a univariate
+  Student-t likelihood. The online recursion (Adams and MacKay 2007) has the
+  semantics of the Python detectors `online_changepoint_detection` and
+  `OnlineChangepointDetector`. The offline recursions (Fearnhead 2006) have
+  the semantics of `offline_changepoint_detection` and
+  `offline_changepoint_marginals`.
 - `bcp-py` wraps `bcp-core` for Python, with PyO3 and rust-numpy. Maturin
   builds it into the extension module `bayesian_changepoint_rust`, which the
   Python package loads when a caller passes `backend="rust"`.
@@ -43,8 +45,8 @@ its results differ from those of Torch.
 
 ## The extension module
 
-The module has one function and one class. The Python package is their only
-intended caller, and it must come from the same checkout.
+The module has three functions and one class. The Python package is their
+only intended caller, and it must come from the same checkout.
 
 - `online_changepoint_detection(data, out, lam, alpha, beta, kappa, mu)`
   writes the run-length matrix to `out` and returns the MAP run lengths. The
@@ -53,11 +55,19 @@ intended caller, and it must come from the same checkout.
 - `OnlineDetector(lam, alpha, beta, kappa, mu, max_run_length=None)` has
   `update(x)`, `update_many(data)`, `run_length_posterior()`, `t` and
   `map_run_length`.
+- `offline_changepoint_detection(data, log_prior, q, p, pcp, alpha, beta,
+  kappa, mu)` writes the tables `Q`, `P` and `Pcp` to `q`, `p` and `pcp`,
+  which the caller allocates. `log_prior[l - 1]` is the log prior mass of
+  segment length `l`. The Python package evaluates its `prior_function` once
+  per length to fill it, so every prior that Torch accepts works.
+- `offline_changepoint_marginals(data, log_prior, alpha, beta, kappa, mu)`
+  returns the log marginal probability of a changepoint at each position.
 
-The state is `f32`, as in Torch. The module reads a contiguous float64 array
-in place and copies any other layout once. Native loops release the GIL. They
-take it back every 256 observations, so Ctrl-C works during a long call. Do not
-write to the input array from another thread during a call.
+The online state is `f32`, as in Torch, and the offline functions are `f64`.
+The module reads a contiguous float64 array in place and copies any other
+layout once. Native loops release the GIL. The online loops take it back every
+256 observations and the offline loops every 64 rows, so Ctrl-C works during a
+long call. Do not write to the input array from another thread during a call.
 
 ### Names
 
@@ -101,6 +111,25 @@ the first implementations. The state type is `f32` or `f64`. Observations
 and prior parameters are `f64` in both cases. `cargo doc --open` has the
 full reference, and the crate documentation names the data shapes.
 
+The offline functions take a `SegmentLikelihood`, a trait whose first
+implementation is `SegmentStudentT`, and a `LengthPrior`:
+
+```rust
+use bcp_core::{offline_changepoint_detection, offline_changepoint_marginals, LengthPrior, SegmentStudentT};
+
+let likelihood = SegmentStudentT::new(&data, 1.0, 1.0, 1.0, 0.0)?; // alpha, beta, kappa, mu
+let prior = LengthPrior::constant(1.0 / (data.len() as f64 + 1.0), data.len())?;
+
+// One log probability per position between two observations, in O(n) memory.
+let log_marginals = offline_changepoint_marginals(&likelihood, &prior)?;
+
+// Q, P and Pcp of the Python function, in row-major order.
+let tables = offline_changepoint_detection(&likelihood, &prior)?;
+let log_evidence = tables.log_evidence()[0];
+```
+
+`LengthPrior::from_log_mass` takes any prior as a table of `ln g(l)`.
+
 ## What matches the Python detectors
 
 - Column `t` of `R` is the posterior after `t` observations. Under a
@@ -110,6 +139,16 @@ full reference, and the crate documentation names the data shapes.
 - `ConstantHazard::new` rejects `lam` below 1 and NaN.
 - Means are kept relative to the first observation, so data near `1e10`
   keep their changepoints.
+
+The offline functions match in these ways:
+
+- `Q`, `P` and `Pcp` have the layout and the index conventions of the Python
+  tables. `Pcp` stops at the first row whose total is below `exp(-1000)`.
+- The sum over segment ends is exact. There is no `truncate`.
+- The same entries are finite, including those below `exp(-745)`, and a suffix
+  with zero evidence gives `-inf` and never NaN.
+- Prefix sums are taken on the data minus their mean, so data near `1e10`
+  keep their marginal likelihoods.
 
 ## What differs from the Python detectors
 
@@ -135,6 +174,27 @@ full reference, and the crate documentation names the data shapes.
   other cause is `lam = inf` with a `max_run_length` that the stream passes.
   Torch returns zeros in both cases.
 
+The offline functions differ in these ways:
+
+- Every row of `Pcp` after the first is a product with the transition matrix
+  of the changepoints, at every series length. Torch takes the products from
+  400 observations and the sum of logarithms below. Both keep a product only
+  if it exceeds a bound on the mass left out, and evaluate the other columns
+  by the sum of logarithms.
+- Each block of a row is divided by a power of two, which is exact, and the
+  partial sums of the blocks are added with their exponents. Torch divides by
+  the largest entry of the block and adds the logarithms of the partial sums.
+  `ProductSettings` documents the constants.
+- `offline_changepoint_marginals` evaluates the likelihood of every segment
+  twice and stores none, so its memory is `O(n)` at every length. It leaves a
+  term out of a forward sum if the term is `exp(-50)` times the sum so far,
+  which changes a log value by less than `2e-22 n`.
+- The transition matrix is stored from its diagonal on. The tables take
+  `20 n^2` bytes against `48 n^2` in Torch.
+- `SegmentStudentT::new` rejects an invalid prior, and a series whose squared
+  distances to its mean overflow `f64`. `LengthPrior::from_log_mass` rejects
+  NaN. The Python functions return NaN in these cases.
+
 ## Run the checks
 
 Run these commands from `rust/`.
@@ -159,7 +219,21 @@ tolerance. The largest differences measured when the tolerances were set:
 | Torch detectors, bounded and unbounded | pins Torch (float32) | 3.9e-6 | 6.6e-6 |
 | Float64 recursion on the Torch series | float64 NumPy | 2.9e-14 | 4.9e-6 |
 
-The table leaves out `torch_underflow`, where Torch fails. On that series
+The offline recursions are `f64` only:
+
+| Reference | Kind | Largest difference |
+| --- | --- | --- |
+| Chain rule of `scipy.stats.t` predictives, segment log marginals | independent math | 2.8e-14 |
+| Exact rational sums at offsets up to `1e10`, segment log marginals | independent math | 3.0e-15 relative |
+| Enumeration of all segmentations, Student-t, three priors | independent math | 3.6e-15 |
+| Enumeration on tabulated likelihoods, six sets of constants | independent math | 2.5e-14 relative |
+| Enumeration in log space, entries below `exp(-745)` | independent math | 4.5e-13 |
+| Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 5.6e-9 |
+
+On the series of the last row, the prefix sums of both backends lose digits.
+The crate is within 7.8e-10 of exact sums and Torch within 7.2e-10.
+
+The online table leaves out `torch_underflow`, where Torch fails. On that series
 the crate is within 4.9e-14 (`f64`) and 2.9e-5 (`f32`, with the bound) of
 the float64 recursion. On every other series the MAP run length of every
 column and the MAP changepoints equal those of Torch.

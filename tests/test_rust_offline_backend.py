@@ -38,9 +38,9 @@ from tests._backends import needs_rust
 from tests.test_offline_transition_rows import _jumps
 
 # Largest difference of a log value between the backends, measured on the
-# series below: 2.7e-12 on the benchmark series, 9.2e-9 with level shifts of
+# series below: 3.4e-12 on the benchmark series, 9.2e-9 with level shifts of
 # 300 standard deviations (in P, where the prefix sums of both backends lose
-# digits), and 1.8e-12 at an offset of 1e10.
+# digits), and 1.6e-12 at an offset of 1e10.
 TOLERANCE = {"benchmark-1000": 1e-10, "jumps-450": 1e-7, "offset-1e10": 1e-10}
 
 PRIORS = {
