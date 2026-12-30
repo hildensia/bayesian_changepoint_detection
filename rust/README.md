@@ -32,6 +32,10 @@ yourself, pass `--release`, because `maturin develop` builds without
 optimization by default. `bayesian_changepoint_rust.BUILD_PROFILE` says which
 build you have.
 
+The module uses the stable ABI of CPython (`abi3`), so one build loads on
+CPython 3.9 and later. A free-threaded CPython cannot load it. [What CI checks](#what-ci-checks)
+lists the platforms where the build is tested.
+
 Run the Python suite after a change to either crate. The tests of the Rust
 backend skip themselves when the extension is not installed:
 
@@ -239,6 +243,36 @@ dropping the run lengths above it divides by a small retained mass. On the
 other series they are 7.9e-6 against Torch and 4.9e-6 against the float64
 recursion. On every series the MAP run length of every column and the MAP
 changepoints equal those of Torch.
+
+## What CI checks
+
+Every pull request runs these jobs of `.github/workflows/ci.yml`.
+
+| Job | Platform | What runs |
+| --- | --- | --- |
+| `rust` | Linux x86-64 | `cargo fmt`, `cargo clippy` and `cargo test` on stable Rust |
+| `rust-msrv` | Linux x86-64 | `cargo test -p bcp-core` and `cargo check -p bcp-py` on the `rust-version` of `Cargo.toml` |
+| `rust-wheels` | Linux x86-64, Linux ARM64, macOS ARM64, Windows x86-64 | `cargo test -p bcp-core`, a release wheel, and one run of that wheel on Python 3.9 in an environment with nothing but NumPy |
+| `rust-backend` | Linux x86-64 | The whole Python suite with the wheel, on Python 3.9 and on 3.13 |
+| `rust-backend` | Linux ARM64, macOS ARM64, Windows x86-64 | `pytest -k "rust or docs_code_blocks"` with the wheel, on Python 3.13 |
+
+That `-k` expression selects the modules `tests/test_rust_*.py`, the `rust`
+case of every test that takes the `backend` fixture, and the code blocks of the
+documentation. The Torch-only tests run on Linux x86-64 only.
+
+Windows runs less than the other platforms:
+
+- The job leaves out `tests/test_benchmark_performance.py`, because the
+  benchmark scripts import `resource`, a module that Windows does not have.
+- The two tests `test_a_signal_interrupts_a_native_call` skip themselves,
+  because they need POSIX timers. No test checks that Ctrl-C interrupts a
+  native call on Windows.
+
+`rust-wheels` uploads one wheel per platform as the workflow artifact
+`rust-wheel-<platform>`. No job publishes a wheel. The Linux wheels are built
+in the `manylinux2014` container, so they need glibc 2.17 or later.
+
+CI does not check macOS on Intel, Windows on ARM64, or Linux with musl.
 
 ## Regenerate the fixtures
 
