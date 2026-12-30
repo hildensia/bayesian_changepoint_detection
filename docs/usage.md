@@ -141,27 +141,26 @@ say how.
 The backends differ in these ways:
 
 - Probabilities differ by float32 rounding, which grows with the run length. The
-  largest difference is 1.1e-5 on a benchmark series of 1,000 points and 7.5e-5
+  largest difference is 1.2e-5 on a benchmark series of 1,000 points and 8.1e-5
   on one of 5,000. There, Rust is within 2.3e-5 of a float64 recursion, and
-  PyTorch is within 7.9e-5.
-- An outlier can have densities below the float32 range. If this happens under
-  every run length, the PyTorch posterior becomes zero for the rest of the series.
-  If it happens under some of them, the PyTorch posterior still sums to 1 but can
-  be wrong. On 300 points with one outlier of 25 standard deviations, a
-  probability was wrong by 0.996. The Rust posterior stays correct in both cases.
+  PyTorch is within 7.2e-5.
 - Rust rejects a prior with `alpha`, `beta`, or `kappa` that is not positive and
-  finite, or with a `mu` that is not finite. PyTorch accepts it and returns NaN or
-  zeros.
-- Rust raises `ValueError` when no run length keeps a positive probability.
-  PyTorch returns zeros. There are two causes. One is an observation whose squared
-  distance to the mean, divided by `beta`, overflows float32 for every run length.
-  With `beta=0.1` that distance is about 1e19, and a smaller `beta` lowers it. The
-  other is `lam=inf` once the stream is longer than `max_run_length`.
+  finite, or with a `mu` that is not finite. PyTorch does not check the prior. It
+  raises `ValueError` at the first observation whose densities are not finite.
 - Rust reads the likelihood and does not update it. The posterior parameters stay
   in the extension.
 - A streaming detector on Rust reads the hazard and the prior when you create it.
   You cannot pickle or deep-copy it. While one thread updates it, any use from
   another thread raises `RuntimeError`.
+
+Both backends run the recursion on logarithms, so an outlier whose densities are
+below the float32 range keeps a correct posterior. Up to 1.3.1, PyTorch multiplied
+probabilities and returned zeros or a wrong posterior there. Both backends raise
+`ValueError` when no run length keeps a positive probability. There are two
+causes. One is an observation whose squared distance to the mean, divided by
+`beta`, overflows float32 for every run length. With `beta=0.1` that distance is
+about 1e19, and a smaller `beta` lowers it. The other is `lam=inf` once the
+stream is longer than `max_run_length`.
 
 ## Offline detection
 

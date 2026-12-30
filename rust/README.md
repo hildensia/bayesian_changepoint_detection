@@ -152,27 +152,26 @@ The offline functions match in these ways:
 
 ## What differs from the Python detectors
 
-- The recursion runs on logarithms. When every predictive density of an
-  observation is below the float32 range, the Torch posterior becomes all
-  zeros from that column on, and `get_map_changepoints` then reports every
-  later index. The crate returns the float64 posterior.
-  `torch_underflow.txt` pins both behaviors. When only some densities are
-  below the range, the Torch posterior sums to 1 but can be wrong
-  (`test_one_outlier_keeps_the_posterior` in `tests/test_rust_backend.py`).
 - The Student-t normalizing constant of each run length is computed once,
   in `f64`. Torch computes it in float32 at every step. On the benchmark
   series of 1,000 points, the `f32` state stays within 3.8e-6 of a float64
-  recursion and Torch within 9.3e-6. On 5,000 points, the numbers are 2.3e-5
-  and 7.9e-5.
+  recursion and Torch within 1.1e-5. On 5,000 points, the numbers are 2.3e-5
+  and 7.2e-5.
 - `StudentT::new` rejects a prior with `alpha`, `beta` or `kappa` that is
-  not positive and finite. The Python class accepts it and returns NaN.
-- An `update` that cannot produce a finite posterior returns
-  `Error::DegeneratePosterior` and leaves the detector unchanged. One cause is
-  an observation whose squared distance to the mean, divided by `beta`,
-  overflows the state type for every run length. With `f32` state and
-  `beta = 0.1` that distance is about `1e19`, and a smaller `beta` lowers it. The
-  other cause is `lam = inf` with a `max_run_length` that the stream passes.
-  Torch returns zeros in both cases.
+  not positive and finite. The Python class accepts it, and the Torch
+  detectors raise `ValueError` at the first observation whose densities are
+  not finite.
+
+Both run the recursion on logarithms, so a predictive density below the
+float32 range keeps its run length (`torch_underflow.txt`). Up to 1.3.1 the
+Torch detectors multiplied probabilities and returned zeros there. Both also
+reject an `update` that cannot produce a finite posterior and leave the
+detector unchanged: the crate returns `Error::DegeneratePosterior`, Torch
+raises `ValueError`. One cause is an observation whose squared distance to
+the mean, divided by `beta`, overflows the state type for every run length.
+With `f32` state and `beta = 0.1` that distance is about `1e19`, and a
+smaller `beta` lowers it. The other cause is `lam = inf` with a
+`max_run_length` that the stream passes.
 
 The offline functions differ in these ways:
 
@@ -217,8 +216,8 @@ tolerance. The largest differences measured when the tolerances were set:
 | `scipy.stats.t` log predictive densities | independent math | 3.6e-15 | 5.2e-7 |
 | Enumeration of all segmentations | independent math | 2.2e-15 | 7.4e-8 |
 | `tests/_reference_bocpd.py`, bounded and unbounded | float64 NumPy | 8.2e-15 | 1.1e-6 |
-| Torch detectors, bounded and unbounded | pins Torch (float32) | 3.9e-6 | 6.6e-6 |
-| Float64 recursion on the Torch series | float64 NumPy | 2.9e-14 | 4.9e-6 |
+| Torch detectors, bounded and unbounded | pins Torch (float32) | 4.1e-6 | 2.8e-5 |
+| Float64 recursion on the Torch series | float64 NumPy | 4.9e-14 | 2.9e-5 |
 
 The offline recursions are `f64` only:
 
@@ -235,10 +234,11 @@ On the series of the last row, the prefix sums of both backends lose digits.
 Against exact sums, the segment log likelihoods of both are off by up to 1.6e-8
 over a sample of the table (every 7th start, every 11th end).
 
-The online table leaves out `torch_underflow`, where Torch fails. On that series
-the crate is within 4.9e-14 (`f64`) and 2.9e-5 (`f32`, with the bound) of
-the float64 recursion. On every other series the MAP run length of every
-column and the MAP changepoints equal those of Torch.
+The largest `f32` differences are on `torch_underflow` with the bound, where
+dropping the run lengths above it divides by a small retained mass. On the
+other series they are 7.9e-6 against Torch and 4.9e-6 against the float64
+recursion. On every series the MAP run length of every column and the MAP
+changepoints equal those of Torch.
 
 ## Regenerate the fixtures
 

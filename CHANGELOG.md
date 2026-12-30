@@ -55,6 +55,41 @@ All notable changes to this project are documented here. The format follows
   Timings and a profile of 1.3.1 on an Intel i5-5257U are in
   `benchmarks/results/2026-12-29-*`.
 
+### Changed
+
+- `online_changepoint_detection` and `OnlineChangepointDetector` run the
+  recursion of Adams & MacKay (2007) on float32 log probabilities. Up to
+  1.3.1 they multiplied float32 probabilities, and a predictive density
+  below about `exp(-103)` became 0:
+  - When every density of an observation was that small, `R` was zeros from
+    that column on, and `get_map_changepoints` reported every later index.
+    A jump of 300 noise standard deviations under a confident `StudentT`
+    prior does it, and so do counts above 150 under the default `Poisson()`
+    and data near 100 under the default `NormalKnownVariance()`.
+  - When only some were, the column summed to 1 on the wrong run lengths.
+    With one outlier of 25 standard deviations in 300 points, a probability
+    was off by 0.996 and the MAP run length was wrong in 149 of 301 columns.
+
+  Results on such series change and now agree with a float64 recursion for
+  every online likelihood (`tests/test_online_underflow.py`). Other results
+  change by float32 rounding: by at most 1.5e-5 on the benchmark series of
+  250 to 5,000 points and 3.1e-6 on the 31 TCPD series, with the same MAP
+  run lengths and the same detected changepoints. `R`,
+  `run_length_posterior` and the other return values keep their types,
+  dtypes and shapes. The step makes more passes over the run lengths, so it
+  is slower: on an Intel i5-5257U with one thread, 15% on 1,000 points,
+  27% on 5,000, 6% with `MultivariateT(dims=5)` on 1,000, and 22% per
+  streaming update with `max_run_length=1000`.
+- `online_changepoint_detection` and `OnlineChangepointDetector.update`
+  raise `ValueError` when, after an observation, no run length has a finite,
+  positive probability, as `backend="rust"` does. They returned zeros or NaN.
+  It happens when the squared distance of an observation to the mean
+  overflows float32 under every run length, with a prior that is no
+  distribution, and with `lam=inf` once the stream is longer than
+  `max_run_length`. The streaming detector stays as it was before the call.
+  A detector that 1.3.1 pickled after such a column holds zeros and raises
+  at every update: create a new one.
+
 ## [1.3.1] — 2026-12-20
 
 ### Fixed
