@@ -134,19 +134,22 @@ are products with the transition matrix in probability space
 settle to rounding goes back to the log-space sum. The table must keep
 every entry finite that the log-space sum gives, below `exp(-745)`
 included (`tests/test_offline_transition_rows.py`).
-`online_changepoint_detection` does not: it exponentiates the predictive
-densities and updates `R` as ordinary probabilities with
-multiplication and sums, renormalizing each column. Its Rust counterpart in
-`rust/bcp-core`, behind `backend="rust"`, stays in log space. The Rust
+`online_changepoint_detection` and `OnlineChangepointDetector` keep the
+run-length posterior as float32 log probabilities too
+(`_log_run_length_update`), normalize each column, and return its
+exponential in `R`. A predictive density below the float32 range of
+probabilities (about `exp(-103)`) must not zero a run length
+(`tests/test_online_underflow.py`); up to 1.3.1 the recursion multiplied
+probabilities and it did. Their Rust counterpart in `rust/bcp-core`, behind
+`backend="rust"`, is in log space as well. The Rust
 offline recursions follow the Torch ones: log space, and the rows of `Pcp`
 as products with the transition matrix at every length
 (`rust/bcp-core/src/transition.rs`). Each block of a row is scaled by a
 power of two, and the same bound sends a column back to the log-space sum.
 The offline tests that take the `backend` fixture run on both backends, so
 a change to the offline mathematics has to hold in both.
-(`viterbi_changepoints`, by
-contrast, keeps its score table `V` in log space and takes a max where the
-forward pass sums.) Check which
+(`viterbi_changepoints` keeps its score table `V` in log space and takes a
+max where the forward pass sums.) Check which
 convention a function uses before editing it.
 
 **Hazard functions return probabilities.** `constant_hazard(lam, r)` returns

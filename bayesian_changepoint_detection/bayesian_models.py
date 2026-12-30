@@ -46,6 +46,70 @@ _LEFT_OUT_MARGIN = 37.0
 _MARGINALS_CACHE_BYTES = 2**28
 
 
+def _log_run_length_update(
+    log_posterior: torch.Tensor,
+    pred_log_probs: torch.Tensor,
+    H: torch.Tensor,
+    index: int,
+    keep: Optional[int] = None,
+) -> torch.Tensor:
+    """
+    One observation of the run-length recursion, on logarithms.
+
+    Adams & MacKay (2007), algorithm 1, steps 4 to 7. With ``P(r)`` the
+    posterior before the observation ``x``:
+    growth ``P'(r + 1) = P(r) p(x | r) (1 - H(r))``, changepoint
+    ``P'(0) = sum_r P(r) p(x | r) H(r)``, then ``P'`` is divided by its sum.
+    A product is a sum of logarithms and each sum is a log-sum-exp, so
+    a density below the float32 range of probabilities (about ``exp(-103)``)
+    keeps its run length in the recursion.
+
+    Parameters
+    ----------
+    log_posterior : torch.Tensor
+        ``log P(r)`` for run lengths ``0 .. n - 1``.
+    pred_log_probs : torch.Tensor
+        ``log p(x | r)`` for the same run lengths.
+    H : torch.Tensor
+        Hazard probabilities for the same run lengths.
+    index : int
+        Number of observations before ``x``, for the error message.
+    keep : int or None
+        If given, only run lengths ``0 .. keep - 1`` are kept and normalized.
+
+    Returns
+    -------
+    torch.Tensor
+        ``log P'(r)`` for run lengths ``0 .. n``, or ``0 .. keep - 1``.
+
+    Raises
+    ------
+    ValueError
+        If the sum of the kept ``P'`` is zero, infinite or NaN.
+    """
+    # A log density of -5000 is a float32 with steps of 5e-4, which adding
+    # log P(r) to it would round to. Only differences of log densities
+    # matter, and the differences to the largest are small numbers.
+    joint = log_posterior + (pred_log_probs - pred_log_probs.max())
+    # Each sum is taken on probabilities divided by the largest, which is
+    # logsumexp written out: on vectors this short, torch.logsumexp costs
+    # more than the rest of the step. A sum of zero gives -inf.
+    peak = joint.max()
+    changepoint = peak + torch.log((torch.exp(joint - peak) * H).sum())
+    new = torch.cat([changepoint.reshape(1), joint + torch.log1p(-H)])
+    if keep is not None:
+        new = new[:keep]
+    peak = new.max()
+    total = (peak + torch.log(torch.exp(new - peak).sum())).item()
+    if not math.isfinite(total):
+        raise ValueError(
+            "no run length has a finite, positive probability after "
+            f"observation {index}: its predictive density is zero or not "
+            "finite under every run length that is kept"
+        )
+    return new - total
+
+
 def _nan_to_neg_inf(x: torch.Tensor) -> torch.Tensor:
     """Map NaN to -inf while leaving +/-inf untouched.
 
@@ -825,6 +889,17 @@ def online_changepoint_detection(
         ``changepoint_probabilities`` gives a calibrated probability per
         position at a chosen detection lag.
 
+    Raises
+    ------
+    ValueError
+        If, after an observation, no run length has a finite, positive
+        probability: its predictive density is zero or not finite under
+        every run length. An observation does that if its squared distance
+        to the mean overflows float32 (with ``StudentT`` and ``beta=0.1``,
+        a distance of about 1e19), and so does a prior that is no
+        distribution. Up to 1.3.1 the posterior was zeros or NaN from that
+        column on.
+
     Examples
     --------
     >>> import torch
@@ -849,8 +924,12 @@ def online_changepoint_detection(
     Notes
     -----
     This algorithm has O(T^2) time complexity but is naturally online and can
-    process streaming data. The run length distribution is normalized at each
-    step for numerical stability.
+    process streaming data. The recursion (Adams & MacKay 2007, algorithm 1)
+    runs on log probabilities in float32 and normalizes each column, and
+    ``R`` holds their exponentials. A predictive density below the float32
+    range of probabilities (about ``exp(-103)``) therefore keeps its run
+    length in the recursion. Up to 1.3.1 the recursion multiplied
+    probabilities, and such a density made the posterior zeros or wrong.
 
     **Why the second return value is a run length and not a probability.**
     Under the Adams & MacKay recursion the posterior probability of run
@@ -866,20 +945,13 @@ def online_changepoint_detection(
 
     **What differs with** ``backend="rust"``. The return values have the same
     types, dtypes and shapes. Probabilities differ by float32 rounding, which
-    grows with the run length: by 1.1e-5 on a benchmark series of 1,000
-    points, and by 7.5e-5 on one of 5,000. Otherwise:
+    grows with the run length: by 1.3e-5 on a benchmark series of 1,000
+    points, and by 8.1e-5 on one of 5,000. Otherwise:
 
-    - The recursion runs on logarithms, so an outlier whose predictive
-      densities are below the float32 range keeps a correct posterior. In
-      Torch, the posterior is all zeros from that column on if every density
-      underflows. If only some do, it still sums to 1 but can be wrong.
     - A prior with ``alpha``, ``beta`` or ``kappa`` that is not positive and
-      finite, or with ``mu`` not finite, raises ``ValueError``. Torch returns
-      NaN or zeros.
-    - An observation raises ``ValueError`` if its squared distance to the
-      mean, divided by ``beta``, overflows float32 for every run length. With
-      ``beta=0.1`` that distance is about 1e19, and a smaller ``beta`` lowers
-      it. Torch returns zeros.
+      finite, or with ``mu`` not finite, raises ``ValueError`` before any
+      observation. Torch does not check the prior and raises at the first
+      observation whose densities are not finite.
     - ``likelihood_model`` is read and not updated.
     - Any other hazard, likelihood or device raises ``ValueError``, and a
       missing extension raises ``ImportError``. Neither falls back to Torch.
@@ -911,18 +983,15 @@ def online_changepoint_detection(
     # Rows, not columns: each posterior write is then contiguous.
     R_by_time = torch.zeros(T + 1, T + 1, device=device, dtype=torch.float32)
     R_by_time[0, 0] = 1.0  # Initially, run length is 0 with probability 1
-    posterior = R_by_time[0, :1]
+    # The recursion keeps log probabilities. R stores their exponentials.
+    log_posterior = torch.zeros(1, device=device, dtype=torch.float32)
 
     # Process each data point sequentially
     for t in range(T):
         x = data[t]  # a scalar for [T] data, a [D] vector for [T, D]
 
-        # Evaluate predictive probabilities under current parameters
-        # This gives us p(x_t | x_{1:t-1}, r_{t-1}) for all possible run lengths
+        # log p(x_t | x_{1:t-1}, r_{t-1}) for all possible run lengths
         pred_log_probs = likelihood_model.pdf(x)
-
-        # Convert to probabilities (but keep in log space for stability)
-        pred_probs = torch.exp(pred_log_probs)
 
         # Evaluate hazard function for current run lengths
         run_lengths = torch.arange(t + 1, device=device, dtype=torch.float32)
@@ -933,23 +1002,9 @@ def online_changepoint_detection(
             hazard_function(run_lengths), dtype=torch.float32, device=device
         )
 
-        # Growth, for the returned matrix R (column t + 1 is this row):
-        # R[r + 1, t + 1] = R[r, t] * p(x_t | r) * (1 - H(r)).
-        # The code writes that into posterior[1:] of row t + 1.
-        weighted = posterior * pred_probs
-        posterior = R_by_time[t + 1, : t + 2]
-        posterior[1:] = weighted * (1 - H)
-
-        # Changepoint mass at run length 0 of the same returned column:
-        # R[0, t + 1] = sum_r R[r, t] * p(x_t | r) * H(r).
-        # The code writes that sum into posterior[0].
-        posterior[0] = torch.sum(weighted * H)
-
-        # Normalize run length probabilities for numerical stability.
-        # Keep `total_prob` a tensor.
-        total_prob = torch.sum(posterior)
-        if total_prob > 0:
-            posterior[:] = posterior / total_prob
+        # Column t + 1 of the returned matrix R is row t + 1 here.
+        log_posterior = _log_run_length_update(log_posterior, pred_log_probs, H, t)
+        R_by_time[t + 1, : t + 2] = torch.exp(log_posterior)
 
         # Update likelihood model parameters with new observation
         likelihood_model.update_theta(x, t=t)

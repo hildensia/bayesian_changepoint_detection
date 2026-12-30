@@ -412,9 +412,8 @@ def torch_fixtures():
 
     # A confident prior (100 degrees of freedom, scale 0.2) and a jump of
     # 150 scales: every predictive density of the first point after the jump
-    # is below exp(-103), the smallest float32. The Torch posterior becomes
-    # all zeros from that column on (PR #130 describes the same failure for
-    # the Poisson likelihood).
+    # is below exp(-103), the smallest float32. Up to 1.3.1 the Torch
+    # posterior was all zeros from that column on.
     rng = np.random.default_rng(3)
     x = np.concatenate([rng.normal(0.0, 0.1, 40), rng.normal(30.0, 0.1, 40)])
     torch_case("torch_underflow", x, 100.0, (50.0, 1.0, 1.0, 0.0), every=10, bound=30)

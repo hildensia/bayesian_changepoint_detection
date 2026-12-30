@@ -6,8 +6,9 @@ This file holds what concerns the Rust backend alone. ``cargo test`` proves
 the kernel against scipy, an enumeration and NumPy references. Here the
 ``behavior`` tests compare the two backends, call by call, on the benchmark
 series and on the edge cases of ``rust/bcp-core/tests/fixtures``. The ``math``
-test compares with a float64 NumPy recursion on a series whose densities
-leave the float32 range.
+tests compare with a float64 NumPy recursion on series whose densities
+leave the float32 range. ``tests/test_online_underflow.py`` does the same
+for the Torch backend.
 """
 
 import signal
@@ -42,8 +43,9 @@ FIXTURES = Path(__file__).parent.parent / "rust" / "bcp-core" / "tests" / "fixtu
 
 # Largest absolute difference of a posterior probability between the backends,
 # by dtype of the input. The state is float32 on both sides either way.
-# Measured on the series below: 1.1e-5 and 1.8e-5.
-TOLERANCE = {torch.float64: 5e-5, torch.float32: 5e-5}
+# Measured on the series below: 1.3e-5 and 2.0e-5, and 6.4e-5 on `underflow`
+# with the bound, where the retained mass that both divide by is small.
+TOLERANCE = {torch.float64: 2e-4, torch.float32: 2e-4}
 
 
 def fixture(name):
@@ -73,6 +75,7 @@ SERIES = {
     "offset-1e10": lambda: from_fixture("torch_offset_1e10"),
     "length-1": lambda: from_fixture("torch_length_1"),
     "constant": lambda: from_fixture("torch_constant"),
+    "underflow": lambda: from_fixture("torch_underflow"),
 }
 
 
@@ -197,7 +200,7 @@ def test_densities_below_the_float32_range_keep_the_posterior(bounded):
 def test_one_outlier_keeps_the_posterior():
     # Only some densities of the outlier are below the float32 range. The
     # reference is written from Adams & MacKay (2007) and Murphy (2007), in
-    # float64. Torch differs from it by more than 0.9 here.
+    # float64.
     data = np.random.default_rng(7).normal(size=200)
     data[150] = 25.0
     expected = reference_mv_bocpd(

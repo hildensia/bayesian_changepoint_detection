@@ -9,25 +9,25 @@ use bcp_core::{map_changepoints, ConstantHazard, OnlineDetector, Real, RunLength
 
 use crate::fixture::{check, Fixture};
 
-/// Series on which the Torch detectors work.
-const SERIES: [&str; 6] = [
+const SERIES: [&str; 7] = [
     "torch_benchmark_250",
     "torch_benchmark_1000",
     "torch_benchmark_streaming",
     "torch_offset_1e10",
     "torch_length_1",
     "torch_constant",
+    "torch_underflow",
 ];
 
 /// Largest absolute difference of a posterior probability from Torch, with
 /// the crate in either precision. Torch's float32 rounding sets it.
-/// Measured: 6.6e-6 with `f32` state, 3.9e-6 with `f64` state.
+/// Measured: 2.8e-5 with `f32` state, 4.5e-6 with `f64` state.
 const AGAINST_TORCH: f64 = 1e-4;
 /// The crate with `f64` state against the float64 recursion.
-/// Measured: 2.9e-14.
+/// Measured: 4.9e-14.
 const F64_AGAINST_F64: f64 = 1e-10;
 /// The crate with `f32` state against the float64 recursion.
-/// Measured: 4.9e-6.
+/// Measured: 2.9e-5.
 const F32_AGAINST_F64: f64 = 1e-4;
 
 fn bound(fixture: &Fixture) -> Option<usize> {
@@ -110,22 +110,17 @@ fn both_precisions_match_the_float64_recursion() {
     }
 }
 
-/// A predictive density below the float32 range for every run length (the
-/// failure that upstream PR #130 describes). The fixture pins what Torch
-/// does: the column after the jump at index 40 is all zeros, and so is
-/// every later one. The crate must give the float64 posterior instead.
+/// A predictive density below the float32 range for every run length: the
+/// first point after the jump at index 40. Up to 1.3.1 the Torch posterior
+/// was all zeros from that column on.
 #[test]
 fn predictive_underflow_keeps_the_posterior() {
     let fixture = Fixture::load("torch_underflow");
     for t in fixture.indices("columns") {
         let torch_mass: f64 = fixture.values(&format!("col.{t}")).iter().sum();
-        if t <= 40 {
-            assert!((torch_mass - 1.0).abs() < 1e-5, "Torch column {t}");
-        } else {
-            assert_eq!(torch_mass, 0.0, "Torch column {t} is no longer all zeros");
-        }
+        assert!((torch_mass - 1.0).abs() < 1e-5, "Torch column {t}");
     }
-    assert_eq!(fixture.indices("map_changepoints.0").len(), 40);
+    assert_eq!(fixture.indices("map_changepoints.0"), vec![40]);
 
     fn crate_side<T: Real>(fixture: &Fixture, precision: &str, tolerance: f64) {
         let result: RunLengthPosterior<T> = fixture.run(None);

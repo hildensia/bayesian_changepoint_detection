@@ -9,13 +9,13 @@ length (issue #13). With ``max_run_length`` set, memory and time per
 observation are bounded as well.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Optional, Union
 
 import torch
 
 from ._rust_backend import RustDetector, check_backend, parse_model
-from .bayesian_models import _validate_data
+from .bayesian_models import _log_run_length_update, _validate_data
 from .device import ensure_tensor, get_device
 from .online_likelihoods import BaseLikelihood as OnlineLikelihood
 
@@ -25,8 +25,12 @@ class _TorchState:
     """What the Torch recursion keeps between observations, with the
     attributes of ``RustDetector``."""
 
-    posterior: torch.Tensor
+    log_posterior: torch.Tensor
     t: int = 0
+    posterior: torch.Tensor = field(init=False)
+
+    def __post_init__(self):
+        self.posterior = torch.exp(self.log_posterior)
 
     @property
     def map_run_length(self) -> int:
@@ -93,7 +97,7 @@ class OnlineChangepointDetector:
     ``r'[k + 1] = r[k] p(x_t | k) (1 - H(k))`` and
     ``r'[0] = sum_k r[k] p(x_t | k) H(k)``, then ``r'`` is normalized.
     Adams & MacKay (2007), algorithm 1; the same arithmetic as
-    ``online_changepoint_detection``.
+    ``online_changepoint_detection``, on log probabilities.
     """
 
     def __init__(
@@ -136,14 +140,15 @@ class OnlineChangepointDetector:
             likelihood_model.to(self.device)
         # Before any data the run length is 0 with probability 1 (R[:, 0]).
         self._state = _TorchState(
-            torch.ones(1, device=self.device, dtype=torch.float32)
+            torch.zeros(1, device=self.device, dtype=torch.float32)
         )
 
     def __setstate__(self, state):
         # Versions up to 1.3.1 pickled the recursion as `_posterior` and `_t`.
         if "_posterior" in state:
             state = dict(state, backend="torch")
-            state["_state"] = _TorchState(state.pop("_posterior"), state.pop("_t"))
+            log_posterior = torch.log(state.pop("_posterior"))
+            state["_state"] = _TorchState(log_posterior, state.pop("_t"))
         self.__dict__.update(state)
 
     @property
@@ -226,6 +231,13 @@ class OnlineChangepointDetector:
         -------
         torch.Tensor
             ``run_length_posterior`` after ``x`` (a copy).
+
+        Raises
+        ------
+        ValueError
+            If ``x`` has a wrong shape or is NaN or Inf, or if no run length
+            that the detector keeps has a finite, positive probability after
+            ``x``. The detector is then as it was before the call.
         """
         if self.backend == "rust":
             # The extension checks that the value is finite. A float needs no
@@ -235,37 +247,35 @@ class OnlineChangepointDetector:
         x = self._as_observation(x)
         if not bool(torch.isfinite(x).all()):
             raise ValueError("observation is NaN or Inf; remove or impute it first")
-        r = self._state.posterior
-        n = r.numel()
+        state = self._state
+        n = state.log_posterior.numel()
 
-        pred_probs = torch.exp(self.likelihood_model.pdf(x))
+        # `pdf` advances the likelihood: its counter and, at the first
+        # observation, its origin. A rejection restores these attributes.
+        likelihood_before = dict(vars(self.likelihood_model))
+        pred_log_probs = self.likelihood_model.pdf(x)
         run_lengths = torch.arange(n, device=self.device, dtype=torch.float32)
         # A hazard built with its own `device=` may live elsewhere; follow r.
         # as_tensor also accepts a Python float or a NumPy array.
         H = torch.as_tensor(
             self.hazard_function(run_lengths), dtype=torch.float32, device=self.device
         )
-
-        posterior = torch.zeros(n + 1, device=self.device, dtype=torch.float32)
-        posterior[1:] = r * pred_probs * (1 - H)  # growth
-        posterior[0] = torch.sum(r * pred_probs * H)  # changepoint
-        total = torch.sum(posterior)
-        if total > 0:
-            posterior = posterior / total
-
-        self.likelihood_model.update_theta(x, t=self.t)
-        self._state.t += 1
-
+        keep = None
         if self.max_run_length is not None and n + 1 > self.max_run_length + 1:
             keep = self.max_run_length + 1
-            posterior = posterior[:keep]
-            total = torch.sum(posterior)
-            if total > 0:
-                posterior = posterior / total
-            self.likelihood_model.prune(keep)
+        try:
+            log_posterior = _log_run_length_update(
+                state.log_posterior, pred_log_probs, H, state.t, keep
+            )
+        except ValueError:
+            vars(self.likelihood_model).update(likelihood_before)
+            raise
 
-        self._state.posterior = posterior
-        return posterior.clone()
+        self.likelihood_model.update_theta(x, t=state.t)
+        if keep is not None:
+            self.likelihood_model.prune(keep)
+        self._state = _TorchState(log_posterior, state.t + 1)
+        return self._state.posterior.clone()
 
     def update_many(self, data) -> torch.Tensor:
         """
@@ -293,8 +303,8 @@ class OnlineChangepointDetector:
             If ``data`` has a wrong shape or a value that is NaN or Inf. This
             is checked first, and the detector stays as it was. Also if the
             model rejects one observation: ``Poisson`` a value that is not a
-            count, and ``backend="rust"`` a value after which no run length has
-            a positive probability. The detector then keeps the observations
+            count, and every model a value after which no run length has a
+            positive probability. The detector then keeps the observations
             before that one, and ``t`` counts them.
         """
         data = _validate_data(
