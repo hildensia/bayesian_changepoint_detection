@@ -68,6 +68,8 @@ the code after 1.3.1, with the two backends alternating in new processes:
 | Offline marginals, 1,000 points | 271 ms | 42.1 ms | 6.4 |
 | Offline marginals, 4,000 points | 1.78 s | 0.553 s | 3.2 |
 
+The speedup is the median of the ratios within each round.
+
 - **Detections.** Both backends report the same changepoints in every run.
 - **Precision.** The online and streaming state is float32 on both backends,
   and the offline functions are float64 on both.
@@ -75,15 +77,18 @@ the code after 1.3.1, with the two backends alternating in new processes:
   the 99th percentile on Rust, against 396 µs and 726 µs on Torch.
 - **Memory.** The offline table at 2,000 points peaks at 322 MiB on Rust and
   464 MiB on Torch. The online and streaming peaks are within 6 MiB of each
-  other, except `update_many` (245 MiB against 272 MiB).
-- **Import.** The package still imports PyTorch, so it loads in 3.5 s on both.
+  other, except `update_many` (245 MiB on Rust, 272 MiB on Torch).
+- **Import.** The package still imports PyTorch. It loads in 3.5 s without the
+  extension and 3.6 s with it, and the ranges overlap.
 
 Part of the speedup is less arithmetic, not a faster language. The Rust code
 computes the Student-t constant of each run length once, where Torch computes
-it at every step, and the offline code skips the half of the transition matrix
-that is zero. The profile report estimated what removing the tensor overhead
-alone would give at the same arithmetic: 6 to 7 times for streaming, about 3
-times online at 5,000 points, and 2.7 times for the offline table at 1,000.
+it at every step, and the offline table skips the half of the transition
+matrix that is zero. The profile report put upper bounds on a native core at
+the same arithmetic: 6 to 7 times for streaming, 8 to 9 and about 3 times
+online at 1,000 and 5,000 points, 2.7 times for the offline table at 1,000
+points and about 9 times for its marginals. Only the marginals stay below
+their bound.
 
 The reports for the
 [online detectors](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend.md)
