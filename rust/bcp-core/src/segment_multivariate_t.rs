@@ -95,7 +95,8 @@ impl SegmentMultivariateT {
     ///   observations.
     /// - [`Error::InvalidPrior`] unless `dof > mu.len() - 1` and `kappa > 0`,
     ///   both finite, and `mu` is finite and at a distance from the mean of
-    ///   the data whose square is finite.
+    ///   the data whose square is finite. Also for a `dof` so large that
+    ///   the logarithm of its gamma function overflows.
     /// - [`Error::NotPositiveDefinite`] if `psi` has no Cholesky factor.
     /// - [`Error::EmptyData`] and [`Error::NonFiniteObservation`], whose
     ///   index counts observations.
@@ -192,7 +193,7 @@ impl SegmentMultivariateT {
         };
         let d = dims as f64;
         let fixed = dof * log_diagonal - log_gammas(0.5 * dof) + 0.5 * d * kappa.ln();
-        let by_length = (0..=n)
+        let by_length: Vec<f64> = (0..=n)
             .map(|m| {
                 let m = m as f64;
                 log_gammas(0.5 * (dof + m)) + fixed
@@ -200,6 +201,13 @@ impl SegmentMultivariateT {
                     - 0.5 * m * d * LN_PI
             })
             .collect();
+        // `lgamma` overflows from a `dof` of about 5e305.
+        if by_length.iter().any(|constant| !constant.is_finite()) {
+            return Err(Error::InvalidPrior {
+                name: "dof",
+                value: dof,
+            });
+        }
         Ok(Self {
             dims,
             dof,

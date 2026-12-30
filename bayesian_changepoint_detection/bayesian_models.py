@@ -509,7 +509,7 @@ def offline_changepoint_detection(
       terms of rank one and not a difference of prefix sums, so it cannot
       come out indefinite, and nothing replaces the projection that Torch
       then applies. With a regime at 1e8 next to one at 0, the segment log
-      likelihoods of Rust stay within 9.1e-11 of their value, and those of
+      likelihoods of Rust stay within 4.4e-11 of their value, and those of
       Torch are off by 30 to 51 nats.
     - ``likelihood_model`` is read and not updated: no statistics are cached
       on it.
@@ -788,7 +788,8 @@ def offline_changepoint_marginals(
     of each sum the terms that are ``exp(-50)`` times the sum so far. ``T``
     such terms change a log value by at most ``2e-22 T``, which is below its
     rounding. The log marginals of the two backends differ by at most
-    2.7e-12 on benchmark series of up to 4,000 points.
+    2.7e-12 on benchmark series: ``StudentT`` up to 4,000 points and
+    ``MultivariateT`` on 5 dimensions up to 1,000.
 
     References
     ----------

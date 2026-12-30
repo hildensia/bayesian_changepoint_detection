@@ -253,9 +253,10 @@ The offline functions differ in these ways:
   regime at `1e8` next to one at 0. The Python class then sets the negative
   eigenvalues of the scatter to 0, and falls back to `slogdet` if the
   factorization still fails. The sum of the crate has no negative term, so its
-  factor keeps a positive diagonal and it needs no fallback. On three such
-  series the crate stays within 9.1e-11 of the exact value, relative, and the
-  Python class is off by 30 to 51 nats.
+  factor keeps a positive diagonal and it needs no fallback. On the three
+  such series of `tests/test_offline_large_offsets.py` the crate stays within
+  4.4e-11 of the exact value, relative, and the Python class is off by 30 to
+  51 nats. On the three of the fixtures the crate stays within 9.1e-11.
 - `SegmentMultivariateT::new` rejects `dof` at or below `dims - 1`, a `kappa`
   that is not positive and finite, a `mu` that is not finite and a scale
   matrix whose lower triangle has no Cholesky factor. The Python package

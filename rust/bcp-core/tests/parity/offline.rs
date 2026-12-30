@@ -667,6 +667,7 @@ fn the_multivariate_model_rejects_invalid_input() {
     for (name, dof, kappa, mu) in [
         ("dof", 1.0, 1.0, mu),
         ("dof", f64::INFINITY, 1.0, mu),
+        ("dof", 1e307, 1.0, mu),
         ("kappa", 3.0, 0.0, mu),
         ("kappa", 3.0, f64::NAN, mu),
         ("mu", 3.0, 1.0, [0.0, f64::INFINITY]),
