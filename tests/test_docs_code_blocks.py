@@ -22,7 +22,7 @@ FENCE = re.compile(r"^```python[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
 def python_blocks(path):
-    blocks = [match.group(1) for match in FENCE.finditer(path.read_text())]
+    blocks = [match.group(1) for match in FENCE.finditer(path.read_text(encoding="utf-8"))]
     if RUST_INSTALLED:
         return blocks
     return [source for source in blocks if 'backend="rust"' not in source]
