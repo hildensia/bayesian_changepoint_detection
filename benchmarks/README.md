@@ -223,8 +223,9 @@ The table shows three things:
   the table plus the 2-D `run_log`. The table's averages differ by at most 0.003
   (0.0030 for the tuned F1), with default and with tuned settings.
 - The offline detector, with no tuning, beats default BOCPD on both metrics.
-- The filtered readout reports changes as the data arrive, and it scores below
-  the baseline of no changepoints. Without hindsight, trends and slow drifts
+- The filtered readout reports changes as the data arrive. On whole-series
+  segmentation, it scores below the baseline of no changepoints. Without
+  hindsight, trends and slow drifts
   restart the run length repeatedly. For a finished series, use
   `viterbi_changepoints` or the offline detector.
 

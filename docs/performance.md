@@ -27,7 +27,7 @@ the original NumPy code, and 1.0.0 is the first PyTorch release.
 
 The 1.2.2 column comes from a later run, so compare it with the others only
 roughly. The offline code did not change between 1.2.0 and 1.2.2. The streaming
-row of that column is 144 µs per observation.
+row of that column works out to 144 µs per observation.
 
 ### 1.3.1 against 1.3.0
 

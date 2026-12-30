@@ -40,7 +40,7 @@ cannot use it twice.
 
 ### Read changepoints from `R`
 
-You can read changepoints from `R` in three ways:
+You have three ways to get changepoints:
 
 ```python
 from bayesian_changepoint_detection import viterbi_changepoints
@@ -188,8 +188,8 @@ intermediate tables, which the [API reference](api/detectors.md) describes.
 
 If `probs` is all you need, `offline_changepoint_marginals` returns its log
 directly. It is the same posterior, computed without the tables `P` and
-`log_probs`. It needs about a tenth of the [memory](devices.md#memory), and
-less on a long series. Its
+`log_probs`. It needs about a tenth of the [memory](devices.md#memory). Above
+8,192 points, its memory is proportional to `T`, not to `T²`. Its
 [time](performance.md#offline-probability-at-each-position-only) no longer
 depends on how many changes the data hold.
 
