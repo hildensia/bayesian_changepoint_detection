@@ -268,7 +268,7 @@ The backends differ in these ways:
   one term of rank one per observation, so its matrix stays positive definite.
   On a series with a regime at 1e8 next to one at 0, the segment log
   likelihoods of PyTorch are off by 30 to 51 nats against exact arithmetic, and
-  those of Rust by at most 3.9e-8.
+  those of Rust by at most 5.3e-8, which is 9.1e-11 of their value.
 - For `MultivariateT`, Rust also rejects a `dof0` at or below `dims - 1` and a
   `Psi0` that is not symmetric and positive definite. It takes a `mu0` of one
   value or of `dims` values and a `Psi0` of shape `[dims, dims]`, where PyTorch

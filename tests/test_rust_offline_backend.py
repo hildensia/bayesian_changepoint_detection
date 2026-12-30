@@ -355,17 +355,81 @@ def test_the_legacy_truncation_is_rejected():
         table(torch.zeros(5), PRIORS["const"](5), student_t(), truncate=-20.0)
 
 
-@needs_rust
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
-def test_multivariate_data_for_student_t_and_gradients_are_rejected(run):
-    prior = PRIORS["const"](6)
+def test_multivariate_data_for_student_t_is_rejected(run):
+    # Rejected before the extension is loaded, as the shapes below are.
     with pytest.raises(ValueError, match="StudentT on univariate data"):
-        run(torch.zeros(6, 2), prior, student_t())
+        run(torch.zeros(6, 2), PRIORS["const"](6), student_t())
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+def test_gradients_are_rejected(run):
     for likelihood in (student_t(), multivariate_t()):
         data = torch.zeros(6, dtype=torch.float64, requires_grad=True)
         with pytest.raises(ValueError, match="does not compute gradients"):
-            run(data, prior, likelihood)
+            run(data, PRIORS["const"](6), likelihood)
+
+
+def _psi0(*rows):
+    return torch.tensor(rows, dtype=torch.float64)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+@pytest.mark.parametrize(
+    "prior, message",
+    [
+        ({"Psi0": _psi0([2.0, 0.5], [0.4, 2.0])}, "finite and symmetric Psi0"),
+        # The other dimension is 1e12 times larger. It must not hide this.
+        ({"Psi0": _psi0([1e8, 50.0], [-50.0, 1e-4])}, "finite and symmetric Psi0"),
+        ({"Psi0": _psi0([3.0, float("nan")], [1.0, 3.0])}, "finite and symmetric"),
+        ({"Psi0": _psi0([3.0, float("inf")], [1.0, 3.0])}, "finite and symmetric"),
+        ({"Psi0": torch.eye(3)}, r"Psi0 must have shape \[2, 2\]"),
+        ({"mu0": torch.zeros(3)}, "mu0 must hold 2 values"),
+        ({"mu0": torch.zeros(1, 2)}, "mu0 must hold 2 values"),
+    ],
+    ids=["asymmetric", "scales", "nan", "inf", "psi0-shape", "mu0-length", "mu0-2d"],
+)
+def test_a_multivariate_prior_of_another_shape_is_rejected(prior, message, run):
+    # Torch broadcasts these shapes and reads both halves of Psi0.
+    with pytest.raises(ValueError, match=message):
+        run(torch.zeros(5, 2), PRIORS["const"](5), multivariate_t(**prior))
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+def test_observations_without_a_value_are_rejected(run):
+    with pytest.raises(ValueError, match="at least one value per observation"):
+        run(torch.zeros(5, 0), PRIORS["const"](5), multivariate_t())
+
+
+@pytest.mark.behavior
+def test_the_prior_is_read_as_the_tuple_of_the_extension():
+    # Runs without the extension: what it would receive.
+    cpu = torch.device("cpu")
+    read = _rust_backend.parse_offline_model(student_t(mu0=2), cpu)
+    assert read(torch.zeros(4, 1)) == ("student_t", 1.0, 1.0, 1.0, 2.0)
+    read = _rust_backend.parse_offline_model(multivariate_t(), cpu)
+    assert read(torch.zeros(4, 2)) == (
+        "multivariate_t",
+        3.0,
+        1.0,
+        [0.0, 0.0],
+        [3.0, 0.0, 0.0, 3.0],
+    )
+    assert read(torch.zeros(4)) == ("multivariate_t", 2.0, 1.0, [0.0], [2.0])
+    read = _rust_backend.parse_offline_model(
+        multivariate_t(dof0=4.5, kappa0=2, mu0=torch.tensor(0.5), Psi0=ODD_PSI0), cpu
+    )
+    assert read(torch.zeros(4, 3)) == (
+        "multivariate_t",
+        4.5,
+        2.0,
+        [0.5, 0.5, 0.5],
+        ODD_PSI0.flatten().tolist(),
+    )
 
 
 @pytest.mark.behavior
@@ -373,8 +437,9 @@ def test_multivariate_data_for_student_t_and_gradients_are_rejected(run):
 def test_a_missing_extension_says_how_to_build_it(run, monkeypatch):
     # None makes the import system raise ModuleNotFoundError for this name.
     monkeypatch.setitem(sys.modules, "bayesian_changepoint_rust", None)
-    with pytest.raises(ImportError, match=r"pip install \./rust/bcp-py"):
-        run(torch.zeros(5), PRIORS["const"](5), student_t())
+    for likelihood in (student_t(), multivariate_t()):
+        with pytest.raises(ImportError, match=r"pip install \./rust/bcp-py"):
+            run(torch.zeros(5), PRIORS["const"](5), likelihood)
     # The default backend does not need it.
     offline_changepoint_marginals(torch.zeros(5), PRIORS["const"](5), student_t())
 
@@ -395,7 +460,6 @@ def test_a_prior_that_is_no_distribution_is_rejected(prior, run):
 
 
 INDEFINITE = torch.tensor([[1.0, 2.0], [2.0, 1.0]], dtype=torch.float64)
-ASYMMETRIC = torch.tensor([[2.0, 0.5], [0.4, 2.0]], dtype=torch.float64)
 
 
 @needs_rust
@@ -409,9 +473,6 @@ ASYMMETRIC = torch.tensor([[2.0, 0.5], [0.4, 2.0]], dtype=torch.float64)
         ({"kappa0": 0.0}, "prior parameter kappa is out of range"),
         ({"mu0": torch.tensor([0.0, float("nan")])}, "prior parameter mu is out"),
         ({"Psi0": INDEFINITE}, "prior parameter psi is not positive definite"),
-        ({"Psi0": ASYMMETRIC}, "needs a symmetric Psi0"),
-        ({"Psi0": torch.eye(3)}, r"Psi0 must have shape \[2, 2\]"),
-        ({"mu0": torch.zeros(3)}, "mu0 must hold 2 values"),
     ],
     ids=lambda value: value if isinstance(value, str) else "",
 )

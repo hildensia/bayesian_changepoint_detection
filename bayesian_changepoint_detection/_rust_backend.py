@@ -75,6 +75,11 @@ def _offline_multivariate_t(
 ) -> tuple:
     rows = data.reshape(len(data), -1).to(torch.float64)
     dims = rows.shape[1]
+    if dims == 0:
+        raise ValueError(
+            f"data must hold at least one value per observation, got shape "
+            f"{list(data.shape)}"
+        )
     # The defaults depend on the number of dimensions, and the class
     # resolves them.
     dof0, mu0, psi0 = model._resolved_params(rows)
@@ -90,9 +95,13 @@ def _offline_multivariate_t(
             f"Psi0 must have shape [{dims}, {dims}] for data of shape "
             f"{list(data.shape)}, got {list(psi0.shape)}"
         )
-    # The extension reads the lower triangle, and Torch reads both.
-    if bool(((psi0 - psi0.T).abs() > _SYMMETRY * psi0.abs().max()).any()):
-        raise ValueError('backend="rust" needs a symmetric Psi0')
+    # The extension reads the lower triangle, and Torch reads both. The
+    # tolerance of an entry is relative to its two diagonal entries, so it
+    # does not depend on the units of the other dimensions.
+    diagonal = psi0.diagonal().abs()
+    tolerance = _SYMMETRY * torch.sqrt(torch.outer(diagonal, diagonal))
+    if not bool(((psi0 - psi0.T).abs() <= tolerance).all()):
+        raise ValueError('backend="rust" needs a finite and symmetric Psi0')
     return (
         "multivariate_t",
         float(dof0),
@@ -102,9 +111,9 @@ def _offline_multivariate_t(
     )
 
 
-# The largest difference between Psi0 and its transpose, relative to its
-# largest entry, that passes for rounding. A product computed in float32 is
-# symmetric to about 1e-7.
+# The largest difference between two mirrored entries of Psi0 that passes
+# for rounding, relative to the geometric mean of their two diagonal
+# entries. A product computed in float32 is symmetric to about 1e-7.
 _SYMMETRY = 1e-6
 
 # The offline likelihoods of the extension, each with the function that
@@ -271,8 +280,8 @@ def offline_changepoint_detection(
     float64. ``likelihood`` is what the function of ``parse_offline_model``
     returns for ``data``.
     """
-    extension = _load_extension()
     series = _offline_rows(data)
+    extension = _load_extension()
     n = len(series)
     # Torch allocates the tables, so a series too long for them raises the
     # same error on both backends. The extension writes every entry, and
@@ -290,8 +299,9 @@ def offline_changepoint_marginals(
     data: torch.Tensor, log_prior: torch.Tensor, likelihood: tuple
 ) -> torch.Tensor:
     """The log marginals, as the Torch function returns them."""
+    series = _offline_rows(data)
     marginals = _load_extension().offline_changepoint_marginals(
-        _offline_rows(data), log_prior.numpy(), likelihood
+        series, log_prior.numpy(), likelihood
     )
     return torch.from_numpy(marginals)
 

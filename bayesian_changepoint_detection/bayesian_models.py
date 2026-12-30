@@ -509,7 +509,7 @@ def offline_changepoint_detection(
       terms of rank one and not a difference of prefix sums, so it cannot
       come out indefinite, and nothing replaces the projection that Torch
       then applies. With a regime at 1e8 next to one at 0, the segment log
-      likelihoods of Rust stay within 4.4e-11 of their value, and those of
+      likelihoods of Rust stay within 9.1e-11 of their value, and those of
       Torch are off by 30 to 51 nats.
     - ``likelihood_model`` is read and not updated: no statistics are cached
       on it.
