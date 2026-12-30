@@ -85,13 +85,16 @@ def _log_run_length_update(
     Raises
     ------
     ValueError
-        If the sum of the kept ``P'`` is zero, infinite or NaN. A hazard
-        outside ``[0, 1]`` makes it NaN.
+        If the sum of the kept ``P'`` is zero, infinite or NaN. The range
+        of ``H`` is not checked: a value outside ``[0, 1]`` raises only
+        where it makes a kept entry NaN.
     """
     # A log density of -5000 is a float32 with steps of 5e-4, which adding
     # log P(r) to it would round to. Only differences of log densities
-    # matter, and the differences to the largest are small numbers.
-    joint = log_posterior + (pred_log_probs - pred_log_probs.max())
+    # matter, and the differences to the largest are small numbers. The
+    # state keeps its dtype if a likelihood returns another one.
+    relative = pred_log_probs - pred_log_probs.max()
+    joint = log_posterior + relative.to(log_posterior.dtype)
     # Each sum is taken on its terms divided by the largest, which is
     # logsumexp written out: on vectors this short, torch.logsumexp costs
     # more than the rest of the step. The hazard is inside the terms, so
@@ -903,8 +906,8 @@ def online_changepoint_detection(
         to the mean overflows float32 (with ``StudentT`` and ``beta=0.1``,
         a distance of about 1e19), and so does a prior that is no
         distribution. Up to 1.3.1 the posterior was zeros or NaN from that
-        column on. A hazard that returns a value outside ``[0, 1]`` raises
-        the same error.
+        column on. A hazard value outside ``[0, 1]`` is not checked for,
+        and raises the same error where it makes a probability NaN.
 
     Examples
     --------

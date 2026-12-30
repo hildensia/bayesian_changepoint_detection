@@ -86,8 +86,9 @@ All notable changes to this project are documented here. The format follows
   It happens when the squared distance of an observation to the mean
   overflows float32 under every run length, with a prior that is no
   distribution, and with `lam=inf` once the stream is longer than
-  `max_run_length`. A hazard that returns a value outside `[0, 1]` raises
-  the same error. The streaming detector stays as it was before the call.
+  `max_run_length`. The streaming detector stays as it was before the call.
+  A detector that 1.3.1 pickled after such a column holds zeros and raises
+  at every update: create a new one.
 
 ## [1.3.1] — 2026-12-20
 

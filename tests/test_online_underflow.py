@@ -363,6 +363,33 @@ def test_streaming_posterior_matches_float64_log_recursion(name, max_run_length)
         assert detector.map_run_length == column.argmax(), t
 
 
+class Float64Likelihood(online_likelihoods.BaseLikelihood):
+    """A user likelihood whose log densities are float64."""
+
+    def __init__(self):
+        super().__init__(device="cpu")
+        self.n = 1
+
+    def pdf(self, data):
+        return -0.5 * float(data) ** 2 * torch.ones(self.n, dtype=torch.float64)
+
+    def update_theta(self, data, **kwargs):
+        self.n += 1
+
+
+@pytest.mark.behavior
+def test_the_posterior_is_float32_whatever_the_likelihood_returns():
+    hazard = partial(constant_hazard, 100, **CPU)
+    detector = OnlineChangepointDetector(hazard, Float64Likelihood(), device="cpu")
+    for x in [0.1, -0.3]:
+        assert detector.update(x).dtype == torch.float32
+    assert detector.run_length_posterior.dtype == torch.float32
+    R, _ = online_changepoint_detection(
+        torch.tensor([0.1, -0.3]), hazard, Float64Likelihood(), device="cpu"
+    )
+    assert R.dtype == torch.float32
+
+
 def no_finite_density():
     """Three ordinary observations, then one whose squared distance to the
     mean overflows float32 under every run length."""
