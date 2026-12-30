@@ -293,7 +293,8 @@ def test_a_missing_extension_says_how_to_build_it(run, monkeypatch):
     ids=str,
 )
 def test_a_prior_that_is_no_distribution_is_rejected(prior, run):
-    # Torch does not check the parameters and returns NaN.
+    # Torch does not check the parameters: it raises a math domain error or
+    # returns NaN, inf or -inf.
     with pytest.raises(ValueError, match="prior parameter"):
         run(torch.zeros(5), PRIORS["const"](5), student_t(**prior))
 
@@ -314,7 +315,7 @@ def test_a_length_prior_that_is_no_number_is_rejected(run):
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
 def test_a_scatter_beyond_float64_is_rejected(run):
-    # Torch returns NaN for this series.
+    # Torch returns NaN in Q and -inf marginals for this series.
     data = torch.tensor([1e200, -1e200, 0.0], dtype=torch.float64)
     with pytest.raises(ValueError, match="overflow float64"):
         run(data, PRIORS["const"](3), student_t())

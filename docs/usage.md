@@ -244,7 +244,9 @@ The backends differ in these ways:
 - Rust rejects a likelihood prior with `alpha0`, `beta0`, or `kappa0` that is not
   positive and finite, or with a `mu0` that is not finite. It also rejects a
   prior function that returns NaN, and a series whose squared distances to its
-  mean overflow float64. PyTorch returns NaN in these cases.
+  mean overflow float64. PyTorch does not check these inputs. Depending on the
+  input it raises `ValueError: math domain error` or returns NaN, `inf`, or
+  `-inf`, which reads as a probability of 0.
 - Rust raises `MemoryError` when its transition matrix of `4 n^2` bytes does not
   fit, where Torch raises `RuntimeError` for a table that does not fit.
 - Rust raises `ValueError` for a finite `truncate` and for data that require a

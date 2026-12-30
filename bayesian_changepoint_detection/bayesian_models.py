@@ -419,11 +419,12 @@ def offline_changepoint_detection(
     - Every length takes the row products, where Torch takes them from 400
       observations.
     - ``prior_function`` is called once per length, as in Torch. A value that
-      is NaN raises ``ValueError``. Torch returns NaN.
+      is NaN raises ``ValueError``.
     - A likelihood prior with ``alpha0``, ``beta0`` or ``kappa0`` that is not
       positive and finite, or with ``mu0`` not finite, raises ``ValueError``.
       So does a series whose squared distances to its mean overflow float64.
-      Torch returns NaN in both cases.
+      Torch checks none of these inputs: depending on the input it raises
+      a math domain error or returns NaN, ``inf`` or ``-inf``.
     - ``likelihood_model`` is read and not updated: no statistics are cached
       on it.
     - A finite ``truncate``, data that require a gradient, multivariate

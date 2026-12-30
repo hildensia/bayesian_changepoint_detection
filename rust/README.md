@@ -193,7 +193,8 @@ The offline functions differ in these ways:
   `20 n^2` bytes against `48 n^2` in Torch.
 - `SegmentStudentT::new` rejects an invalid prior, and a series whose squared
   distances to its mean overflow `f64`. `LengthPrior::from_log_mass` rejects
-  NaN. The Python functions return NaN in these cases.
+  NaN. Torch does not check these inputs: depending on the input it raises a
+  math domain error or returns NaN, `inf` or `-inf`.
 
 ## Run the checks
 
