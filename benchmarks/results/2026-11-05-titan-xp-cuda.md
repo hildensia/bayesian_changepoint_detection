@@ -7,17 +7,18 @@ Measured on 2026-11-05 ([issue #43](https://github.com/hildensia/bayesian_change
 - **CPU:** Intel i7-8700, 6 cores, 12 threads.
 - **Software:** Linux, Python 3.14, PyTorch 2.14.1+cu126 (CUDA 12.6), the
   library at commit `cd35b3b` (1.2.1 plus a CI-only change).
-- **Protocol:** `benchmarks/_worker.py` as described in
-  `benchmarks/README.md`: a fresh process per case, one warm-up call, up to
-  five timed calls, the GPU synchronized before the clock is read, and the
-  median reported. The likelihood is `StudentT` in one dimension (d = 1)
-  and `MultivariateT` in five (d = 5), for both detectors. The CPU ran
-  each case with 1 and with 12 threads. The
-  detected changepoints (F1) were identical on every device at every size.
+- **Protocol:** `benchmarks/_worker.py`, as
+  [`benchmarks/README.md`](../README.md#protocol) describes. Each case is a
+  new process with one warm-up call and up to five timed calls. The GPU is
+  synchronized before the clock is read, and the median is reported.
+- **Model:** `StudentT` in one dimension (d = 1) and `MultivariateT` in five
+  (d = 5), for both detectors.
+- **Threads:** The CPU ran each case with 1 and with 12 threads.
 
-Times are in seconds. "CPU" is the faster of the 1-thread and 12-thread
-runs, and the last column divides it by the CUDA time; **bold** marks a
-CUDA win.
+The detected changepoints (F1) were identical on every device at every size.
+
+Times are in seconds. "CPU" is the faster of the 1-thread and 12-thread runs.
+The last column divides it by the CUDA time, and **bold** marks a CUDA win.
 
 ## Offline (`offline_changepoint_detection`)
 
@@ -31,8 +32,9 @@ CUDA win.
 | 10 000 | 86.9 | 8.04 | **10.8x** | 86.9 | 14.3 | **6.1x** |
 
 On CUDA, one call at d = 1 took 14.4 s at 15 000 points and 15.2 s at
-16 000; 17 000 points ran out of GPU memory (see [Memory](../../docs/devices.md#memory)). The CPU
-was not run beyond 10 000 points.
+16 000. At 17 000 points it ran out of GPU memory, as
+[Memory](../../docs/devices.md#memory) explains. The CPU was not run beyond
+10 000 points.
 
 ## Online (`online_changepoint_detection`)
 
@@ -47,9 +49,10 @@ was not run beyond 10 000 points.
 | 20 000 | 32.1 | 19.4 | **1.7x** | 113 | 26.8 | **4.2x** |
 
 The d = 5 CUDA column was measured with the broadcast multiply that
-replaced `torch.bmm` in online `MultivariateT` (#116). Before that change
+replaced `torch.bmm` in online `MultivariateT` (#116). Before that change,
 torch 2.14 sent the product to a Triton kernel, which needs a C compiler
-and was a little slower: 29.4 s at 20 000 points, 3.8x faster than the CPU.
+and was a little slower. It took 29.4 s at 20 000 points, 3.8x faster than the
+CPU.
 
 ## Streaming (`OnlineChangepointDetector`, d = 1, `max_run_length=1000`)
 
@@ -61,7 +64,6 @@ and was a little slower: 29.4 s at 20 000 points, 3.8x faster than the CPU.
 
 ## Threads
 
-On the CPU, 12 threads made the online and streaming
-detectors *slower* than 1 thread at nearly every size, but cut offline time
-by about half or more from 5 000 points. For online runs on the CPU, try
-`torch.set_num_threads(1)`.
+On the CPU, 12 threads made the online and streaming detectors slower than
+1 thread at nearly every size. They cut offline time by about half or more from
+5 000 points. For online runs on the CPU, try `torch.set_num_threads(1)`.

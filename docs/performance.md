@@ -1,6 +1,14 @@
 # Performance
 
+This page has timings across versions and accuracy on annotated real series.
+[Devices](devices.md) covers GPUs and memory.
+
 ## Speed
+
+The time of both detectors grows with the square of the series length. With
+`max_run_length`, the streaming detector takes constant time per observation.
+
+### Across versions
 
 Median times on an Apple M1 CPU with 4 threads and PyTorch 2.14. Version 0.4 is
 the original NumPy code, and 1.0.0 is the first PyTorch release.
@@ -18,18 +26,17 @@ the original NumPy code, and 1.0.0 is the first PyTorch release.
 (a) This version also misses changes or reports wrong ones on this series.
 
 The 1.2.2 column comes from a later run, so compare it with the others only
-roughly. The offline code did not change between 1.2.0 and 1.2.2.
+roughly. The offline code did not change between 1.2.0 and 1.2.2. The streaming
+row of that column is 144 µs per observation.
 
-Version 1.3.0 has no column: the Apple M1 was not available for the release.
-It adds `offline_changepoint_marginals` (next section) and changes nothing that
-affects the timings in this table. The same suite run on the 1.3.0 code on
-another machine (Intel i5-5257U, 2 threads) is in the results folder as
-`2026-12-18-intel-i5-5257u-cpu.json`; its times are not comparable with this
-table's.
+### 1.3.1 against 1.3.0
 
-Version 1.3.1 has no column either. It changes the offline table from 400
-points on, so `2026-12-20-intel-i5-5257u-cpu.json` times 1.3.1 and 1.3.0 in
-one run on that Intel machine:
+Versions 1.3.0 and 1.3.1 have no column above. The Apple M1 was not available
+for the 1.3.0 release. That version adds `offline_changepoint_marginals`, which
+the next section times, and changes nothing that affects the timings above.
+
+Version 1.3.1 changes the offline table from 400 points on. One run on an Intel
+i5-5257U with 2 threads times both versions:
 
 | Workload | 1.3.1 | 1.3.0 |
 |---|---|---|
@@ -37,14 +44,14 @@ one run on that Intel machine:
 | Offline `StudentT`, 2,000 points | 1.6 s | 8.1 s |
 | Offline `MultivariateT`, 5-D, 1,000 points | 1.9 s | 2.6 s |
 
-Detections are the same in both. The online and streaming code did not
-change, so the differences between the two versions in their times, up to
-1.8 times, are noise from that one run.
+Detections are the same in both. The online and streaming code did not change.
+The two versions differ there by up to 1.8 times, which is noise from that one
+run.
 
-A newer run of 1.3.1 on that machine, with 1 and 2 threads, is in the results
-folder as `2026-12-29-intel-i5-5257u-cpu-1-thread.json` and
-`2026-12-29-intel-i5-5257u-cpu-default-threads.json`. The report
-`2026-12-29-intel-i5-5257u-profile.md` says what limits each detector.
+The [benchmark README](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/README.md#results)
+lists the other runs on that Intel machine. The
+[profile report](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-profile.md)
+says what limits each detector.
 
 ### Offline, probability at each position only
 
@@ -61,12 +68,9 @@ PyTorch 2.15, `StudentT` and `const_prior(p=1 / (T + 1))`:
 | Real series of 23,770 points | not run (26 GB) | 97 s, 10 MB |
 
 The real series are round-trip times, the minimum per 15 minutes, standardized.
-The two functions agree to 1.4e-11 on them. The table's time depends on the
-data, because the number of rows of `Pcp` does. The marginals' time does not.
-
-The time of both detectors grows with the square of the series length. With
-`max_run_length`, the streaming detector takes constant time per observation,
-144 µs here. [Devices](devices.md) covers GPUs and memory.
+The two functions agree to 1.4e-11 on them. The time of
+`offline_changepoint_detection` depends on the data, because the number of rows
+of `Pcp` does. The time of `offline_changepoint_marginals` does not.
 
 ## Accuracy on real series
 
@@ -82,9 +86,10 @@ default settings.
 | This library, online, `get_map_changepoints` | 0.571 | 0.566 |
 | This library, offline | **0.739** | **0.664** |
 
-`offline_changepoint_marginals` gives the offline row exactly: on each of the 31
-series the offline detector runs on, it reports the same changepoints, with
-probabilities within 3.2e-12 of the table's. The benchmark scores both.
+`offline_changepoint_marginals` gives the offline row exactly. On each of the 31
+series that the offline detector runs on, it reports the same changepoints, with
+probabilities within 3.2e-12 of those of `offline_changepoint_detection`. The
+benchmark scores both.
 
 For a finished series, use the offline detector. `get_map_changepoints` reports
 changes as the data arrive. Without hindsight, it scores below reporting no
