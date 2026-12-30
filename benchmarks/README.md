@@ -118,7 +118,7 @@ the same Intel machine. `2026-12-29-intel-i5-5257u-cpu-1-thread.json` and
 `2026-12-29-intel-i5-5257u-cpu-default-threads.json` are the 1.3.1 baseline for
 the Rust backend, and `2026-12-29-intel-i5-5257u-profile.md` says what limits
 each workload in them. `2026-12-29-intel-i5-5257u-rust-backend.md` and
-`2026-12-29-intel-i5-5257u-rust-offline.md` compare the two backends, online
+`2026-12-29-intel-i5-5257u-rust-backend-offline.md` compare the two backends, online
 and offline, with `rust_backend.py`. The
 CUDA table in [`docs/devices.md`](../docs/devices.md) comes
 from `2026-11-05-titan-xp-cuda.md`.

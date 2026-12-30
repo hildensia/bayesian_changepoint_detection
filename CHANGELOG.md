@@ -25,7 +25,7 @@ All notable changes to this project are documented here. The format follows
   differ by at most 2.6e-11 on a benchmark series of 2,000 points. Default
   results do not change. "On the Rust backend" in `docs/usage.md` lists the
   differences, and
-  `benchmarks/results/2026-12-29-intel-i5-5257u-rust-offline.md` has the
+  `benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md` has the
   timings.
 - `bcp-core` gains the offline recursions: `offline_changepoint_detection`,
   `offline_changepoint_marginals`, the trait `SegmentLikelihood` with
