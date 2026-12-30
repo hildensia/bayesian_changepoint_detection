@@ -258,7 +258,9 @@ Every pull request runs these jobs of `.github/workflows/ci.yml`.
 
 `pytest -k rust` selects the modules `tests/test_rust_*.py` and the `rust` case
 of every test that takes the `backend` fixture. The Torch-only tests run on
-Linux x86-64 only.
+Linux x86-64 only. On Windows the job leaves out
+`tests/test_benchmark_performance.py`, because the benchmark scripts import
+`resource`, a module that Windows does not have.
 
 `rust-wheels` uploads one wheel per platform as the workflow artifact
 `rust-wheel-<platform>`. No job publishes a wheel. The Linux wheels are built

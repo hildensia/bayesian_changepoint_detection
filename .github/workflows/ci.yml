@@ -297,7 +297,10 @@ jobs:
           - platform: windows-x86_64
             runner: windows-latest
             python-version: "3.13"
-            select: "-k rust"
+            # The benchmark scripts read the peak memory from `resource`,
+            # which Windows does not have, so their test module cannot be
+            # imported there. It has no test of the extension.
+            select: "-k rust --ignore=tests/test_benchmark_performance.py"
     defaults:
       run:
         shell: bash
