@@ -189,9 +189,10 @@ intermediate tables, which the [API reference](api/detectors.md) describes.
 
 If `probs` is all you need, `offline_changepoint_marginals` returns its log
 directly. It is the same posterior, computed without the tables `P` and
-`log_probs`: it needs about a tenth of the memory (and an amount proportional to `T`,
-not `T²`, above 8,192 points), and the time no longer
-depends on how many changes the data hold (see [Performance](performance.md)).
+`log_probs`. It needs about a tenth of the [memory](devices.md#memory). Above
+8,192 points, its memory is proportional to `T`, not to `T²`. Its
+[time](performance.md#offline-probability-at-each-position-only) no longer
+depends on how many changes the data hold.
 
 ```python
 from bayesian_changepoint_detection import offline_changepoint_marginals

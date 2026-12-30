@@ -69,11 +69,12 @@ NVIDIA TITAN Xp against a six-core Intel i7-8700, PyTorch 2.14:
 | Online, 5 dimensions | 2,000 to 5,000 points | 4.2x faster at 20,000 |
 | Streaming, `max_run_length=1000` | never | 2.6x slower at 50,000 |
 
-The GPU and the CPU both date from 2017. A newer GPU would probably win at shorter lengths,
-but we have not measured one. If you have timings from other hardware, open an
-issue with the GPU, the PyTorch version, the series length, and the dimension. The
-[full tables](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-11-05-titan-xp-cuda.md)
+The [full tables](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-11-05-titan-xp-cuda.md)
 have every size and the protocol.
+
+The GPU and the CPU both date from 2017. A newer GPU would probably win at
+shorter lengths, but we have not measured one. If you have timings from other hardware, open an issue with the GPU, the
+PyTorch version, the series length, and the dimension.
 
 On that CPU, the online detector was faster with one thread than with twelve at
 nearly every size. Try `torch.set_num_threads(1)`.

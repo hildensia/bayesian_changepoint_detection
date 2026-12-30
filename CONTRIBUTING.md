@@ -123,33 +123,35 @@ PyPI credentials, and review settings need the repository owner.
 
 ## Releasing
 
-1. `version` in `pyproject.toml` is the only place the version lives;
-   `bayesian_changepoint_detection.__version__` reads it from the installed
-   package metadata. Bump it there.
+1. Bump `version` in `pyproject.toml`, the only place the version lives.
 2. Move the `[Unreleased]` section of `CHANGELOG.md` under a new
    `[X.Y.Z] — YYYY-MM-DD` heading.
-3. Update `version` and `date-released` in `CITATION.cff` and the version in
-   the README's BibTeX entry. Re-measure the speed table in
-   `docs/performance.md` (`benchmarks/performance.py --versions current`, see
-   `benchmarks/README.md`). Open a PR with these changes and merge it.
-4. Optionally rehearse: run the `CD` workflow manually
-   (`gh workflow run cd.yml -f target=testpypi`) to build and upload to
-   TestPyPI, and install the result in a clean environment.
-5. Tag and create the GitHub release **on the upstream repository**, not on a
-   fork: the workflow file is in every clone, but the PyPI publisher is bound
-   to `hildensia/bayesian_changepoint_detection`:
-   `git tag vX.Y.Z && git push <upstream-remote> vX.Y.Z`, then
-   `gh release create vX.Y.Z --repo hildensia/bayesian_changepoint_detection --generate-notes`.
-6. The `CD` workflow builds the sdist and wheel, runs `twine check --strict`,
-   refuses to continue if the version in `pyproject.toml` does not match the
-   tag, uploads to PyPI with Trusted Publishing (OpenID Connect, no stored
-   token or password), and attaches both files to the GitHub release. The
-   distribution is `bayesian-changepoint`; its PyPI publisher is configured
-   for this repository and the `cd.yml` workflow with the environment left
-   blank. The upload job runs in the `pypi` GitHub environment (`testpypi` for
-   rehearsals) so that the upload shows up under "Deployments" on the
-   repository page. A new distribution name needs a matching publisher on PyPI
-   before the first upload.
+3. Update `version` and `date-released` in `CITATION.cff`, and the version in
+   the BibTeX entry of the README.
+4. Measure the speed table in `docs/performance.md` again with
+   `benchmarks/performance.py --versions current`, as `benchmarks/README.md`
+   describes.
+5. Open a PR with these changes and merge it.
+6. To rehearse, which is optional, run `gh workflow run cd.yml -f target=testpypi`
+   and install the result from TestPyPI in a clean environment.
+7. Tag and create the GitHub release on the upstream repository, not on a fork.
+   The PyPI publisher is bound to `hildensia/bayesian_changepoint_detection`.
+
+    ```bash
+    git tag vX.Y.Z && git push <upstream-remote> vX.Y.Z
+    gh release create vX.Y.Z --repo hildensia/bayesian_changepoint_detection --generate-notes
+    ```
+
+The release starts the `CD` workflow. It builds the sdist and the wheel, runs
+`twine check --strict`, and stops if the version in `pyproject.toml` does not
+match the tag. Then it uploads to PyPI with Trusted Publishing, which needs no
+stored token, and attaches both files to the GitHub release.
+
+The PyPI publisher of `bayesian-changepoint` is configured for this repository
+and the `cd.yml` workflow, with the environment left blank. The upload job runs
+in the `pypi` GitHub environment, or `testpypi` for rehearsals, so that the
+upload shows up under "Deployments" on the repository page. A new distribution
+name needs a matching publisher on PyPI before the first upload.
 
 ## Reporting issues
 
