@@ -197,6 +197,12 @@ jobs:
             runner: ubuntu-24.04-arm
           - platform: macos-arm64
             runner: macos-latest
+          - platform: probe-macos-15
+            runner: macos-15
+          - platform: probe-macos-14
+            runner: macos-14
+          - platform: probe-macos-26
+            runner: macos-26
           - platform: windows-x86_64
             runner: windows-latest
     defaults:
