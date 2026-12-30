@@ -177,7 +177,7 @@ def test_get_map_changepoints_threshold_is_deprecated():
 
 
 @pytest.mark.behavior
-def test_multivariate():
+def test_multivariate(backend):
     """Ten-dimensional mean shifts at t=50, 100, 150 (from the original suite)."""
     np.random.seed(seed=34)
     dataset = np.vstack(
@@ -193,6 +193,7 @@ def test_multivariate():
         partial(constant_hazard, 50, device="cpu"),
         MultivariateT(dims=10, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     found = get_map_changepoints(R, min_separation=10).tolist()
     assert len(found) == 3
@@ -245,6 +246,7 @@ def test_input_validation(backend):
             hazard,
             MultivariateT(dims=2, device="cpu"),
             device="cpu",
+            backend=backend,
         )
 
 

@@ -270,10 +270,10 @@ UNSUPPORTED = {
         None,
         "constant_hazard, lam",
     ),
-    "multivariate": (
+    "normal-known-variance": (
         None,
-        lambda: online_likelihoods.MultivariateT(dims=1, device="cpu"),
-        "online_likelihoods.StudentT",
+        lambda: online_likelihoods.NormalKnownVariance(device="cpu"),
+        "online_likelihoods.StudentT and online_likelihoods.MultivariateT",
     ),
     "poisson": (
         None,
@@ -588,7 +588,9 @@ def test_the_extension_rejects_a_matrix_it_would_transpose():
     native = _rust_backend._load_extension()
     out = np.zeros((4, 4), dtype=np.float32, order="F")
     with pytest.raises(ValueError, match="C-contiguous"):
-        native.online_changepoint_detection(np.zeros(3), out, 50, 0.1, 0.1, 1, 0)
+        native.online_changepoint_detection(
+            np.zeros((3, 1)), out, 50, ("student_t", 0.1, 0.1, 1, 0)
+        )
 
 
 @needs_rust

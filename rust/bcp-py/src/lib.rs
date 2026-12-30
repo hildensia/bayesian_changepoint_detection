@@ -4,8 +4,10 @@
 //!
 //! The state of the online detector is `f32`, as in the Torch backend, and
 //! the offline recursions are `f64`. Series and results cross the boundary
-//! as NumPy arrays. A contiguous float64 series is read in place, and any
-//! other layout is copied once. The Python package validates the input, so
+//! as NumPy arrays. A C-contiguous float64 series is read in place, and any
+//! other layout is copied once. The online functions take a series of shape
+//! `(n, dims)`, one observation per row, and the likelihood as a tuple of
+//! its name and its prior parameters (see [`Model`]). The Python package validates the input, so
 //! the checks here only keep a direct caller from undefined results.
 //!
 //! The native loops release the GIL. The online ones take it back every
@@ -17,14 +19,106 @@
 
 use std::borrow::Cow;
 
-use bcp_core::{ConstantHazard, Error, LengthPrior, ProductSettings, SegmentStudentT, StudentT};
+use bcp_core::{
+    ConstantHazard, Error, LengthPrior, Likelihood, MultivariateT, ProductSettings, Rejection,
+    SegmentStudentT, StudentT,
+};
 use numpy::{
-    PyArray1, PyReadonlyArray1, PyReadwriteArray1, PyReadwriteArray2, PyUntypedArrayMethods,
+    PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyReadwriteArray1, PyReadwriteArray2,
+    PyUntypedArrayMethods,
 };
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 
-type Detector = bcp_core::OnlineDetector<f32, ConstantHazard, StudentT<f32>>;
+type Detector = bcp_core::OnlineDetector<f32, ConstantHazard, Model>;
+
+/// The online likelihoods of the extension. An observation is a row of
+/// [`dims`](Model::dims) values, also for a univariate model.
+///
+/// Python names one as a tuple: `("student_t", alpha, beta, kappa, mu)` or
+/// `("multivariate_t", dof, kappa, mu, scale_inv)`, where `mu` holds `dims`
+/// floats and `scale_inv` the `dims * dims` entries of the inverse scale
+/// matrix by rows.
+enum Model {
+    StudentT(StudentT<f32>),
+    MultivariateT(MultivariateT<f32>),
+}
+
+impl Model {
+    fn parse(likelihood: &Bound<'_, PyTuple>) -> PyResult<Self> {
+        let name: String = likelihood.get_item(0)?.extract()?;
+        let parameters = likelihood.get_slice(1, likelihood.len());
+        match name.as_str() {
+            "student_t" => {
+                let (alpha, beta, kappa, mu) = parameters.extract()?;
+                StudentT::new(alpha, beta, kappa, mu).map(Self::StudentT)
+            }
+            "multivariate_t" => {
+                let (dof, kappa, mu, scale_inv): (f64, f64, Vec<f64>, Vec<f64>) =
+                    parameters.extract()?;
+                MultivariateT::new(dof, kappa, &mu, &scale_inv).map(Self::MultivariateT)
+            }
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown likelihood {name:?}"
+                )))
+            }
+        }
+        .map_err(value_error)
+    }
+
+    /// The number of values of one observation.
+    fn dims(&self) -> usize {
+        match self {
+            Self::StudentT(_) => 1,
+            Self::MultivariateT(model) => model.dims(),
+        }
+    }
+}
+
+impl Likelihood<f32> for Model {
+    type Observation = [f64];
+
+    fn check(&self, x: &[f64]) -> Result<(), Rejection> {
+        match (self, x) {
+            (Self::StudentT(model), [x]) => model.check(x),
+            (Self::StudentT(_), _) => Err(Rejection::Dimension {
+                expected: 1,
+                got: x.len(),
+            }),
+            (Self::MultivariateT(model), _) => model.check(x),
+        }
+    }
+
+    fn reserve(&mut self, run_lengths: usize) -> Result<(), Error> {
+        match self {
+            Self::StudentT(model) => model.reserve(run_lengths),
+            Self::MultivariateT(model) => model.reserve(run_lengths),
+        }
+    }
+
+    fn run_lengths(&self) -> usize {
+        match self {
+            Self::StudentT(model) => model.run_lengths(),
+            Self::MultivariateT(model) => model.run_lengths(),
+        }
+    }
+
+    fn log_predictive(&self, x: &[f64], out: &mut [f32]) {
+        match self {
+            Self::StudentT(model) => model.log_predictive(&x[0], out),
+            Self::MultivariateT(model) => model.log_predictive(x, out),
+        }
+    }
+
+    fn absorb(&mut self, x: &[f64], limit: usize) {
+        match self {
+            Self::StudentT(model) => model.absorb(&x[0], limit),
+            Self::MultivariateT(model) => model.absorb(x, limit),
+        }
+    }
+}
 
 /// Observations processed between two checks for a Python signal.
 const CHUNK: usize = 256;
@@ -33,23 +127,38 @@ const CHUNK: usize = 256;
 const ROWS: usize = 64;
 
 fn value_error(error: Error) -> PyErr {
-    PyValueError::new_err(error.to_string())
+    match error {
+        Error::OutOfMemory { .. } => PyMemoryError::new_err(error.to_string()),
+        other => PyValueError::new_err(other.to_string()),
+    }
 }
 
 fn new_detector(
     lam: f64,
-    alpha: f64,
-    beta: f64,
-    kappa: f64,
-    mu: f64,
+    likelihood: &Bound<'_, PyTuple>,
     max_run_length: Option<usize>,
 ) -> PyResult<Detector> {
-    let build = || {
-        let hazard = ConstantHazard::new(lam)?;
-        let likelihood = StudentT::new(alpha, beta, kappa, mu)?;
-        Detector::new(hazard, likelihood, max_run_length)
-    };
-    build().map_err(value_error)
+    let hazard = ConstantHazard::new(lam).map_err(value_error)?;
+    let likelihood = Model::parse(likelihood)?;
+    Detector::new(hazard, likelihood, max_run_length).map_err(value_error)
+}
+
+/// The rows of `data` in row-major order, with the check that each holds
+/// one observation of `detector`.
+fn rows<'a>(data: &'a PyReadonlyArray2<'_, f64>, detector: &Detector) -> PyResult<Cow<'a, [f64]>> {
+    let dims = detector.likelihood().dims();
+    if data.shape()[1] != dims {
+        return Err(PyValueError::new_err(format!(
+            "data must have shape (n, {dims}), got {:?}",
+            data.shape()
+        )));
+    }
+    // `as_slice` takes a Fortran-ordered array too, whose rows are not
+    // contiguous.
+    Ok(match data.as_slice() {
+        Ok(slice) if data.is_c_contiguous() => Cow::Borrowed(slice),
+        _ => Cow::Owned(data.as_array().iter().copied().collect()),
+    })
 }
 
 fn contiguous<'a>(data: &'a PyReadonlyArray1<'_, f64>) -> Cow<'a, [f64]> {
@@ -59,20 +168,21 @@ fn contiguous<'a>(data: &'a PyReadonlyArray1<'_, f64>) -> Cow<'a, [f64]> {
     }
 }
 
-/// Feeds `data` to `detector` without the GIL and returns the MAP run length
-/// after each observation. `visit` receives the position in `data` and the
-/// posterior after it.
+/// Feeds the rows of `data` to `detector` without the GIL and returns the
+/// MAP run length after each observation. `visit` receives the position in
+/// `data` and the posterior after it.
 fn feed(
     py: Python<'_>,
     detector: &mut Detector,
     data: &[f64],
     mut visit: impl FnMut(usize, &[f32]) + Send,
 ) -> PyResult<Vec<i64>> {
-    let mut map_run_lengths = Vec::with_capacity(data.len());
-    for chunk in data.chunks(CHUNK) {
+    let dims = detector.likelihood().dims();
+    let mut map_run_lengths = Vec::with_capacity(data.len() / dims);
+    for chunk in data.chunks(CHUNK * dims) {
         py.check_signals()?;
         py.detach(|| {
-            for x in chunk {
+            for x in chunk.chunks_exact(dims) {
                 visit(map_run_lengths.len(), detector.update(x)?);
                 map_run_lengths.push(detector.map_run_length() as i64);
             }
@@ -103,24 +213,23 @@ fn transpose_lower_triangle(matrix: &mut [f32], side: usize) {
 
 /// Runs the detector over a series and writes the run-length matrix to `out`.
 ///
-/// `data` holds `n` float64 observations. `out` is a C-contiguous float32
-/// array of shape `(n + 1, n + 1)`, and every entry of it is overwritten:
-/// `out[r, t]` is `P(run length = r | the first t observations)`. Returns
-/// the MAP run length after `0, 1, ..., n` observations, as int64.
+/// `data` holds `n` float64 observations, one per row. `out` is a
+/// C-contiguous float32 array of shape `(n + 1, n + 1)`, and every entry of
+/// it is overwritten: `out[r, t]` is `P(run length = r | the first t
+/// observations)`. Returns the MAP run length after `0, 1, ..., n`
+/// observations, as int64.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 fn online_changepoint_detection<'py>(
     py: Python<'py>,
-    data: PyReadonlyArray1<'py, f64>,
+    data: PyReadonlyArray2<'py, f64>,
     mut out: PyReadwriteArray2<'py, f32>,
     lam: f64,
-    alpha: f64,
-    beta: f64,
-    kappa: f64,
-    mu: f64,
+    likelihood: &Bound<'py, PyTuple>,
 ) -> PyResult<Bound<'py, PyArray1<i64>>> {
-    let data = contiguous(&data);
-    let side = data.len() + 1;
+    let mut detector = new_detector(lam, likelihood, None)?;
+    let data = rows(&data, &detector)?;
+    let observations = data.len() / detector.likelihood().dims();
+    let side = observations + 1;
     if out.shape() != [side, side] || !out.is_c_contiguous() {
         return Err(PyValueError::new_err(format!(
             "out must be C-contiguous with shape ({side}, {side}), got {:?}",
@@ -128,8 +237,7 @@ fn online_changepoint_detection<'py>(
         )));
     }
     let matrix = out.as_slice_mut()?;
-    let mut detector = new_detector(lam, alpha, beta, kappa, mu, None)?;
-    detector.reserve(data.len()).map_err(value_error)?;
+    detector.reserve(observations).map_err(value_error)?;
 
     // One posterior per row first, because the rows are contiguous.
     matrix[0] = 1.0;
@@ -160,10 +268,7 @@ fn offline<T: Send>(
     });
     match signal {
         Some(raised) => Err(raised),
-        None => result.map_err(|error| match error {
-            Error::OutOfMemory { .. } => PyMemoryError::new_err(error.to_string()),
-            other => value_error(other),
-        }),
+        None => result.map_err(value_error),
     }
 }
 
@@ -248,6 +353,14 @@ fn offline_changepoint_marginals<'py>(
     Ok(PyArray1::from_vec(py, marginals))
 }
 
+/// One observation of [`OnlineDetector::update`]: a float for a model of
+/// one dimension, or a float64 vector.
+#[derive(FromPyObject)]
+enum Observation<'py> {
+    Scalar(f64),
+    Vector(PyReadonlyArray1<'py, f64>),
+}
+
 /// The detector fed one observation, or one batch, at a time.
 ///
 /// With `max_run_length = k` it keeps run lengths `0..=k` only. Any use from
@@ -258,16 +371,13 @@ struct OnlineDetector(Detector);
 #[pymethods]
 impl OnlineDetector {
     #[new]
-    #[pyo3(signature = (lam, alpha, beta, kappa, mu, max_run_length=None))]
+    #[pyo3(signature = (lam, likelihood, max_run_length=None))]
     fn new(
         lam: f64,
-        alpha: f64,
-        beta: f64,
-        kappa: f64,
-        mu: f64,
+        likelihood: &Bound<'_, PyTuple>,
         max_run_length: Option<usize>,
     ) -> PyResult<Self> {
-        new_detector(lam, alpha, beta, kappa, mu, max_run_length).map(Self)
+        new_detector(lam, likelihood, max_run_length).map(Self)
     }
 
     /// The number of observations processed so far.
@@ -289,21 +399,34 @@ impl OnlineDetector {
 
     /// Processes one observation and returns a copy of the new posterior. An
     /// observation that raises leaves the detector as it was.
-    fn update<'py>(&mut self, py: Python<'py>, x: f64) -> PyResult<Bound<'py, PyArray1<f32>>> {
+    fn update<'py>(
+        &mut self,
+        py: Python<'py>,
+        x: Observation<'py>,
+    ) -> PyResult<Bound<'py, PyArray1<f32>>> {
+        let scalar;
+        let x = match &x {
+            Observation::Scalar(value) => {
+                scalar = [*value];
+                Cow::Borrowed(&scalar[..])
+            }
+            Observation::Vector(values) => contiguous(values),
+        };
         let detector = &mut self.0;
         let posterior = py.detach(|| detector.update(&x)).map_err(value_error)?;
         Ok(PyArray1::from_slice(py, posterior))
     }
 
-    /// Processes a float64 series and returns the MAP run length after each
-    /// observation, as int64. If an observation raises, the detector keeps
-    /// the ones before it.
+    /// Processes a float64 series of shape `(n, dims)` and returns the MAP
+    /// run length after each observation, as int64. If an observation
+    /// raises, the detector keeps the ones before it.
     fn update_many<'py>(
         &mut self,
         py: Python<'py>,
-        data: PyReadonlyArray1<'py, f64>,
+        data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<i64>>> {
-        let map_run_lengths = feed(py, &mut self.0, &contiguous(&data), |_, _| ())?;
+        let data = rows(&data, &self.0)?;
+        let map_run_lengths = feed(py, &mut self.0, &data, |_, _| ())?;
         Ok(PyArray1::from_vec(py, map_run_lengths))
     }
 }

@@ -3,12 +3,12 @@
 `rust/` is a Cargo workspace with two crates. Both are experimental, and
 neither is published.
 
-- `bcp-core` computes Bayesian changepoint detection with a univariate
-  Student-t likelihood. The online recursion (Adams and MacKay 2007) has the
-  semantics of the Python detectors `online_changepoint_detection` and
-  `OnlineChangepointDetector`. The offline recursions (Fearnhead 2006) have
-  the semantics of `offline_changepoint_detection` and
-  `offline_changepoint_marginals`.
+- `bcp-core` computes Bayesian changepoint detection. The online recursion
+  (Adams and MacKay 2007) has the semantics of the Python detectors
+  `online_changepoint_detection` and `OnlineChangepointDetector`, with a
+  univariate or a multivariate Student-t likelihood. The offline recursions
+  (Fearnhead 2006) have the semantics of `offline_changepoint_detection` and
+  `offline_changepoint_marginals`, with the univariate likelihood.
 - `bcp-py` wraps `bcp-core` for Python, with PyO3 and rust-numpy. Maturin
   builds it into the extension module `bayesian_changepoint_rust`, which the
   Python package loads when a caller passes `backend="rust"`.
@@ -52,13 +52,17 @@ its results differ from those of Torch.
 The module has three functions and one class. The Python package is their
 only intended caller, and it must come from the same checkout.
 
-- `online_changepoint_detection(data, out, lam, alpha, beta, kappa, mu)`
-  writes the run-length matrix to `out` and returns the MAP run lengths. The
-  caller allocates `out`, so a series too long for memory raises the same
-  error as in Torch.
-- `OnlineDetector(lam, alpha, beta, kappa, mu, max_run_length=None)` has
-  `update(x)`, `update_many(data)`, `run_length_posterior()`, `t` and
-  `map_run_length`.
+- `online_changepoint_detection(data, out, lam, likelihood)` writes the
+  run-length matrix to `out` and returns the MAP run lengths. `data` has one
+  row per observation. The caller allocates `out`, so a series too long for
+  memory raises the same error as in Torch.
+- `OnlineDetector(lam, likelihood, max_run_length=None)` has `update(x)`,
+  `update_many(data)`, `run_length_posterior()`, `t` and `map_run_length`.
+  `update` takes a float or a vector of the model's dimension.
+- `likelihood` is a tuple that starts with the model's name:
+  `("student_t", alpha, beta, kappa, mu)`, or
+  `("multivariate_t", dof, kappa, mu, scale_inv)` with `mu` as a list and
+  `scale_inv` as a list in row-major order. Another name raises `ValueError`.
 - `offline_changepoint_detection(data, log_prior, q, p, pcp, alpha, beta,
   kappa, mu)` writes the tables `Q`, `P` and `Pcp` to `q`, `p` and `pcp`,
   which the caller allocates. `log_prior[l - 1]` is the log prior mass of
@@ -110,9 +114,18 @@ for x in &data {
 }
 ```
 
-`Hazard` and `Likelihood` are traits. `ConstantHazard` and `StudentT` are
-the first implementations. The state type is `f32` or `f64`. Observations
-and prior parameters are `f64` in both cases. `cargo doc --open` has the
+`Hazard` and `Likelihood` are traits. `ConstantHazard` is the one hazard.
+The likelihoods are `StudentT`, whose observation is an `f64`, and
+`MultivariateT`, whose observation is a `[f64]` of the model's dimension:
+
+```rust
+// dof, kappa, mu, and scale_inv in row-major order.
+let likelihood = MultivariateT::<f32>::new(2.0, 1.0, &[0.0, 0.0], &[1.0, 0.0, 0.0, 1.0])?;
+let result = online_changepoint_detection(rows.chunks_exact(2), hazard, likelihood, None)?;
+```
+
+The state type is `f32` or `f64`. Observations and prior parameters are
+`f64` in both cases. `cargo doc --open` has the
 full reference, and the crate documentation names the data shapes.
 
 The offline functions take a `SegmentLikelihood`, a trait whose first
@@ -165,6 +178,28 @@ The offline functions match in these ways:
   not positive and finite. The Python class accepts it, and the Torch
   detectors raise `ValueError` at the first observation whose densities are
   not finite.
+
+`MultivariateT` differs from the Python class in these ways:
+
+- The state of a run length is the Cholesky factor of the inverse scale
+  matrix, and each observation updates it with plane rotations (Gill, Golub,
+  Murray and Saunders 1974). Torch keeps the matrix and factors it at every
+  step, adds a multiple of the identity when the factorization fails, and
+  raises `LinAlgError` when that fails too. The crate never needs either.
+- `MultivariateT::new` rejects `dof` at or below `dims - 1`, a `kappa` that is
+  not positive and finite, a `mu` that is not finite and a `scale_inv` that is
+  not positive definite. The Python class accepts them. Torch raises
+  `ValueError` at the first observation for `dof` and `kappa`. For the
+  matrix it adds a multiple of the identity and runs, or raises `LinAlgError`
+  when that does not make it positive definite.
+- A run length whose statistics overflow the state type gets probability 0,
+  and the rest of the posterior is kept.
+- Up to 16 dimensions an `update` with `max_run_length` allocates nothing.
+  Above, it allocates its scratch space once per call.
+- A detector with `max_run_length` allocates the statistics of up to 65,536
+  run lengths when it is created, `4 (dims (dims + 3) / 2 + 1)` bytes each.
+  If that fails, the crate returns `Error::OutOfMemory` and Python raises
+  `MemoryError`. Torch allocates as the stream grows.
 
 Both run the recursion on logarithms, so a predictive density below the
 float32 range keeps its run length (`torch_underflow.txt`). Up to 1.3.1 the
@@ -222,6 +257,24 @@ tolerance. The largest differences measured when the tolerances were set:
 | `tests/_reference_bocpd.py`, bounded and unbounded | float64 NumPy | 8.2e-15 | 1.1e-6 |
 | Torch detectors, bounded and unbounded | pins Torch (float32) | 4.1e-6 | 2.8e-5 |
 | Float64 recursion on the Torch series | float64 NumPy | 4.9e-14 | 2.9e-5 |
+
+`MultivariateT`, online:
+
+| Reference | Kind | `f64` state | `f32` state |
+| --- | --- | --- | --- |
+| `scipy.stats.multivariate_t` log predictive densities | independent math | 1.4e-14 | 2.7e-6 |
+| Exact rational arithmetic at offsets up to `1e10`, log predictive densities | independent math | 2.4e-13 | 8.0e-7 |
+| Enumeration of all segmentations | independent math | 1.5e-14 | 2.3e-7 |
+| Float64 recursion with `scipy` on the Torch series | float64 NumPy | 9.3e-15 | |
+| Torch detectors, bounded and unbounded | pins Torch (float32) | | 5.2e-6 |
+| `StudentT` with the same prior, 1 dimension | one formula, two paths | 4.4e-16 | |
+
+The exact arithmetic row has the prior mean at the data. With the prior mean
+at 0, the posterior mean of a run lies between 0 and the data, and the state
+type cannot resolve it there. The `f64` state is then within 9.7e-7 at an
+offset of `1e10`. The `f32` state, the one Python uses, is within 5.4e-4 at
+`1e4`, 0.085 at `1e6`, and off by 4.4 and 6.5 at `1e8` and `1e10`. Set `mu`
+near the data when the data are far from 0.
 
 The offline recursions are `f64` only:
 

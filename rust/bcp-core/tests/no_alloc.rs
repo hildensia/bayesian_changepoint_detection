@@ -3,7 +3,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use bcp_core::{ConstantHazard, OnlineDetector, Real, StudentT};
+use bcp_core::{ConstantHazard, MultivariateT, OnlineDetector, Real, StudentT};
 
 struct Counting;
 
@@ -58,10 +58,32 @@ fn allocations_of_updates<T: Real>(max_run_length: Option<usize>) -> usize {
     allocations() - before
 }
 
+/// The same series in every one of `dims` dimensions.
+fn allocations_of_multivariate_updates(dims: usize, max_run_length: Option<usize>) -> usize {
+    let rows: Vec<f64> = series().iter().flat_map(|&x| vec![x; dims]).collect();
+    let hazard = ConstantHazard::new(100.0).unwrap();
+    let identity: Vec<f64> = (0..dims * dims)
+        .map(|i| if i % (dims + 1) == 0 { 1.0 } else { 0.0 })
+        .collect();
+    let model = MultivariateT::<f32>::new(dims as f64, 1.0, &vec![0.0; dims], &identity).unwrap();
+    let mut detector = OnlineDetector::new(hazard, model, max_run_length).unwrap();
+    let before = allocations();
+    for x in rows.chunks_exact(dims) {
+        detector.update(x).unwrap();
+    }
+    allocations() - before
+}
+
 #[test]
 fn a_bounded_update_allocates_nothing() {
     assert_eq!(allocations_of_updates::<f64>(Some(64)), 0);
     assert_eq!(allocations_of_updates::<f32>(Some(64)), 0);
     // The counter works: without a bound the buffers grow.
     assert!(allocations_of_updates::<f64>(None) > 0);
+
+    // Up to 16 dimensions. Above, scoring an observation allocates its
+    // work space, once per update.
+    assert_eq!(allocations_of_multivariate_updates(3, Some(64)), 0);
+    assert_eq!(allocations_of_multivariate_updates(16, Some(64)), 0);
+    assert_eq!(allocations_of_multivariate_updates(17, Some(64)), 1000);
 }

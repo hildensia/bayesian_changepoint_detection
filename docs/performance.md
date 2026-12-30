@@ -52,8 +52,8 @@ says what limits each detector.
 
 ### Rust backend against Torch
 
-`backend="rust"` runs the univariate `StudentT` detectors in a compiled
-extension. It is experimental, and [Usage](usage.md#rust-backend-experimental)
+`backend="rust"` runs the univariate `StudentT` detectors and the online
+`MultivariateT` in a compiled extension. It is experimental, and [Usage](usage.md#rust-backend-experimental)
 says how to build it. Medians of 7 runs on an Intel i5-5257U with 1 thread, on
 the code after 1.3.1, with the two backends alternating in new processes:
 
@@ -67,6 +67,16 @@ the code after 1.3.1, with the two backends alternating in new processes:
 | Offline table, 2,000 points | 1.80 s | 0.382 s | 4.8 |
 | Offline marginals, 1,000 points | 271 ms | 42.1 ms | 6.4 |
 | Offline marginals, 4,000 points | 1.78 s | 0.553 s | 3.2 |
+
+The online `MultivariateT` on 5 dimensions, measured the same way on the code
+after that:
+
+| Workload | Torch | Rust | Speedup |
+|---|---|---|---|
+| Online, 1,000 points | 824 ms | 75.2 ms | 11.0 |
+| Online, 5,000 points | 10.9 s | 1.75 s | 6.2 |
+| Streaming `update`, 10,000 points, `max_run_length=1000` | 12.1 s | 1.49 s | 8.1 |
+| Streaming `update_many`, the same series | 12.2 s | 1.32 s | 9.2 |
 
 The speedup is the median of the ratios within each round.
 
@@ -95,6 +105,9 @@ The reports for the
 and the
 [offline functions](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md)
 have the ranges, the agreement between the backends and what limits each one.
+The report for
+[`MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md)
+has the same.
 
 ### Offline, probability at each position only
 

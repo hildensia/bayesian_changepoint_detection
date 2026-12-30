@@ -242,10 +242,12 @@ class OnlineChangepointDetector:
             then as it was before the call.
         """
         if self.backend == "rust":
-            # The extension checks that the value is finite. A float needs no
-            # other check, so it skips the tensor.
-            value = x if isinstance(x, float) else self._as_observation(x).item()
-            return self._state.update(value)
+            # The extension checks that the values are finite. A float for a
+            # scalar likelihood needs no other check, so it skips the tensor.
+            scalar = not hasattr(self.likelihood_model, "dims")
+            if not (scalar and isinstance(x, float)):
+                x = self._as_observation(x)
+            return self._state.update(x)
         x = self._as_observation(x)
         if not bool(torch.isfinite(x).all()):
             raise ValueError("observation is NaN or Inf; remove or impute it first")

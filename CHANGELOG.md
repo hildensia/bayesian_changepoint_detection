@@ -8,6 +8,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `backend="rust"` on both online detectors accepts
+  `online_likelihoods.MultivariateT` (experimental). `bcp-core` gains
+  `MultivariateT`, the Normal-Wishart model with the multivariate Student-t
+  predictive of Murphy (2007), eq. 258. Each run length keeps the Cholesky
+  factor of its inverse scale matrix and updates it with plane rotations. Its
+  tests compare it with `scipy`, with exact rational arithmetic at offsets up
+  to 1e10, with an enumeration of all segmentations and with Torch. Torch
+  results do not change. "Rust backend" in `docs/usage.md` lists the
+  differences, and
+  `benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md`
+  has the timings.
+- `benchmarks/rust_backend.py` times the workloads `online_mv`, `update_mv`
+  and `update_many_mv`, on 5 dimensions.
 - `backend="rust"` on `online_changepoint_detection` and
   `OnlineChangepointDetector` (experimental): the recursion runs in a
   compiled extension module, for `partial(constant_hazard, lam)` with the

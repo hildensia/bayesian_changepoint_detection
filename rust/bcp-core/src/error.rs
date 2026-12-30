@@ -24,10 +24,16 @@ pub enum Error {
     },
     /// A prior parameter is outside its domain.
     InvalidPrior {
-        /// The parameter name, as in the Python `StudentT`.
+        /// The parameter name, as in the Python class of the model.
         name: &'static str,
         /// The rejected value.
         value: f64,
+    },
+    /// A matrix of the prior is not positive definite, in exact arithmetic
+    /// or after rounding to the state type.
+    NotPositiveDefinite {
+        /// The parameter name.
+        name: &'static str,
     },
     /// `max_run_length` is 0 or `usize::MAX`. The smallest bound is 1, and
     /// the detector holds `max_run_length + 1` run lengths.
@@ -44,6 +50,15 @@ pub enum Error {
         /// Position of the observation: its index in the batch, or the
         /// number of observations the stream had accepted before it.
         index: usize,
+    },
+    /// An observation does not have as many components as the model.
+    ObservationDimension {
+        /// Position of the observation, as in `NonFiniteObservation`.
+        index: usize,
+        /// The number of components of the model.
+        expected: usize,
+        /// The number of components of the observation.
+        got: usize,
     },
     /// No run length that the detector keeps has a finite, positive
     /// probability after an observation. Two things cause it. The squared
@@ -102,7 +117,8 @@ pub enum Error {
     },
     /// The caller's `interrupt` callback asked the computation to stop.
     Interrupted,
-    /// The transition matrix of the offline table could not be allocated.
+    /// An allocation failed: the transition matrix of the offline table, or
+    /// the statistics of a likelihood.
     OutOfMemory {
         /// The size of the allocation that failed.
         bytes: usize,
@@ -123,6 +139,9 @@ impl fmt::Display for Error {
             Error::InvalidPrior { name, value } => {
                 write!(f, "prior parameter {name} is out of range: {value}")
             }
+            Error::NotPositiveDefinite { name } => {
+                write!(f, "prior parameter {name} is not positive definite")
+            }
             Error::InvalidMaxRunLength { value } => write!(
                 f,
                 "max_run_length must be at least 1 and below usize::MAX, got {value}"
@@ -135,6 +154,14 @@ impl fmt::Display for Error {
             Error::NonFiniteObservation { index } => write!(
                 f,
                 "observation {index} is NaN or Inf; remove or impute it first"
+            ),
+            Error::ObservationDimension {
+                index,
+                expected,
+                got,
+            } => write!(
+                f,
+                "observation {index} has {got} components, and the model has {expected}"
             ),
             Error::DegeneratePosterior { index } => write!(
                 f,
@@ -174,10 +201,7 @@ impl fmt::Display for Error {
                 got,
             } => write!(f, "{name} must hold {expected} values, got {got}"),
             Error::Interrupted => write!(f, "the computation was interrupted"),
-            Error::OutOfMemory { bytes } => write!(
-                f,
-                "could not allocate {bytes} bytes for the transition matrix"
-            ),
+            Error::OutOfMemory { bytes } => write!(f, "could not allocate {bytes} bytes"),
         }
     }
 }

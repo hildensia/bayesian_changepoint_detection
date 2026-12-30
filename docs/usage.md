@@ -129,14 +129,17 @@ map_run_lengths = detector.update_many(data)  # or detector.update(x), as above
 
 The results are CPU tensors with the types and shapes of the PyTorch ones, so
 `get_map_changepoints` and `changepoint_probabilities` accept them. The extension
-supports one model: `functools.partial(constant_hazard, lam)` with
-`online_likelihoods.StudentT`. Anything else raises `ValueError`.
+supports `functools.partial(constant_hazard, lam)` with
+`online_likelihoods.StudentT` or `online_likelihoods.MultivariateT`. Anything
+else raises `ValueError`.
 
 On a 2-core Intel laptop with one thread, the Rust backend took 1/15 of the time
 of PyTorch on 1,000 points, 1/5 on 5,000 points, and 1/10 per observation of a
 stream with `max_run_length=1000`. The
 [measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend.md)
-say how.
+say how. With `MultivariateT` on 5 dimensions it took 1/11 of the time on 1,000
+points and 1/8 per observation of the stream
+([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md)).
 
 The backends differ in these ways:
 
@@ -147,6 +150,15 @@ The backends differ in these ways:
 - Rust rejects a prior with `alpha`, `beta`, or `kappa` that is not positive and
   finite, or with a `mu` that is not finite. PyTorch does not check the prior. It
   raises `ValueError` at the first observation whose densities are not finite.
+- For `MultivariateT`, Rust also rejects `dof0` at or below `dims - 1` and a
+  `scale_inv0` that is not positive definite, with `ValueError`. PyTorch adds
+  jitter to such a matrix and runs, or raises `LinAlgError` at the first
+  observation. Rust updates a Cholesky factor per run length, so it adds no
+  jitter and raises no `LinAlgError` later in the series. PyTorch factors the
+  matrix at every step and can do both.
+- With `MultivariateT` and `max_run_length`, Rust allocates the state of up to
+  65,536 run lengths when you create the detector, and raises `MemoryError` if
+  it does not fit. At 100 dimensions that is 1.3 GB.
 - Rust reads the likelihood and does not update it. The posterior parameters stay
   in the extension.
 - A streaming detector on Rust reads the hazard and the prior when you create it.

@@ -35,6 +35,8 @@ pub trait Real:
     const ONE: Self;
     /// `-inf`, the logarithm of probability zero.
     const NEG_INFINITY: Self;
+    /// The smallest positive value with full precision.
+    const MIN_POSITIVE: Self;
 
     /// Rounds an `f64` to this type.
     fn from_f64(value: f64) -> Self;
@@ -46,6 +48,10 @@ pub trait Real:
     fn ln_1p(self) -> Self;
     /// Exponential.
     fn exp(self) -> Self;
+    /// Square root.
+    fn sqrt(self) -> Self;
+    /// `sqrt(self^2 + other^2)` without overflow or underflow of the squares.
+    fn hypot(self, other: Self) -> Self;
     /// `false` for NaN and for either infinity.
     fn is_finite(self) -> bool;
 }
@@ -56,6 +62,7 @@ macro_rules! impl_real {
             const ZERO: Self = 0.0;
             const ONE: Self = 1.0;
             const NEG_INFINITY: Self = <$float>::NEG_INFINITY;
+            const MIN_POSITIVE: Self = <$float>::MIN_POSITIVE;
 
             #[inline]
             fn from_f64(value: f64) -> Self {
@@ -76,6 +83,14 @@ macro_rules! impl_real {
             #[inline]
             fn exp(self) -> Self {
                 <$float>::exp(self)
+            }
+            #[inline]
+            fn sqrt(self) -> Self {
+                <$float>::sqrt(self)
+            }
+            #[inline]
+            fn hypot(self, other: Self) -> Self {
+                <$float>::hypot(self, other)
             }
             #[inline]
             fn is_finite(self) -> bool {

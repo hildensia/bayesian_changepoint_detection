@@ -110,6 +110,8 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     ///
     /// [`Error::HazardOutOfRange`] if the hazard is not a probability at a
     /// run length that the updates for those observations read.
+    /// [`Error::OutOfMemory`] if the likelihood cannot allocate its
+    /// statistics.
     pub fn reserve(&mut self, additional: usize) -> Result<(), Error> {
         // The last of those updates starts from one run length fewer than
         // it ends with, and reads the hazard for the ones it starts from.
@@ -126,18 +128,19 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// # Errors
     ///
     /// [`Error::NonFiniteObservation`] for a NaN or infinite observation,
-    /// [`Error::DegeneratePosterior`] if no run length keeps a finite, positive
-    /// probability, and [`Error::HazardOutOfRange`] if the hazard is not a
-    /// probability at the run length this observation reaches. The
-    /// detector is unchanged after an error.
+    /// [`Error::ObservationDimension`] for one with a wrong number of
+    /// components, [`Error::DegeneratePosterior`] if no run length keeps a
+    /// finite, positive probability, [`Error::HazardOutOfRange`] if the
+    /// hazard is not a probability at the run length this observation
+    /// reaches, and [`Error::OutOfMemory`] if the likelihood cannot allocate
+    /// one more run length. The detector is unchanged after an error.
     pub fn update(&mut self, x: &L::Observation) -> Result<&[T], Error> {
         let index = self.observations;
-        if !self.likelihood.is_finite(x) {
-            return Err(Error::NonFiniteObservation { index });
-        }
+        self.likelihood.check(x).map_err(|why| why.at(index))?;
         let tracked = self.log_posterior.len();
         let kept = (tracked + 1).min(self.limit());
         self.extend_hazard(tracked)?;
+        self.likelihood.reserve(kept)?;
 
         self.terms.resize(tracked, T::ZERO);
         self.likelihood.log_predictive(x, &mut self.terms);
@@ -265,7 +268,7 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// lengths, and evaluates the hazard for the first `hazard_values`.
     fn prepare(&mut self, run_lengths: usize, hazard_values: usize) -> Result<(), Error> {
         self.extend_hazard(hazard_values)?;
-        self.likelihood.reserve(run_lengths);
+        self.likelihood.reserve(run_lengths)?;
         for buffer in [
             &mut self.log_posterior,
             &mut self.posterior,

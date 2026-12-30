@@ -250,7 +250,9 @@ jobs:
           # A level shift after 40 of 80 observations.
           data = np.concatenate([np.zeros(40), np.full(40, 5.0)]) + np.sin(np.arange(80.0))
           R = np.empty((81, 81), dtype=np.float32)
-          run_lengths = rust.online_changepoint_detection(data, R, 50.0, 0.1, 0.01, 1.0, 0.0)
+          run_lengths = rust.online_changepoint_detection(
+              data.reshape(-1, 1), R, 50.0, ("student_t", 0.1, 0.01, 1.0, 0.0)
+          )
           log_prior = np.full(80, -np.log(81.0))
           marginals = rust.offline_changepoint_marginals(data, log_prior, 1.0, 1.0, 1.0, 0.0)
           print("numpy", np.__version__, "online", int(run_lengths[-1]), "offline", int(marginals.argmax()) + 1)

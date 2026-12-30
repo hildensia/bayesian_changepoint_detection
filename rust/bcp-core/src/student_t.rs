@@ -1,7 +1,7 @@
 //! Univariate Student-t predictive from a Normal-Gamma prior.
 
 use crate::error::Error;
-use crate::likelihood::Likelihood;
+use crate::likelihood::{Likelihood, Rejection};
 use crate::real::Real;
 
 /// Constants of one run length. They depend on the prior and on the run
@@ -174,14 +174,19 @@ impl<T: Real> Default for StudentT<T> {
 impl<T: Real> Likelihood<T> for StudentT<T> {
     type Observation = f64;
 
-    fn is_finite(&self, x: &f64) -> bool {
-        x.is_finite()
+    fn check(&self, x: &f64) -> Result<(), Rejection> {
+        if x.is_finite() {
+            Ok(())
+        } else {
+            Err(Rejection::NonFinite)
+        }
     }
 
-    fn reserve(&mut self, run_lengths: usize) {
+    fn reserve(&mut self, run_lengths: usize) -> Result<(), Error> {
         self.extend_constants(run_lengths);
         self.statistics
             .reserve(run_lengths.saturating_sub(self.statistics.len()));
+        Ok(())
     }
 
     fn run_lengths(&self) -> usize {
