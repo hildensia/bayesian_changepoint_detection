@@ -1,4 +1,4 @@
-"""The ``backend`` values that tests of the online detectors run with."""
+"""The ``backend`` values that tests of the detectors run with."""
 
 from importlib.util import find_spec
 

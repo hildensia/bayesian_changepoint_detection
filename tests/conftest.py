@@ -22,7 +22,7 @@ KIND_MARKERS = ("math", "behavior")
 
 @pytest.fixture(params=["torch", pytest.param("rust", marks=needs_rust)])
 def backend(request):
-    """Runs a test once per backend of the online detectors."""
+    """Runs a test once per backend of the detectors."""
     return request.param
 
 

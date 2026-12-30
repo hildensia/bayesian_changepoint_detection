@@ -12,7 +12,7 @@ from typing import Callable, Optional, Union
 import torch
 
 from . import _rust_backend
-from ._rust_backend import check_backend, parse_model
+from ._rust_backend import check_backend, parse_model, parse_offline_model
 from .device import ensure_tensor, get_device
 from .offline_likelihoods import BaseLikelihood as OfflineLikelihood
 from .online_likelihoods import BaseLikelihood as OnlineLikelihood
@@ -206,6 +206,37 @@ def _validate_data(data: torch.Tensor, likelihood_model) -> torch.Tensor:
     return data
 
 
+def _requested_device(
+    device: Optional[Union[str, torch.device]], likelihood_model
+) -> torch.device:
+    """The device the caller asked for: the likelihood's unless one is given.
+
+    Following the likelihood, as the online detector does, means that opting
+    into an accelerator once (on the likelihood) is enough.
+    """
+    if device is None and hasattr(likelihood_model, "device"):
+        device = likelihood_model.device
+    return get_device(device)
+
+
+def _rust_offline_inputs(
+    data: torch.Tensor,
+    prior_function: Callable[[int], float],
+    likelihood_model,
+    device: Optional[Union[str, torch.device]],
+) -> tuple[torch.Tensor, torch.Tensor, _rust_backend.OfflineRustModel]:
+    """The arguments of an offline function for ``backend="rust"``: the
+    validated data, the log prior mass of the lengths ``1 .. T - 1`` and the
+    model. Raises what the Torch backend raises for bad data or a bad prior,
+    and ``ValueError`` for what the extension does not support."""
+    device = _requested_device(device, likelihood_model)
+    model = parse_offline_model(likelihood_model, device)
+    data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
+    n = data.shape[0]
+    g, _ = _log_length_prior(prior_function, n, device)
+    return data, g[1:n], model
+
+
 def _offline_device(
     device: Optional[Union[str, torch.device]], likelihood_model
 ) -> torch.device:
@@ -215,11 +246,7 @@ def _offline_device(
     falls back to the CPU with a warning (attributed to the caller of the
     public function).
     """
-    # Follow the likelihood when no device is given, as the online detector
-    # does, so opting into an accelerator once (on the likelihood) is enough.
-    if device is None and hasattr(likelihood_model, "device"):
-        device = likelihood_model.device
-    device = get_device(device)
+    device = _requested_device(device, likelihood_model)
     if device.type == "mps":
         warnings.warn(
             "MPS does not support float64; running offline changepoint "
@@ -263,6 +290,8 @@ def offline_changepoint_detection(
     likelihood_model: OfflineLikelihood,
     truncate: float = float("-inf"),
     device: Optional[Union[str, torch.device]] = None,
+    *,
+    backend: str = "torch",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Offline Bayesian changepoint detection using dynamic programming.
@@ -378,11 +407,21 @@ def offline_changepoint_detection(
     Fearnhead, P. (2006). Exact and efficient Bayesian inference for multiple
     changepoint problems. Statistics and Computing, 16(2), 203-213.
     """
+    check_backend(backend)
+    legacy_truncation = math.isfinite(truncate)
+    if backend == "rust":
+        if legacy_truncation:
+            raise ValueError(
+                'backend="rust" computes the exact sum; leave truncate at its '
+                "default (-inf)"
+            )
+        return _rust_backend.offline_changepoint_detection(
+            *_rust_offline_inputs(data, prior_function, likelihood_model, device)
+        )
     device = _offline_device(device, likelihood_model)
     data = ensure_tensor(data, device=device)
     dtype = torch.float64
 
-    legacy_truncation = math.isfinite(truncate)
     if legacy_truncation:
         warnings.warn(
             "offline_changepoint_detection(truncate=...) is deprecated: the "
@@ -504,6 +543,8 @@ def offline_changepoint_marginals(
     prior_function: Callable[[int], float],
     likelihood_model: OfflineLikelihood,
     device: Optional[Union[str, torch.device]] = None,
+    *,
+    backend: str = "torch",
 ) -> torch.Tensor:
     """
     Log posterior probability of a changepoint at each index (offline).
@@ -626,6 +667,11 @@ def offline_changepoint_marginals(
     Fearnhead, P. (2006). Exact and efficient Bayesian inference for multiple
     changepoint problems. Statistics and Computing, 16(2), 203-213.
     """
+    check_backend(backend)
+    if backend == "rust":
+        return _rust_backend.offline_changepoint_marginals(
+            *_rust_offline_inputs(data, prior_function, likelihood_model, device)
+        )
     device = _offline_device(device, likelihood_model)
     data = ensure_tensor(data, device=device)
     dtype = torch.float64
