@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version = "1.85"
+rust-version.workspace = true
 publish = false
 
 [lib]
@@ -19,4 +19,4 @@ doctest = false
 [dependencies]
 bcp-core = { path = "../bcp-core" }
 numpy = "0.30"
-pyo3 = "0.30"
+pyo3 = { version = "0.30", features = ["abi3-py39"] }
