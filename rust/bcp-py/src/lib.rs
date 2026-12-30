@@ -2,29 +2,35 @@
 //! `bayesian_changepoint_rust`, which the Python package
 //! `bayesian_changepoint_detection` runs under `backend="rust"`.
 //!
-//! The detector state is `f32`, as in the Torch backend. Series and results
-//! cross the boundary as NumPy arrays. A contiguous float64 series is read in
-//! place, and any other layout is copied once. The Python package validates
-//! the input, so the checks here only keep a direct caller from undefined
-//! results.
+//! The state of the online detector is `f32`, as in the Torch backend, and
+//! the offline recursions are `f64`. Series and results cross the boundary
+//! as NumPy arrays. A contiguous float64 series is read in place, and any
+//! other layout is copied once. The Python package validates the input, so
+//! the checks here only keep a direct caller from undefined results.
 //!
-//! The native loops release the GIL. They take it back every [`CHUNK`]
-//! observations, so that Python can act on a signal such as Ctrl-C.
+//! The native loops release the GIL. The online ones take it back every
+//! [`CHUNK`] observations and the offline ones every [`ROWS`] rows, so that
+//! Python can act on a signal such as Ctrl-C.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 use std::borrow::Cow;
 
-use bcp_core::{ConstantHazard, Error, StudentT};
-use numpy::{PyArray1, PyReadonlyArray1, PyReadwriteArray2, PyUntypedArrayMethods};
-use pyo3::exceptions::PyValueError;
+use bcp_core::{ConstantHazard, Error, LengthPrior, ProductSettings, SegmentStudentT, StudentT};
+use numpy::{
+    PyArray1, PyReadonlyArray1, PyReadwriteArray1, PyReadwriteArray2, PyUntypedArrayMethods,
+};
+use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
 type Detector = bcp_core::OnlineDetector<f32, ConstantHazard, StudentT<f32>>;
 
 /// Observations processed between two checks for a Python signal.
 const CHUNK: usize = 256;
+
+/// Rows of an offline pass between two checks for a Python signal.
+const ROWS: usize = 64;
 
 fn value_error(error: Error) -> PyErr {
     PyValueError::new_err(error.to_string())
@@ -135,6 +141,113 @@ fn online_changepoint_detection<'py>(
     Ok(PyArray1::from_vec(py, map_run_lengths))
 }
 
+/// Runs `compute` without the GIL. Its argument is the `interrupt` callback
+/// of the offline functions of `bcp_core`, which reports a Python signal.
+fn offline<T: Send>(
+    py: Python<'_>,
+    compute: impl FnOnce(&mut dyn FnMut() -> bool) -> Result<T, Error> + Send,
+) -> PyResult<T> {
+    let mut signal = None;
+    let mut rows = 0;
+    let result = py.detach(|| {
+        compute(&mut || {
+            rows += 1;
+            if rows % ROWS == 0 {
+                signal = Python::attach(|py| py.check_signals()).err();
+            }
+            signal.is_some()
+        })
+    });
+    match signal {
+        Some(raised) => Err(raised),
+        None => result.map_err(|error| match error {
+            Error::OutOfMemory { .. } => PyMemoryError::new_err(error.to_string()),
+            other => value_error(other),
+        }),
+    }
+}
+
+fn offline_model(
+    data: &[f64],
+    log_prior: &PyReadonlyArray1<'_, f64>,
+    prior: [f64; 4],
+) -> PyResult<(SegmentStudentT, LengthPrior)> {
+    let [alpha, beta, kappa, mu] = prior;
+    let likelihood = SegmentStudentT::new(data, alpha, beta, kappa, mu).map_err(value_error)?;
+    let lengths = LengthPrior::from_log_mass(&contiguous(log_prior)).map_err(value_error)?;
+    Ok((likelihood, lengths))
+}
+
+/// Fills the tables of the offline detector for a series.
+///
+/// `data` holds `n` float64 observations and `log_prior` the log prior mass
+/// of the segment lengths `1, 2, ...`, at least `n - 1` of them. `q`, `p`
+/// and `pcp` are C-contiguous float64 arrays of shapes `(n,)`, `(n, n)` and
+/// `(n - 1, n - 1)`, and every entry of them is overwritten.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn offline_changepoint_detection<'py>(
+    py: Python<'py>,
+    data: PyReadonlyArray1<'py, f64>,
+    log_prior: PyReadonlyArray1<'py, f64>,
+    mut q: PyReadwriteArray1<'py, f64>,
+    mut p: PyReadwriteArray2<'py, f64>,
+    mut pcp: PyReadwriteArray2<'py, f64>,
+    alpha: f64,
+    beta: f64,
+    kappa: f64,
+    mu: f64,
+) -> PyResult<()> {
+    let data = contiguous(&data);
+    let n = data.len();
+    let side = n.saturating_sub(1);
+    let shapes = q.shape() == [n] && p.shape() == [n, n] && pcp.shape() == [side, side];
+    // `as_slice_mut` takes a Fortran-ordered array too, and the rows would
+    // be written as columns.
+    if !shapes || !q.is_c_contiguous() || !p.is_c_contiguous() || !pcp.is_c_contiguous() {
+        return Err(PyValueError::new_err(format!(
+            "q, p and pcp must be C-contiguous with shapes ({n},), ({n}, {n}) and ({side}, {side}), got {:?}, {:?} and {:?}",
+            q.shape(),
+            p.shape(),
+            pcp.shape()
+        )));
+    }
+    let (likelihood, lengths) = offline_model(&data, &log_prior, [alpha, beta, kappa, mu])?;
+    let (q, p, pcp) = (q.as_slice_mut()?, p.as_slice_mut()?, pcp.as_slice_mut()?);
+    offline(py, |interrupt| {
+        bcp_core::offline_changepoint_detection_into(
+            &likelihood,
+            &lengths,
+            &ProductSettings::default(),
+            q,
+            p,
+            pcp,
+            interrupt,
+        )
+    })
+}
+
+/// The log posterior probability of a changepoint after each of the first
+/// `n - 1` observations, as float64. The arguments are those of
+/// `offline_changepoint_detection`.
+#[pyfunction]
+fn offline_changepoint_marginals<'py>(
+    py: Python<'py>,
+    data: PyReadonlyArray1<'py, f64>,
+    log_prior: PyReadonlyArray1<'py, f64>,
+    alpha: f64,
+    beta: f64,
+    kappa: f64,
+    mu: f64,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let data = contiguous(&data);
+    let (likelihood, lengths) = offline_model(&data, &log_prior, [alpha, beta, kappa, mu])?;
+    let marginals = offline(py, |interrupt| {
+        bcp_core::offline_changepoint_marginals_with(&likelihood, &lengths, interrupt)
+    })?;
+    Ok(PyArray1::from_vec(py, marginals))
+}
+
 /// The detector fed one observation, or one batch, at a time.
 ///
 /// With `max_run_length = k` it keeps run lengths `0..=k` only. Any use from
@@ -199,6 +312,8 @@ impl OnlineDetector {
 #[pymodule]
 fn bayesian_changepoint_rust(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(online_changepoint_detection, module)?)?;
+    module.add_function(wrap_pyfunction!(offline_changepoint_detection, module)?)?;
+    module.add_function(wrap_pyfunction!(offline_changepoint_marginals, module)?)?;
     module.add_class::<OnlineDetector>()?;
     // `maturin develop` builds without optimization by default. The benchmark
     // reads this and refuses such a build.

@@ -184,7 +184,7 @@ def test_matches_enumeration_of_all_segmentations(model, prior_name, n):
 
 @pytest.mark.math
 @pytest.mark.parametrize("seed", range(5))
-def test_matches_enumeration_on_random_series(seed):
+def test_matches_enumeration_on_random_series(seed, backend):
     # No planted change: the posterior is spread over many segmentations.
     n = 10
     gen = torch.Generator().manual_seed(100 + seed)
@@ -195,7 +195,11 @@ def test_matches_enumeration_on_random_series(seed):
         n, lambda a, b: exact.student_t(rows[a:b], 1.0, 1.0, 1.0, 0.0), mass
     )
     log_marginals = offline_changepoint_marginals(
-        data, _log_prior(mass), off.StudentT(device="cpu"), device="cpu"
+        data,
+        _log_prior(mass),
+        off.StudentT(device="cpu"),
+        device="cpu",
+        backend=backend,
     )
     np.testing.assert_allclose(
         log_marginals.exp().numpy(), expected, rtol=1e-9, atol=1e-12
@@ -204,7 +208,7 @@ def test_matches_enumeration_on_random_series(seed):
 
 @pytest.mark.math
 @pytest.mark.parametrize("offset", [1e4, 1e8, 1e10])
-def test_matches_enumeration_far_from_zero(offset):
+def test_matches_enumeration_far_from_zero(offset, backend):
     # Same check with the data at a large offset and the prior mean on it
     # (the case that lost tens of nats before the prefix sums were centered,
     # issue #55). The reference likelihoods are exact on the shifted data.
@@ -216,7 +220,11 @@ def test_matches_enumeration_far_from_zero(offset):
         n, lambda a, b: exact.student_t(rows[a:b], 1.0, 1.0, 1.0, offset), mass
     )
     log_marginals = offline_changepoint_marginals(
-        data, _log_prior(mass), off.StudentT(device="cpu", mu0=offset), device="cpu"
+        data,
+        _log_prior(mass),
+        off.StudentT(device="cpu", mu0=offset),
+        device="cpu",
+        backend=backend,
     )
     np.testing.assert_allclose(
         log_marginals.exp().numpy(), expected, rtol=1e-9, atol=1e-12
@@ -224,7 +232,7 @@ def test_matches_enumeration_far_from_zero(offset):
 
 
 @pytest.mark.math
-def test_sum_is_the_expected_number_of_changepoints():
+def test_sum_is_the_expected_number_of_changepoints(backend):
     # E[number of changepoints | data] by enumeration, as a scalar check on
     # the whole vector.
     n = 9
@@ -235,7 +243,11 @@ def test_sum_is_the_expected_number_of_changepoints():
         n, lambda a, b: exact.student_t(rows[a:b], 1.0, 1.0, 1.0, 0.0), mass
     ).sum()
     log_marginals = offline_changepoint_marginals(
-        data, _log_prior(mass), off.StudentT(device="cpu"), device="cpu"
+        data,
+        _log_prior(mass),
+        off.StudentT(device="cpu"),
+        device="cpu",
+        backend=backend,
     )
     assert abs(log_marginals.exp().sum().item() - expected) < 1e-9
 
@@ -331,14 +343,14 @@ def _library_priors(n):
 @pytest.mark.behavior
 @pytest.mark.parametrize("prior_name", ["const", "geometric", "negative_binomial"])
 @pytest.mark.parametrize("n", [2, 3, 50, 300])
-def test_equals_column_sums_of_the_changepoint_table(prior_name, n):
+def test_equals_column_sums_of_the_changepoint_table(prior_name, n, backend):
     data = _steps(n)
     prior = _library_priors(n)[prior_name]
     _, _, Pcp = offline_changepoint_detection(
-        data, prior, off.StudentT(device="cpu"), device="cpu"
+        data, prior, off.StudentT(device="cpu"), device="cpu", backend=backend
     )
     log_marginals = offline_changepoint_marginals(
-        data, prior, off.StudentT(device="cpu"), device="cpu"
+        data, prior, off.StudentT(device="cpu"), device="cpu", backend=backend
     )
     from_table = torch.exp(Pcp).sum(0)
     assert log_marginals.shape == from_table.shape
@@ -415,10 +427,13 @@ def test_matches_enumeration_without_kept_rows(monkeypatch, prior_name):
 
 
 @pytest.mark.behavior
-def test_finds_planted_changes():
+def test_finds_planted_changes(backend):
     n = 240
     log_marginals = offline_changepoint_marginals(
-        _steps(n), partial(const_prior, p=1 / (n + 1)), off.StudentT(device="cpu")
+        _steps(n),
+        partial(const_prior, p=1 / (n + 1)),
+        off.StudentT(device="cpu"),
+        backend=backend,
     )
     probs = log_marginals.exp()
     assert bool((probs >= 0).all()) and bool((probs <= 1 + 1e-12).all())
@@ -429,12 +444,12 @@ def test_finds_planted_changes():
 
 
 @pytest.mark.behavior
-def test_output_is_float64_on_the_cpu_and_leaves_inputs_alone():
+def test_output_is_float64_on_the_cpu_and_leaves_inputs_alone(backend):
     data = _steps(80).float()  # float32 input
     before = data.clone()
     likelihood = off.StudentT(device="cpu")
     log_marginals = offline_changepoint_marginals(
-        data, partial(const_prior, p=1 / 81), likelihood
+        data, partial(const_prior, p=1 / 81), likelihood, backend=backend
     )
     assert log_marginals.dtype == torch.float64
     assert log_marginals.device.type == "cpu"
@@ -445,7 +460,7 @@ def test_output_is_float64_on_the_cpu_and_leaves_inputs_alone():
 
 @pytest.mark.behavior
 @pytest.mark.parametrize("kind", ["tensor64", "tensor32", "numpy", "list", "column"])
-def test_input_types_agree(kind):
+def test_input_types_agree(kind, backend):
     base = _steps(60)
     data = {
         "tensor64": base,
@@ -456,22 +471,27 @@ def test_input_types_agree(kind):
     }[kind]
     reference = base if kind == "tensor64" else base.float().double()
     prior = partial(const_prior, p=1 / 61)
-    expected = offline_changepoint_marginals(reference, prior, off.StudentT())
-    result = offline_changepoint_marginals(data, prior, off.StudentT())
+    expected = offline_changepoint_marginals(
+        reference, prior, off.StudentT(), backend=backend
+    )
+    result = offline_changepoint_marginals(data, prior, off.StudentT(), backend=backend)
     assert torch.allclose(result, expected, rtol=0.0, atol=1e-10)
 
 
 @pytest.mark.behavior
-def test_single_observation_has_no_changepoint_position():
+def test_single_observation_has_no_changepoint_position(backend):
     result = offline_changepoint_marginals(
-        torch.tensor([1.5]), partial(const_prior, p=0.5), off.StudentT(device="cpu")
+        torch.tensor([1.5]),
+        partial(const_prior, p=0.5),
+        off.StudentT(device="cpu"),
+        backend=backend,
     )
     assert result.shape == (0,)
     assert result.dtype == torch.float64
 
 
 @pytest.mark.behavior
-def test_two_observations_closed_form():
+def test_two_observations_closed_form(backend):
     # One possible changepoint: p g(1) L(0) L(1) against (1 - g(1)) L(0, 1).
     data = torch.tensor([0.3, 2.1], dtype=torch.float64)
     likelihood = off.StudentT(device="cpu")
@@ -479,33 +499,41 @@ def test_two_observations_closed_form():
     whole = likelihood.pdf(data, 0, 2) + math.log(0.8)
     expected = split - math.log(math.exp(split) + math.exp(whole))
     result = offline_changepoint_marginals(
-        data, lambda length: math.log(0.2), off.StudentT(device="cpu")
+        data, lambda length: math.log(0.2), off.StudentT(device="cpu"), backend=backend
     )
     assert abs(result.item() - expected) < 1e-12
 
 
 @pytest.mark.behavior
-def test_constant_series():
+def test_constant_series(backend):
     n = 40
     prior = partial(const_prior, p=1 / (n + 1))
     data = torch.full((n,), 7.0, dtype=torch.float64)
-    log_marginals = offline_changepoint_marginals(data, prior, off.StudentT())
-    _, _, Pcp = offline_changepoint_detection(data, prior, off.StudentT())
+    log_marginals = offline_changepoint_marginals(
+        data, prior, off.StudentT(), backend=backend
+    )
+    _, _, Pcp = offline_changepoint_detection(
+        data, prior, off.StudentT(), backend=backend
+    )
     assert bool(torch.isfinite(log_marginals).all())
     assert torch.allclose(log_marginals.exp(), torch.exp(Pcp).sum(0), atol=1e-12)
     assert log_marginals.exp().max() < 0.5
 
 
 @pytest.mark.behavior
-def test_impossible_lengths_give_exact_zeros():
+def test_impossible_lengths_give_exact_zeros(backend):
     # A prior with no mass on lengths 1 and 2: no segment can end at index 0
     # or 1. The last segment may have any length, so nothing else is ruled
     # out.
     n = 12
     prior = partial(negative_binomial_prior, k=3, p=0.5)
     data = _steps(n)
-    log_marginals = offline_changepoint_marginals(data, prior, off.StudentT())
-    _, _, Pcp = offline_changepoint_detection(data, prior, off.StudentT())
+    log_marginals = offline_changepoint_marginals(
+        data, prior, off.StudentT(), backend=backend
+    )
+    _, _, Pcp = offline_changepoint_detection(
+        data, prior, off.StudentT(), backend=backend
+    )
     assert bool(torch.isneginf(log_marginals[:2]).all())
     assert bool(torch.isfinite(log_marginals[2:]).all())
     assert torch.allclose(log_marginals.exp(), torch.exp(Pcp).sum(0), atol=1e-12)
@@ -513,7 +541,7 @@ def test_impossible_lengths_give_exact_zeros():
 
 
 @pytest.mark.behavior
-def test_stays_finite_where_the_table_underflows():
+def test_stays_finite_where_the_table_underflows(backend):
     # A prior that makes every changepoint cost exp(-800): the one huge
     # change is still certain, and a second changepoint away from it has
     # probability near exp(-800), below the smallest positive float64. The
@@ -526,8 +554,12 @@ def test_stays_finite_where_the_table_underflows():
     def prior(length):
         return -800.0
 
-    log_marginals = offline_changepoint_marginals(data, prior, off.StudentT())
-    _, _, Pcp = offline_changepoint_detection(data, prior, off.StudentT())
+    log_marginals = offline_changepoint_marginals(
+        data, prior, off.StudentT(), backend=backend
+    )
+    _, _, Pcp = offline_changepoint_detection(
+        data, prior, off.StudentT(), backend=backend
+    )
     from_table = torch.exp(Pcp).sum(0)
     assert bool(torch.isfinite(log_marginals).all())
     change = n // 2 - 1
@@ -543,20 +575,27 @@ def test_stays_finite_where_the_table_underflows():
 
 
 @pytest.mark.behavior
-def test_rejects_what_the_detector_rejects():
+def test_rejects_what_the_detector_rejects(backend):
     data = _steps(20)
     with pytest.raises(ValueError, match="total mass"):
-        offline_changepoint_marginals(data, partial(const_prior, p=0.5), off.StudentT())
+        offline_changepoint_marginals(
+            data, partial(const_prior, p=0.5), off.StudentT(), backend=backend
+        )
     with pytest.raises(ValueError, match="NaN or Inf"):
         offline_changepoint_marginals(
             torch.tensor([1.0, float("nan"), 2.0]),
             partial(const_prior, p=0.1),
             off.StudentT(),
+            backend=backend,
         )
     with pytest.raises(ValueError, match="at least one observation"):
         offline_changepoint_marginals(
-            torch.empty(0), partial(const_prior, p=0.1), off.StudentT()
+            torch.empty(0), partial(const_prior, p=0.1), off.StudentT(), backend=backend
         )
+
+
+@pytest.mark.behavior
+def test_rejects_data_of_another_dimension_than_the_likelihood():
     with pytest.raises(ValueError, match="2-dimensional observations"):
         offline_changepoint_marginals(
             torch.randn(10, 3), partial(const_prior, p=0.05), off.MultivariateT(dims=2)

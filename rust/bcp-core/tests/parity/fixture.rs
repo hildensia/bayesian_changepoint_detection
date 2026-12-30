@@ -35,6 +35,10 @@ impl Fixture {
         }
     }
 
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     pub fn values(&self, key: &str) -> &[f64] {
         self.entries
             .get(key)

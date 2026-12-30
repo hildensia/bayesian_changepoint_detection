@@ -116,7 +116,7 @@ Result files are in [`results/`](results/).
 | `2026-12-20-intel-i5-5257u-cpu.json` | The 1.3.1 code against `v1.3.0` in one run on that Intel machine |
 | `2026-12-29-intel-i5-5257u-cpu-1-thread.json`, `2026-12-29-intel-i5-5257u-cpu-default-threads.json` | A newer run of the 1.3.1 code on that machine, with 1 and 2 threads. It is the baseline for the Rust backend |
 | [`2026-12-29-intel-i5-5257u-profile.md`](results/2026-12-29-intel-i5-5257u-profile.md) | What limits each workload in that baseline |
-| [`2026-12-29-intel-i5-5257u-rust-backend.md`](results/2026-12-29-intel-i5-5257u-rust-backend.md) | `backend="rust"` against `backend="torch"` |
+| [`2026-12-29-intel-i5-5257u-rust-backend.md`](results/2026-12-29-intel-i5-5257u-rust-backend.md), [`2026-12-29-intel-i5-5257u-rust-backend-offline.md`](results/2026-12-29-intel-i5-5257u-rust-backend-offline.md) | `backend="rust"` against `backend="torch"`, online and offline, with `rust_backend.py` |
 | [`2026-11-05-titan-xp-cuda.md`](results/2026-11-05-titan-xp-cuda.md) | The CUDA table in [`docs/devices.md`](../docs/devices.md) |
 
 ## Profiling
