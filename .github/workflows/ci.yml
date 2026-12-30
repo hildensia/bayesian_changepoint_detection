@@ -195,13 +195,9 @@ jobs:
             runner: ubuntu-24.04
           - platform: linux-aarch64
             runner: ubuntu-24.04-arm
+          # Not macos-latest: on 2026-12-30 it and macos-15 waited 15 minutes
+          # for a runner and were cancelled, twice. macos-26 started at once.
           - platform: macos-arm64
-            runner: macos-latest
-          - platform: probe-macos-15
-            runner: macos-15
-          - platform: probe-macos-14
-            runner: macos-14
-          - platform: probe-macos-26
             runner: macos-26
           - platform: windows-x86_64
             runner: windows-latest
@@ -273,6 +269,9 @@ jobs:
     # published package do, and skip the tests that need it.
     name: rust-backend (${{ matrix.platform }}, ${{ matrix.python-version }})
     needs: rust-wheels
+    # A platform whose wheel failed must not skip the other platforms. Its
+    # own leg then fails at the download.
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -292,7 +291,7 @@ jobs:
             python-version: "3.13"
             select: "-k rust"
           - platform: macos-arm64
-            runner: macos-latest
+            runner: macos-26
             python-version: "3.13"
             select: "-k rust"
           - platform: windows-x86_64
