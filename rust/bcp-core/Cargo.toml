@@ -1,6 +1,6 @@
 [package]
 name = "bcp-core"
-description = "Bayesian online changepoint detection (Adams and MacKay 2007) in log space, with no Python dependency"
+description = "Bayesian changepoint detection in log space, online (Adams and MacKay 2007) and offline (Fearnhead 2006), with no Python dependency"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

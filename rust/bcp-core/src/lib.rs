@@ -1,10 +1,11 @@
-//! Bayesian online changepoint detection (Adams and MacKay 2007), the Rust
-//! core of the Python package `bayesian-changepoint`.
+//! Bayesian changepoint detection, the Rust core of the Python package
+//! `bayesian-changepoint`: the online recursion of Adams and MacKay (2007)
+//! and the offline recursions of Fearnhead (2006).
 //!
 //! The crate depends on no Python and no array library. A series is a
 //! `&[f64]`, and results are plain slices and vectors.
 //!
-//! # Data shapes
+//! # Data shapes of the online detector
 //!
 //! - **Run-length posterior.** A vector indexed by run length `r`, the
 //!   number of observations since the last changepoint. The state is its
@@ -24,11 +25,30 @@
 //!   matrix `R[r, t]` with one column per prefix of the series, and the MAP
 //!   run length of each column.
 //!
+//! # Data shapes of the offline recursions
+//!
+//! - **Segment likelihood.** `P[a, t]`, the log marginal likelihood of
+//!   `data[a..=t]` as one segment, from a [`SegmentLikelihood`]. It fills
+//!   one row at a time, all segments with the same start. For
+//!   [`SegmentStudentT`] the state is two prefix sums of the centered data
+//!   and a table of constants by segment length.
+//! - **Length prior.** `ln g(l)` per segment length, a [`LengthPrior`].
+//! - **Output.** [`offline_changepoint_detection`] returns
+//!   [`OfflineTables`]: `Q` with one entry per observation, and the matrices
+//!   `P` and `Pcp` in row-major order. [`offline_changepoint_marginals`]
+//!   returns one log probability per position between two observations, in
+//!   `O(n)` memory.
+//! - **Transition matrix.** `W[a, t]`, the probability that the segment
+//!   starting at `a` ends at `t`. The rows of `Pcp` are products with it,
+//!   and [`ProductSettings`] says how they keep entries below the range of
+//!   `f64`.
+//!
 //! # Precision
 //!
-//! The state type `T` is [`f32`] or [`f64`] (the sealed trait [`Real`]).
-//! Observations and prior parameters are `f64` in both cases, as in the
-//! Torch backend, whose state is float32.
+//! The state type `T` of the online detector is [`f32`] or [`f64`] (the
+//! sealed trait [`Real`]). Observations and prior parameters are `f64` in
+//! both cases, as in the Torch backend, whose state is float32. The offline
+//! recursions are `f64` throughout, in log space.
 //!
 //! # Example
 //!
@@ -51,14 +71,26 @@ mod batch;
 mod detector;
 mod error;
 mod hazard;
+mod length_prior;
 mod likelihood;
+mod logspace;
+mod offline;
 mod real;
+mod segment;
 mod student_t;
+mod transition;
 
 pub use batch::{map_changepoints, online_changepoint_detection, RunLengthPosterior};
 pub use detector::OnlineDetector;
 pub use error::Error;
 pub use hazard::{ConstantHazard, Hazard};
+pub use length_prior::LengthPrior;
 pub use likelihood::Likelihood;
+pub use offline::{
+    offline_changepoint_detection, offline_changepoint_detection_into,
+    offline_changepoint_marginals, offline_changepoint_marginals_with, OfflineTables,
+};
 pub use real::Real;
+pub use segment::{SegmentLikelihood, SegmentStudentT};
 pub use student_t::StudentT;
+pub use transition::ProductSettings;
