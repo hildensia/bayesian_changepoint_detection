@@ -225,9 +225,8 @@ The table shows three things:
 - The offline detector, with no tuning, beats default BOCPD on both metrics.
 - The filtered readout reports changes as the data arrive. On whole-series
   segmentation, it scores below the baseline of no changepoints. Without
-  hindsight, trends and slow drifts
-  restart the run length repeatedly. For a finished series, use
-  `viterbi_changepoints` or the offline detector.
+  hindsight, trends and slow drifts restart the run length repeatedly. For a
+  finished series, use `viterbi_changepoints` or the offline detector.
 
 The oracle rows use the best setting per series and metric, chosen on the
 evaluation data itself. They are an upper bound, not an achievable score.
