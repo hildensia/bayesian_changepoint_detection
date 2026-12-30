@@ -51,12 +51,13 @@ details.
   Version 1.0.0 gets float32 input, because its multivariate online likelihood
   fails on float64.
 - **Timing.** The report gives the median of up to `--repeats` timed calls, and
-  the JSON adds the range and the number of calls. An untimed warm-up call on a
-  40-point series precedes each timed call. The worker stops once the timed
-  calls exceed the budget. It skips a size whose time for one call,
-  extrapolated quadratically from the previous size, exceeds the budget. It
-  synchronizes an accelerator before it reads the clock. Moving the data to the
-  device is timed.
+  the JSON adds the range and the number of calls. The worker makes one warm-up
+  call on a 40-point series first, and another untimed one before each timed
+  call. It stops once the timed calls exceed the budget. The driver skips a
+  size whose time for one call, extrapolated quadratically from the previous
+  size, exceeds the budget. The worker synchronizes an accelerator before it
+  reads the clock. Moving the data to the device is timed, and preparing them
+  is not.
 - **Load and reruns.** Each case records the load average. On Linux, each timed
   run also records `other_cpu`, the average number of cores that other
   processes kept busy. `--rerun FILE` repeats the noisy cases. The new runs
@@ -71,7 +72,7 @@ details.
   and observations per second. The first 1,000 observations are cheaper,
   because `max_run_length` is not reached yet.
 - **Memory.** The JSON has the increase of the peak resident set size
-  (`ru_maxrss`) over its value after the warm-up. It includes allocator slack,
+  (`ru_maxrss`) over its value after the first warm-up. It includes allocator slack,
   so it is a coarse guide.
 - **Detection quality.** Every timed call is scored against the true segment
   starts with the F1 of van den Burg and Williams (2020), at a margin of 5
@@ -112,8 +113,8 @@ Result files are in [`results/`](results/).
 |---|---|
 | `2026-11-05-apple-m1-cpu.json` | The 1.2.2 column of the speed table in [`docs/performance.md`](../docs/performance.md) |
 | `2026-09-23-apple-m1-cpu.json` | The older versions in that table |
-| `2026-12-18-intel-i5-5257u-cpu.json` | The same suite on the 1.3.0 code, on an Intel i5-5257U. Its times are not comparable with that table |
-| `2026-12-20-intel-i5-5257u-cpu.json` | The 1.3.1 code against `v1.3.0` in one run on that Intel machine |
+| `2026-12-18-intel-i5-5257u-cpu.json` | The same suite on the 1.3.0 code, on an Intel i5-5257U. Its times are not comparable with that table. The code is `master` at 4151159 with the version bump uncommitted, hence `-dirty` |
+| `2026-12-20-intel-i5-5257u-cpu.json` | The 1.3.1 code against `v1.3.0` in one run on that Intel machine. `current` is the release branch with the version bump committed |
 | `2026-12-29-intel-i5-5257u-cpu-1-thread.json`, `2026-12-29-intel-i5-5257u-cpu-default-threads.json` | A newer run of the 1.3.1 code on that machine, with 1 and 2 threads. It is the baseline for the Rust backend |
 | [`2026-12-29-intel-i5-5257u-profile.md`](results/2026-12-29-intel-i5-5257u-profile.md) | What limits each workload in that baseline |
 | [`2026-12-29-intel-i5-5257u-rust-backend.md`](results/2026-12-29-intel-i5-5257u-rust-backend.md), [`2026-12-29-intel-i5-5257u-rust-backend-offline.md`](results/2026-12-29-intel-i5-5257u-rust-backend-offline.md) | `backend="rust"` against `backend="torch"`, online and offline, with `rust_backend.py` |

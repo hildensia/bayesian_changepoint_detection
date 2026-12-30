@@ -31,8 +31,8 @@ row of that column works out to 144 µs per observation.
 
 ### 1.3.1 against 1.3.0
 
-The table above stops at 1.2.2. Version 1.3.0 changes none of its timings.
-Version 1.3.1 changes the offline table from 400 points on. One run on an Intel
+The table above stops at 1.2.2. Version 1.3.0 changes nothing that affects its
+timings. Version 1.3.1 changes the offline table from 400 points on. One run on an Intel
 i5-5257U with 2 threads times both versions:
 
 | Workload | 1.3.1 | 1.3.0 |
@@ -41,8 +41,9 @@ i5-5257U with 2 threads times both versions:
 | Offline `StudentT`, 2,000 points | 1.6 s | 8.1 s |
 | Offline `MultivariateT`, 5-D, 1,000 points | 1.9 s | 2.6 s |
 
-Detections are the same in both, and the online and streaming code did not
-change.
+Detections are the same in both. The online and streaming code did not change,
+so the differences between the two versions in their times, up to 1.8 times,
+are noise from that one run.
 
 The [benchmark README](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/README.md#results)
 lists the other runs on that Intel machine. The

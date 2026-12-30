@@ -123,7 +123,8 @@ detector you used, Adams & MacKay (2007) or Fearnhead (2006).
 ## 🙏 Acknowledgements
 
 Johannes Kulick wrote the original NumPy implementation and owns this
-repository. Esteban Carisimo wrote the PyTorch version and maintains it.
+repository. Esteban Carisimo wrote the PyTorch version, packaged it for PyPI,
+added the Rust backend, and maintains the library.
 
 ## 📄 License
 
