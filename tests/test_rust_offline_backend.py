@@ -142,6 +142,29 @@ def test_the_table_keeps_the_entries_below_the_float64_range():
 
 @needs_rust
 @pytest.mark.behavior
+@pytest.mark.parametrize("log_mass", [-1e9, -1e12, -1e300])
+def test_a_finite_log_prior_far_below_float64_agrees_with_torch(log_mass):
+    # Segments shorter than 40 are all but impossible, so whole blocks of a
+    # row of Pcp hold log values of a few times log_mass, which a 32-bit
+    # exponent of the row products does not cover. Torch takes the
+    # log-space sum at this length.
+    n = 120
+    data = torch.as_tensor(make_data(n)[0])
+
+    def prior(length):
+        return log_mass if length < 40 else math.log(1 / (n + 1))
+
+    expected, actual = both_backends(offline_changepoint_detection, data, prior)
+    for name, reference, table in zip(("Q", "P", "Pcp"), expected, actual):
+        # Relative to the size of a log value, which reaches 3e300 here.
+        size = reference.abs().clamp(min=1, max=1e308)
+        assert log_difference(reference / size, table / size) < 1e-10, name
+    assert float(torch.exp(actual[2]).sum(0).max()) <= 1 + 1e-12
+    assert int((actual[2] < log_mass).sum()) > 100
+
+
+@needs_rust
+@pytest.mark.behavior
 def test_memory_layouts_and_shapes_give_the_same_result():
     series = torch.as_tensor(make_data(120)[0])
     prior = PRIORS["const"](len(series))
@@ -311,14 +334,19 @@ def native_marginals(n):
 
 @needs_rust
 @pytest.mark.behavior
-def test_the_extension_rejects_tables_of_another_shape():
+def test_the_extension_rejects_tables_of_another_shape_or_order():
     extension = _rust_backend._load_extension()
     data, log_prior = np.zeros(4), np.full(4, math.log(0.2))
     Q, P, Pcp = np.empty(4), np.empty((4, 4)), np.empty((3, 3))
     extension.offline_changepoint_detection(data, log_prior, Q, P, Pcp, 1, 1, 1, 0)
-    with pytest.raises(ValueError, match="must have shapes"):
+    with pytest.raises(ValueError, match="C-contiguous with shapes"):
         extension.offline_changepoint_detection(
             data, log_prior, Q, P, np.empty((4, 4)), 1, 1, 1, 0
+        )
+    # Rows of a Fortran-ordered table would be written as its columns.
+    with pytest.raises(ValueError, match="C-contiguous with shapes"):
+        extension.offline_changepoint_detection(
+            data, log_prior, Q, np.empty((4, 4), order="F"), Pcp, 1, 1, 1, 0
         )
     with pytest.raises(ValueError, match="covers 2 segment lengths"):
         extension.offline_changepoint_marginals(data, log_prior[:2], 1, 1, 1, 0)

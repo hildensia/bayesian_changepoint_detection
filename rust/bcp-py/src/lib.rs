@@ -21,7 +21,7 @@ use bcp_core::{ConstantHazard, Error, LengthPrior, ProductSettings, SegmentStude
 use numpy::{
     PyArray1, PyReadonlyArray1, PyReadwriteArray1, PyReadwriteArray2, PyUntypedArrayMethods,
 };
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
 type Detector = bcp_core::OnlineDetector<f32, ConstantHazard, StudentT<f32>>;
@@ -160,7 +160,10 @@ fn offline<T: Send>(
     });
     match signal {
         Some(raised) => Err(raised),
-        None => result.map_err(value_error),
+        None => result.map_err(|error| match error {
+            Error::OutOfMemory { .. } => PyMemoryError::new_err(error.to_string()),
+            other => value_error(other),
+        }),
     }
 }
 
@@ -198,16 +201,18 @@ fn offline_changepoint_detection<'py>(
     let data = contiguous(&data);
     let n = data.len();
     let side = n.saturating_sub(1);
-    if q.shape() != [n] || p.shape() != [n, n] || pcp.shape() != [side, side] {
+    let shapes = q.shape() == [n] && p.shape() == [n, n] && pcp.shape() == [side, side];
+    // `as_slice_mut` takes a Fortran-ordered array too, and the rows would
+    // be written as columns.
+    if !shapes || !q.is_c_contiguous() || !p.is_c_contiguous() || !pcp.is_c_contiguous() {
         return Err(PyValueError::new_err(format!(
-            "q, p and pcp must have shapes ({n},), ({n}, {n}) and ({side}, {side}), got {:?}, {:?} and {:?}",
+            "q, p and pcp must be C-contiguous with shapes ({n},), ({n}, {n}) and ({side}, {side}), got {:?}, {:?} and {:?}",
             q.shape(),
             p.shape(),
             pcp.shape()
         )));
     }
     let (likelihood, lengths) = offline_model(&data, &log_prior, [alpha, beta, kappa, mu])?;
-    // `as_slice_mut` fails for an array that is not contiguous.
     let (q, p, pcp) = (q.as_slice_mut()?, p.as_slice_mut()?, pcp.as_slice_mut()?);
     offline(py, |interrupt| {
         bcp_core::offline_changepoint_detection_into(

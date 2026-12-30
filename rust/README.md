@@ -231,7 +231,8 @@ The offline recursions are `f64` only:
 | Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 5.6e-9 |
 
 On the series of the last row, the prefix sums of both backends lose digits.
-The crate is within 7.8e-10 of exact sums and Torch within 7.2e-10.
+Against exact sums, the segment log likelihoods of both are off by up to 1.6e-8
+over a sample of the table (every 7th start, every 11th end).
 
 The online table leaves out `torch_underflow`, where Torch fails. On that series
 the crate is within 4.9e-14 (`f64`) and 2.9e-5 (`f32`, with the bound) of

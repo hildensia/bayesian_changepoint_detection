@@ -187,7 +187,7 @@ pub fn offline_changepoint_detection_into<L: SegmentLikelihood>(
     if n < 3 {
         return Ok(());
     }
-    let mut rows = TransitionRows::new(p, q, log_mass, products);
+    let mut rows = TransitionRows::new(p, q, log_mass, products)?;
     for j in 1..side {
         if interrupt() {
             return Err(Error::Interrupted);

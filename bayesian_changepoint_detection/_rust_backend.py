@@ -195,8 +195,9 @@ def offline_changepoint_detection(
     extension = _load_extension()
     series = _offline_series(data)
     n = len(series)
-    # Torch allocates the tables, so a series too long for memory raises the
-    # same error on both backends. The extension writes every entry.
+    # Torch allocates the tables, so a series too long for them raises the
+    # same error on both backends. The extension writes every entry, and
+    # raises MemoryError if its own transition matrix does not fit.
     Q = torch.empty(n, dtype=torch.float64, device="cpu")
     P = torch.empty(n, n, dtype=torch.float64, device="cpu")
     Pcp = torch.empty(n - 1, n - 1, dtype=torch.float64, device="cpu")

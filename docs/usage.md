@@ -239,11 +239,14 @@ The backends differ in these ways:
   `exp(-745)`, the smallest float64.
 - On a series with level shifts of 300 standard deviations, the log values differ
   by 9.2e-9. Both backends take the segment sums from prefix sums, which lose
-  digits on such a series. Each is within 7.8e-10 of exact sums there.
+  digits on such a series. Against exact sums, the segment log likelihoods of
+  both backends are off by up to 1.6e-8 there.
 - Rust rejects a likelihood prior with `alpha0`, `beta0`, or `kappa0` that is not
   positive and finite, or with a `mu0` that is not finite. It also rejects a
   prior function that returns NaN, and a series whose squared distances to its
   mean overflow float64. PyTorch returns NaN in these cases.
+- Rust raises `MemoryError` when its transition matrix of `4 n^2` bytes does not
+  fit, where Torch raises `RuntimeError` for a table that does not fit.
 - Rust raises `ValueError` for a finite `truncate` and for data that require a
   gradient. It does not move an MPS request to the CPU.
 - Rust reads the likelihood and caches no statistics on it.

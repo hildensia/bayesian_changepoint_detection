@@ -71,39 +71,40 @@ impl ProductSettings {
     }
 }
 
-/// `2^exponent` for `exponent <= 0`, and 0 below `2^-1000`.
+/// `2^exponent` for an integer `exponent <= 0`, and 0 below `2^-1000`.
 #[inline]
-fn power_of_two(exponent: i32) -> f64 {
-    if exponent < -1000 {
+fn power_of_two(exponent: f64) -> f64 {
+    if exponent < -1000.0 {
         0.0
     } else {
-        f64::from_bits(((1023 + exponent) as u64) << 52)
+        f64::from_bits(((1023 + exponent as i64) as u64) << 52)
     }
 }
 
 /// A sum of positive terms whose sizes span more than the range of `f64`:
-/// `mantissa * 2^exponent`.
+/// `mantissa * 2^exponent`. The exponent is an integer held as `f64`: a log
+/// prior of -1e9 puts it past the range of `i32`.
 #[derive(Debug, Clone, Copy)]
 struct ScaledSum {
     mantissa: f64,
-    exponent: i32,
+    exponent: f64,
 }
 
 impl ScaledSum {
     const ZERO: Self = Self {
         mantissa: 0.0,
-        exponent: 0,
+        exponent: 0.0,
     };
 
     /// Adds `value * 2^exponent`. `value` is a normal, positive `f64`.
     #[inline]
-    fn add(&mut self, value: f64, exponent: i32) {
+    fn add(&mut self, value: f64, exponent: f64) {
         debug_assert!(value >= f64::MIN_POSITIVE);
         // value = fraction * 2^own with fraction in [1, 2).
         let bits = value.to_bits();
         let own = ((bits >> 52) & 0x7ff) as i32 - 1023;
+        let exponent = exponent + f64::from(own);
         let fraction = f64::from_bits((bits & !(0x7ff << 52)) | (1023 << 52));
-        let exponent = exponent + own;
         if self.mantissa == 0.0 {
             *self = Self {
                 mantissa: fraction,
@@ -114,7 +115,7 @@ impl ScaledSum {
         // Scaling by a power of two is exact, and a term more than 2^1000
         // below the other is far below its rounding.
         let above = exponent - self.exponent;
-        if above > 0 {
+        if above > 0.0 {
             self.mantissa = self.mantissa * power_of_two(-above) + fraction;
             self.exponent = exponent;
         } else {
@@ -126,8 +127,7 @@ impl ScaledSum {
         if self.mantissa == 0.0 {
             return NEG_INF;
         }
-        let exponent = f64::from(self.exponent);
-        self.mantissa.ln() + exponent * LN2_LOW + exponent * LN2_HIGH
+        self.mantissa.ln() + self.exponent * LN2_LOW + self.exponent * LN2_HIGH
     }
 }
 
@@ -154,10 +154,25 @@ pub(crate) struct TransitionRows {
 
 impl TransitionRows {
     /// From `P` (`n` by `n`, row-major), `Q` and `ln g(l)` at `l - 1`.
-    pub(crate) fn new(p: &[f64], q: &[f64], log_mass: &[f64], settings: &ProductSettings) -> Self {
+    ///
+    /// The matrix takes `4 n^2` bytes: failing to allocate it is an error
+    /// and not an abort.
+    pub(crate) fn new(
+        p: &[f64],
+        q: &[f64],
+        log_mass: &[f64],
+        settings: &ProductSettings,
+    ) -> Result<Self, Error> {
         let n = q.len();
         let size = n - 2;
-        let mut transition = vec![0.0; size * (size + 1) / 2];
+        let entries = size * (size + 1) / 2;
+        let mut transition = Vec::new();
+        transition
+            .try_reserve_exact(entries)
+            .map_err(|_| Error::OutOfMemory {
+                bytes: entries.saturating_mul(8),
+            })?;
+        transition.resize(entries, 0.0);
         let mut reach = vec![0; size];
         let mut filled = 0;
         for i in 0..size {
@@ -186,7 +201,7 @@ impl TransitionRows {
                 }
             }
         }
-        Self {
+        Ok(Self {
             n,
             size,
             settings: *settings,
@@ -196,7 +211,7 @@ impl TransitionRows {
             sums: vec![ScaledSum::ZERO; size],
             running: Vec::with_capacity(size + 1),
             terms: Vec::with_capacity(size),
-        }
+        })
     }
 
     /// Where row `i` starts in `transition`.
@@ -251,7 +266,6 @@ impl TransitionRows {
                         *sum += weight * transition;
                     }
                 }
-                let scale = scale as i32;
                 for (sum, &partial) in self.sums[start..].iter_mut().zip(&self.partial[start..]) {
                     if partial > 0.0 {
                         sum.add(partial, scale);
@@ -309,5 +323,23 @@ impl TransitionRows {
                 .push(p[(i + 1) * n + c + 1] + q[c + 2] + log_mass[c - i] + head);
         }
         log_sum_exp(&self.terms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScaledSum;
+
+    /// `2^e + 2^(e - 1)` for exponents past `i32`, against the closed form
+    /// `e ln 2 + ln 1.5`.
+    #[test]
+    fn a_scaled_sum_holds_exponents_past_32_bits() {
+        for exponent in [-3.0e9, -1.0e12, -1.0e300] {
+            let mut sum = ScaledSum::ZERO;
+            sum.add(1.0, exponent);
+            sum.add(0.5, exponent);
+            let expected = exponent * std::f64::consts::LN_2 + 1.5_f64.ln();
+            assert!(((sum.ln() - expected) / expected).abs() < 1e-15);
+        }
     }
 }
