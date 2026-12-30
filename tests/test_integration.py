@@ -32,7 +32,7 @@ pytestmark = pytest.mark.behavior
 class TestIntegration:
     """Integration tests for the complete system."""
 
-    def test_basic_online_detection_flow(self):
+    def test_basic_online_detection_flow(self, backend):
         """Test the complete online detection workflow."""
         # Generate test data
         partition, data = generate_mean_shift_example(
@@ -45,7 +45,7 @@ class TestIntegration:
 
         # Run detection
         R, map_run_lengths = online_changepoint_detection(
-            data.squeeze(), hazard_func, likelihood, device="cpu"
+            data.squeeze(), hazard_func, likelihood, device="cpu", backend=backend
         )
 
         # Verify outputs
@@ -205,7 +205,7 @@ class TestIntegration:
         assert torch.isfinite(R).all()
         assert torch.all(map_run_lengths.cpu() <= torch.arange(len(map_run_lengths)))
 
-    def test_numerical_stability(self):
+    def test_numerical_stability(self, backend):
         """Test numerical stability with extreme parameter values."""
         # Generate data with small variance
         data = torch.randn(100) * 0.01
@@ -215,12 +215,14 @@ class TestIntegration:
         likelihood = StudentT(alpha=0.001, beta=0.001, kappa=0.1, mu=0)
 
         # Should not produce NaN or infinite values
-        R, map_run_lengths = online_changepoint_detection(data, hazard_func, likelihood)
+        R, map_run_lengths = online_changepoint_detection(
+            data, hazard_func, likelihood, backend=backend
+        )
 
         assert torch.isfinite(R).all()
         assert torch.all(map_run_lengths >= 0)
 
-    def test_empty_and_small_data(self):
+    def test_empty_and_small_data(self, backend):
         """Test handling of edge cases with small datasets."""
         # Very small dataset
         data = torch.tensor([1.0, 2.0])
@@ -229,7 +231,9 @@ class TestIntegration:
         likelihood = StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
 
         # Should handle gracefully
-        R, map_run_lengths = online_changepoint_detection(data, hazard_func, likelihood)
+        R, map_run_lengths = online_changepoint_detection(
+            data, hazard_func, likelihood, backend=backend
+        )
 
         assert len(map_run_lengths) == 3  # len(data) + 1
         assert torch.isfinite(R).all()
@@ -271,7 +275,7 @@ class TestIntegration:
 class TestPerformanceIntegration:
     """Performance-focused integration tests."""
 
-    def test_large_dataset_online(self):
+    def test_large_dataset_online(self, backend):
         """Test online detection on a larger dataset."""
         # Generate larger dataset
         partition, data = generate_mean_shift_example(
@@ -283,7 +287,7 @@ class TestPerformanceIntegration:
 
         # Should complete without memory issues
         R, map_run_lengths = online_changepoint_detection(
-            data.squeeze(), hazard_func, likelihood
+            data.squeeze(), hazard_func, likelihood, backend=backend
         )
 
         assert torch.isfinite(R).all()
@@ -309,7 +313,7 @@ class TestPerformanceIntegration:
 class TestRegressionAgainstOriginal:
     """Tests to ensure refactored code produces similar results to original."""
 
-    def test_simple_detection_regression(self):
+    def test_simple_detection_regression(self, backend):
         """Test that we get reasonable changepoint detection on known data."""
         # Create data with obvious changepoints
         segment1 = torch.zeros(50)
@@ -327,7 +331,9 @@ class TestRegressionAgainstOriginal:
         )  # More frequent changepoints expected
         likelihood = StudentT(alpha=0.01, beta=0.01, kappa=1, mu=0)  # More sensitive
 
-        R, map_run_lengths = online_changepoint_detection(data, hazard_func, likelihood)
+        R, map_run_lengths = online_changepoint_detection(
+            data, hazard_func, likelihood, backend=backend
+        )
 
         # Should detect changepoints around positions 50 and 100: the MAP
         # run length resets there, and the lagged probability peaks there.

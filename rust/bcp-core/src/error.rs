@@ -44,10 +44,12 @@ pub enum Error {
         /// number of observations the stream had accepted before it.
         index: usize,
     },
-    /// No run length has a finite, nonzero predictive density for an
-    /// observation, so the posterior after it is undefined. This needs
-    /// arithmetic overflow in the statistics (in `f32`, observations about
-    /// `1e19` apart). A density that is only very small is handled.
+    /// No run length that the detector keeps has a finite, positive
+    /// probability after an observation. Two things cause it. The squared
+    /// distance to the mean, divided by `beta`, overflows the state type for
+    /// every run length (in `f32` with `beta = 0.1`, a distance of about
+    /// `1e19`). Or the hazard is 0, so the run length only grows, and it passes
+    /// `max_run_length`. A density below the smallest `f32` does not cause it.
     DegeneratePosterior {
         /// Position of the observation, as in `NonFiniteObservation`.
         index: usize,
@@ -90,7 +92,7 @@ impl fmt::Display for Error {
             ),
             Error::DegeneratePosterior { index } => write!(
                 f,
-                "observation {index} has no finite predictive density under any run length"
+                "no run length has a finite, positive probability after observation {index}"
             ),
             Error::LagOutOfRange { lag, max } => {
                 write!(f, "lag must be in [0, {max}], got {lag}")

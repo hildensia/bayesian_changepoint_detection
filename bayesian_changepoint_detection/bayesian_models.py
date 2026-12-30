@@ -11,6 +11,8 @@ from typing import Callable, Optional, Union
 
 import torch
 
+from . import _rust_backend
+from ._rust_backend import check_backend, parse_model
 from .device import ensure_tensor, get_device
 from .offline_likelihoods import BaseLikelihood as OfflineLikelihood
 from .online_likelihoods import BaseLikelihood as OnlineLikelihood
@@ -694,6 +696,8 @@ def online_changepoint_detection(
     hazard_function: Callable[[torch.Tensor], torch.Tensor],
     likelihood_model: OnlineLikelihood,
     device: Optional[Union[str, torch.device]] = None,
+    *,
+    backend: str = "torch",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Online Bayesian changepoint detection with run length filtering.
@@ -712,6 +716,12 @@ def online_changepoint_detection(
         Online likelihood model that maintains sufficient statistics.
     device : str, torch.device, or None, optional
         Device to place tensors on.
+    backend : {"torch", "rust"}, optional
+        ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
+        (experimental) runs it in the extension module
+        ``bayesian_changepoint_rust``, on the CPU, for
+        ``partial(constant_hazard, lam)`` with ``online_likelihoods.StudentT``.
+        See Notes.
 
     Returns
     -------
@@ -766,17 +776,42 @@ def online_changepoint_detection(
     version restores the pre-1.0 return value (the MAP run length) and adds
     ``changepoint_probabilities`` for the lagged probability.
 
+    **What differs with** ``backend="rust"``. The return values have the same
+    types, dtypes and shapes. Probabilities differ by float32 rounding, which
+    grows with the run length: by 1.1e-5 on a benchmark series of 1,000
+    points, and by 7.5e-5 on one of 5,000. Otherwise:
+
+    - The recursion runs on logarithms, so an outlier whose predictive
+      densities are below the float32 range keeps a correct posterior. In
+      Torch, the posterior is all zeros from that column on if every density
+      underflows. If only some do, it still sums to 1 but can be wrong.
+    - A prior with ``alpha``, ``beta`` or ``kappa`` that is not positive and
+      finite, or with ``mu`` not finite, raises ``ValueError``. Torch returns
+      NaN or zeros.
+    - An observation raises ``ValueError`` if its squared distance to the
+      mean, divided by ``beta``, overflows float32 for every run length. With
+      ``beta=0.1`` that distance is about 1e19, and a smaller ``beta`` lowers
+      it. Torch returns zeros.
+    - ``likelihood_model`` is read and not updated.
+    - Any other hazard, likelihood or device raises ``ValueError``, and a
+      missing extension raises ``ImportError``. Neither falls back to Torch.
+
     References
     ----------
     Adams, R. P., & MacKay, D. J. (2007). Bayesian online changepoint detection.
     arXiv preprint arXiv:0710.3742.
     """
+    check_backend(backend)
     # Keep the likelihood model's device authoritative when none is given, and
     # move everything (model state, data, run-length matrix) to one device so
     # mixed CPU/GPU inputs cannot collide mid-recursion.
     if device is None and hasattr(likelihood_model, "device"):
         device = likelihood_model.device
     device = get_device(device)
+    if backend == "rust":
+        model = parse_model(hazard_function, likelihood_model, device)
+        data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
+        return _rust_backend.online_changepoint_detection(data, model)
     # Validate before touching the caller's model, so a rejected input
     # leaves it where it was.
     data = ensure_tensor(data, device=device)

@@ -25,7 +25,7 @@ pytestmark = pytest.mark.behavior
 RESULT_FILES = sorted(
     path
     for path in glob.glob(os.path.join(BENCHMARKS, "results", "*.json"))
-    if "tcpd" not in path
+    if "tcpd" not in path and "rust-backend" not in path  # other scripts wrote them
 )
 
 

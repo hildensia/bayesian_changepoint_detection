@@ -5,6 +5,11 @@ use crate::hazard::Hazard;
 use crate::likelihood::Likelihood;
 use crate::real::Real;
 
+/// The largest number of run lengths that [`OnlineDetector::new`] allocates.
+/// A caller may pass a bound far above any run length it expects, and memory
+/// for all of it may not exist.
+const PREALLOCATED_RUN_LENGTHS: usize = 1 << 16;
+
 /// Bayesian online changepoint detection (Adams and MacKay 2007), fed one
 /// observation at a time. The counterpart of `OnlineChangepointDetector`
 /// in the Python package.
@@ -35,7 +40,9 @@ use crate::real::Real;
 /// renormalized. The result is exact for the first `k` observations. After
 /// them it is the posterior conditioned on the current segment being at
 /// most `k` long. [`new`](Self::new) then allocates every buffer, `k + 1`
-/// entries each, and [`update`](Self::update) allocates nothing.
+/// entries each, and [`update`](Self::update) allocates nothing. Above
+/// `k = 65_535`, `new` allocates 65,536 entries and the buffers grow with
+/// the run.
 ///
 /// The detector is not `Clone`: a clone of a `Vec` keeps no spare capacity,
 /// so the clone would allocate in `update`.
@@ -68,7 +75,7 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// `Some(usize::MAX)`, [`Error::UsedLikelihood`] if `likelihood` has
     /// absorbed observations, and [`Error::HazardOutOfRange`] if the hazard
     /// is not a probability at run length 0 or, with a bound, at any run
-    /// length up to the bound.
+    /// length that `new` allocates.
     pub fn new(hazard: H, likelihood: L, max_run_length: Option<usize>) -> Result<Self, Error> {
         if let Some(value @ (0 | usize::MAX)) = max_run_length {
             return Err(Error::InvalidMaxRunLength { value });
@@ -90,14 +97,14 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
             next_posterior: Vec::new(),
             terms: Vec::new(),
         };
-        let run_lengths = max_run_length.map_or(1, |k| k + 1);
+        let run_lengths = max_run_length.map_or(1, |k| (k + 1).min(PREALLOCATED_RUN_LENGTHS));
         detector.prepare(run_lengths, run_lengths)?;
         Ok(detector)
     }
 
     /// Allocates for `additional` more observations, so that the updates
-    /// for them do not reallocate. With a bound the buffers are already
-    /// complete.
+    /// for them do not reallocate. With a bound below 65,536 the buffers are
+    /// already complete.
     ///
     /// # Errors
     ///
@@ -119,8 +126,8 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// # Errors
     ///
     /// [`Error::NonFiniteObservation`] for a NaN or infinite observation,
-    /// [`Error::DegeneratePosterior`] if no run length gives it a finite
-    /// density, and [`Error::HazardOutOfRange`] if the hazard is not a
+    /// [`Error::DegeneratePosterior`] if no run length keeps a finite, positive
+    /// probability, and [`Error::HazardOutOfRange`] if the hazard is not a
     /// probability at the run length this observation reaches. The
     /// detector is unchanged after an error.
     pub fn update(&mut self, x: &L::Observation) -> Result<&[T], Error> {

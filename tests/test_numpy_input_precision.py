@@ -48,16 +48,21 @@ def test_offline_numpy_equals_float64_tensor():
     assert len(found) == 1 and abs(found[0] - 39) <= 3
 
 
-def test_online_numpy_equals_float64_tensor():
+def test_online_numpy_equals_float64_tensor(backend):
     x = series()
     hazard = partial(constant_hazard, 100, device="cpu")
     R_np, _ = online_changepoint_detection(
-        x, hazard, StudentT(alpha=0.1, beta=0.01, mu=1e8, device="cpu"), device="cpu"
+        x,
+        hazard,
+        StudentT(alpha=0.1, beta=0.01, mu=1e8, device="cpu"),
+        device="cpu",
+        backend=backend,
     )
     R_t, _ = online_changepoint_detection(
         torch.tensor(x, dtype=torch.float64),
         hazard,
         StudentT(alpha=0.1, beta=0.01, mu=1e8, device="cpu"),
         device="cpu",
+        backend=backend,
     )
     assert torch.equal(R_np, R_t)

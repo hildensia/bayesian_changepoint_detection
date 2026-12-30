@@ -15,7 +15,15 @@ always does, checks every test.
 
 import pytest
 
+from tests._backends import needs_rust
+
 KIND_MARKERS = ("math", "behavior")
+
+
+@pytest.fixture(params=["torch", pytest.param("rust", marks=needs_rust)])
+def backend(request):
+    """Runs a test once per backend of the online detectors."""
+    return request.param
 
 
 @pytest.hookimpl(trylast=True)
