@@ -296,17 +296,17 @@ def _rust_offline_inputs(
     prior_function: Callable[[int], float],
     likelihood_model,
     device: Optional[Union[str, torch.device]],
-) -> tuple[torch.Tensor, torch.Tensor, _rust_backend.OfflineRustModel]:
+) -> tuple[torch.Tensor, torch.Tensor, tuple]:
     """The arguments of an offline function for ``backend="rust"``: the
     validated data, the log prior mass of the lengths ``1 .. T - 1`` and the
-    model. Raises what the Torch backend raises for bad data or a bad prior,
-    and ``ValueError`` for what the extension does not support."""
+    likelihood. Raises what the Torch backend raises for bad data or a bad
+    prior, and ``ValueError`` for what the extension does not support."""
     device = _requested_device(device, likelihood_model)
-    model = parse_offline_model(likelihood_model, device)
+    read_likelihood = parse_offline_model(likelihood_model, device)
     data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
     n = data.shape[0]
     g, _ = _log_length_prior(prior_function, n, device)
-    return data, g[1:n], model
+    return data, g[1:n], read_likelihood(data)
 
 
 def _offline_device(
@@ -402,9 +402,10 @@ def offline_changepoint_detection(
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
-        ``bayesian_changepoint_rust``, on the CPU, for a univariate
-        ``offline_likelihoods.StudentT`` with any ``prior_function``. See
-        Notes.
+        ``bayesian_changepoint_rust``, on the CPU, for
+        ``offline_likelihoods.StudentT`` on univariate data or
+        ``offline_likelihoods.MultivariateT``, with any ``prior_function``.
+        See Notes.
 
     Returns
     -------
@@ -486,7 +487,8 @@ def offline_changepoint_detection(
     on a benchmark series of 2,000 points, where ``|Q[0]|`` is 2,883. On a
     series with level shifts of 300 standard deviations they differ by
     9.2e-9, because the prefix sums of both backends lose digits there.
-    Otherwise:
+    With ``MultivariateT`` the two numbers are 1.4e-11, on 1,000 points of
+    5 dimensions, and 1.9e-8. Otherwise:
 
     - Every length takes the row products, where Torch takes them from 400
       observations.
@@ -497,12 +499,24 @@ def offline_changepoint_detection(
       So does a series whose squared distances to its mean overflow float64.
       Torch checks none of these inputs: depending on the input it raises
       a math domain error or returns NaN, ``inf`` or ``-inf``.
+    - For ``MultivariateT``, a ``dof0`` at or below ``dims - 1``, a
+      ``kappa0`` that is not positive and finite, a ``mu0`` that is not
+      finite and a ``Psi0`` that is not symmetric and positive definite
+      raise ``ValueError``. So do a ``mu0`` that holds neither one value nor
+      ``dims`` and a ``Psi0`` of another shape than ``[dims, dims]``, which
+      Torch broadcasts.
+    - For ``MultivariateT``, the scatter matrix of a segment is a sum of
+      terms of rank one and not a difference of prefix sums, so it cannot
+      come out indefinite, and nothing replaces the projection that Torch
+      then applies. With a regime at 1e8 next to one at 0, the segment log
+      likelihoods of Rust stay within 4.4e-11 of their value, and those of
+      Torch are off by 30 to 51 nats.
     - ``likelihood_model`` is read and not updated: no statistics are cached
       on it.
     - A finite ``truncate``, data that require a gradient, multivariate
-      data, any other likelihood and any device but the CPU raise
-      ``ValueError``. An MPS request is not moved to the CPU. A missing
-      extension raises ``ImportError``. Nothing falls back to Torch.
+      data for ``StudentT``, any other likelihood and any device but the
+      CPU raise ``ValueError``. An MPS request is not moved to the CPU. A
+      missing extension raises ``ImportError``. Nothing falls back to Torch.
 
     References
     ----------

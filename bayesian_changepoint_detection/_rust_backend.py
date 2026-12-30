@@ -58,14 +58,63 @@ _ONLINE_LIKELIHOODS = {
 }
 
 
-class OfflineRustModel(NamedTuple):
-    """The prior of a univariate ``offline_likelihoods.StudentT``, in the
-    order of the extension's arguments."""
+def _offline_student_t(
+    model: offline_likelihoods.StudentT, data: torch.Tensor
+) -> tuple:
+    if data.dim() == 2 and data.shape[1] != 1:
+        raise ValueError(
+            'backend="rust" runs offline_likelihoods.StudentT on univariate '
+            f"data, of shape [T] or [T, 1], got shape {list(data.shape)}"
+        )
+    prior = (model.alpha0, model.beta0, model.kappa0, model.mu0)
+    return ("student_t", *map(float, prior))
 
-    alpha: float
-    beta: float
-    kappa: float
-    mu: float
+
+def _offline_multivariate_t(
+    model: offline_likelihoods.MultivariateT, data: torch.Tensor
+) -> tuple:
+    rows = data.reshape(len(data), -1).to(torch.float64)
+    dims = rows.shape[1]
+    # The defaults depend on the number of dimensions, and the class
+    # resolves them.
+    dof0, mu0, psi0 = model._resolved_params(rows)
+    # Torch broadcasts both. A shape that it would broadcast to another model
+    # is rejected here.
+    if mu0.dim() > 1 or mu0.numel() not in (1, dims):
+        raise ValueError(
+            f"mu0 must hold {dims} values for data of shape {list(data.shape)}, "
+            f"got shape {list(mu0.shape)}"
+        )
+    if psi0.shape != (dims, dims):
+        raise ValueError(
+            f"Psi0 must have shape [{dims}, {dims}] for data of shape "
+            f"{list(data.shape)}, got {list(psi0.shape)}"
+        )
+    # The extension reads the lower triangle, and Torch reads both.
+    if bool(((psi0 - psi0.T).abs() > _SYMMETRY * psi0.abs().max()).any()):
+        raise ValueError('backend="rust" needs a symmetric Psi0')
+    return (
+        "multivariate_t",
+        float(dof0),
+        float(model.kappa0),
+        mu0.expand(dims).tolist(),
+        psi0.flatten().tolist(),
+    )
+
+
+# The largest difference between Psi0 and its transpose, relative to its
+# largest entry, that passes for rounding. A product computed in float32 is
+# symmetric to about 1e-7.
+_SYMMETRY = 1e-6
+
+# The offline likelihoods of the extension, each with the function that
+# reads its prior for validated data, as the tuple of its name in the
+# extension and its prior parameters. A subclass may compute anything, so
+# only these exact types are read.
+_OFFLINE_LIKELIHOODS = {
+    offline_likelihoods.StudentT: _offline_student_t,
+    offline_likelihoods.MultivariateT: _offline_multivariate_t,
+}
 
 
 def check_backend(backend: str) -> None:
@@ -104,28 +153,28 @@ def parse_model(
 
 def parse_offline_model(
     likelihood_model: offline_likelihoods.BaseLikelihood, device: torch.device
-) -> OfflineRustModel:
-    """The likelihood of an offline function as an ``OfflineRustModel``.
+) -> Callable[[torch.Tensor], tuple]:
+    """The function that reads the likelihood of an offline function for
+    validated data, as the tuple the extension takes. The data come second
+    because the defaults of ``MultivariateT`` depend on their shape, and they
+    are validated on ``device`` only once this has accepted it.
 
     Raises ``ValueError`` for a likelihood or a device that the extension
     does not support. ``device`` is the one the caller asked for, before the
-    fallback of MPS to the CPU. The extension checks the values of the
-    numbers.
+    fallback of MPS to the CPU. The returned function raises ``ValueError``
+    for data or prior parameters of a shape the likelihood does not take.
+    The extension checks the values of the numbers.
     """
     if device.type != "cpu":
         raise ValueError(f'backend="rust" runs on the CPU only, got device {device}')
-    if type(likelihood_model) is not offline_likelihoods.StudentT:
-        kind = type(likelihood_model)
+    kind = type(likelihood_model)
+    if kind not in _OFFLINE_LIKELIHOODS:
         raise ValueError(
-            'backend="rust" supports one likelihood, offline_likelihoods.StudentT, '
-            f"got {kind.__module__}.{kind.__qualname__}"
+            'backend="rust" supports offline_likelihoods.StudentT and '
+            "offline_likelihoods.MultivariateT, got "
+            f"{kind.__module__}.{kind.__qualname__}"
         )
-    return OfflineRustModel(
-        alpha=float(likelihood_model.alpha0),
-        beta=float(likelihood_model.beta0),
-        kappa=float(likelihood_model.kappa0),
-        mu=float(likelihood_model.mu0),
-    )
+    return functools.partial(_OFFLINE_LIKELIHOODS[kind], likelihood_model)
 
 
 def _constant_hazard_lam(hazard_function: Callable) -> float:
@@ -201,31 +250,29 @@ def online_changepoint_detection(
     return R, torch.from_numpy(map_run_lengths)
 
 
-def _offline_series(data: torch.Tensor):
-    """Validated data of an offline function as a float64 NumPy vector."""
-    if data.dim() == 2 and data.shape[1] != 1:
-        raise ValueError(
-            'backend="rust" supports univariate data, of shape [T] or [T, 1], '
-            f"got shape {list(data.shape)}"
-        )
+def _offline_rows(data: torch.Tensor):
+    """Validated data of an offline function as a float64 NumPy array of
+    shape ``[T, dims]``, which shares memory with ``data`` when that is
+    float64."""
     if data.requires_grad:
         raise ValueError(
             'backend="rust" does not compute gradients; detach the data or use '
             'backend="torch"'
         )
-    return _series(data)
+    return data.reshape(len(data), -1).to(torch.float64).numpy(force=True)
 
 
 def offline_changepoint_detection(
-    data: torch.Tensor, log_prior: torch.Tensor, model: OfflineRustModel
+    data: torch.Tensor, log_prior: torch.Tensor, likelihood: tuple
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """``Q``, ``P`` and ``Pcp``, as the Torch function returns them.
 
     ``log_prior[l - 1]`` is the log prior mass of segment length ``l``, in
-    float64.
+    float64. ``likelihood`` is what the function of ``parse_offline_model``
+    returns for ``data``.
     """
     extension = _load_extension()
-    series = _offline_series(data)
+    series = _offline_rows(data)
     n = len(series)
     # Torch allocates the tables, so a series too long for them raises the
     # same error on both backends. The extension writes every entry, and
@@ -234,17 +281,17 @@ def offline_changepoint_detection(
     P = torch.empty(n, n, dtype=torch.float64, device="cpu")
     Pcp = torch.empty(n - 1, n - 1, dtype=torch.float64, device="cpu")
     extension.offline_changepoint_detection(
-        series, log_prior.numpy(), Q.numpy(), P.numpy(), Pcp.numpy(), *model
+        series, log_prior.numpy(), Q.numpy(), P.numpy(), Pcp.numpy(), likelihood
     )
     return Q, P, Pcp
 
 
 def offline_changepoint_marginals(
-    data: torch.Tensor, log_prior: torch.Tensor, model: OfflineRustModel
+    data: torch.Tensor, log_prior: torch.Tensor, likelihood: tuple
 ) -> torch.Tensor:
     """The log marginals, as the Torch function returns them."""
     marginals = _load_extension().offline_changepoint_marginals(
-        _offline_series(data), log_prior.numpy(), *model
+        _offline_rows(data), log_prior.numpy(), likelihood
     )
     return torch.from_numpy(marginals)
 

@@ -40,8 +40,16 @@ from tests.test_offline_transition_rows import _jumps
 # Largest difference of a log value between the backends, measured on the
 # series below: 3.4e-12 on the benchmark series, 9.2e-9 with level shifts of
 # 300 standard deviations (in P, where the prefix sums of both backends lose
-# digits), and 1.6e-12 at an offset of 1e10.
-TOLERANCE = {"benchmark-1000": 1e-10, "jumps-450": 1e-7, "offset-1e10": 1e-10}
+# digits), and 1.6e-12 at an offset of 1e10. With MultivariateT: 6.4e-12,
+# 1.9e-8 (in Q, where the prefix sums of Torch lose digits) and 3.3e-12.
+TOLERANCE = {
+    "benchmark-1000": 1e-10,
+    "jumps-450": 1e-7,
+    "offset-1e10": 1e-10,
+    "mv-benchmark-600": 1e-10,
+    "mv-jumps-450": 1e-7,
+    "mv-offset-1e10": 1e-10,
+}
 
 PRIORS = {
     "const": lambda n: partial(const_prior, p=1.0 / (n + 1)),
@@ -49,24 +57,57 @@ PRIORS = {
     "negative_binomial": lambda n: partial(negative_binomial_prior, k=2, p=0.05),
 }
 
-# name -> (data, keyword arguments of offline_likelihoods.StudentT)
-SERIES = {
-    "benchmark-1000": lambda: (torch.as_tensor(make_data(1000)[0]), {}),
-    "jumps-450": lambda: (_jumps(450, seed=1), {}),
-    "offset-1e10": lambda: (
-        torch.as_tensor(make_data(400)[0]) + 1e10,
-        {"mu0": 1e10, "alpha0": 1.5, "beta0": 0.7, "kappa0": 2.5},
-    ),
-}
-
 
 def student_t(**prior):
     return offline_likelihoods.StudentT(device="cpu", **prior)
 
 
-def both_backends(function, data, prior, **likelihood):
+def multivariate_t(**prior):
+    return offline_likelihoods.MultivariateT(device="cpu", **prior)
+
+
+def _multivariate_jumps(n, seed):
+    """``_jumps`` along one direction of three dimensions."""
+    generator = torch.Generator().manual_seed(seed + 1)
+    noise = torch.randn(n, 3, generator=generator, dtype=torch.float64)
+    direction = torch.tensor([1.0, -0.5, 0.25], dtype=torch.float64)
+    return (_jumps(n, seed) - noise[:, 0]).unsqueeze(1) * direction + noise
+
+
+# No parameter of this prior equals another or a round number.
+ODD_PSI0 = torch.tensor(
+    [[1.9, 0.4, -0.3], [0.4, 0.8, 0.2], [-0.3, 0.2, 1.3]], dtype=torch.float64
+)
+
+# name -> (data, the function that makes its likelihood)
+SERIES = {
+    "benchmark-1000": lambda: (torch.as_tensor(make_data(1000)[0]), student_t),
+    "jumps-450": lambda: (_jumps(450, seed=1), student_t),
+    "offset-1e10": lambda: (
+        torch.as_tensor(make_data(400)[0]) + 1e10,
+        partial(student_t, mu0=1e10, alpha0=1.5, beta0=0.7, kappa0=2.5),
+    ),
+    "mv-benchmark-600": lambda: (
+        torch.as_tensor(make_data(600, dims=5)[0]),
+        multivariate_t,
+    ),
+    "mv-jumps-450": lambda: (_multivariate_jumps(450, seed=1), multivariate_t),
+    "mv-offset-1e10": lambda: (
+        torch.as_tensor(make_data(400, dims=3)[0]) + 1e10,
+        partial(
+            multivariate_t,
+            dof0=4.7,
+            kappa0=2.5,
+            mu0=torch.full((3,), 1e10, dtype=torch.float64),
+            Psi0=ODD_PSI0,
+        ),
+    ),
+}
+
+
+def both_backends(function, data, prior, make_likelihood=student_t):
     return [
-        function(data, prior, student_t(**likelihood), backend=backend)
+        function(data, prior, make_likelihood(), backend=backend)
         for backend in ("torch", "rust")
     ]
 
@@ -96,7 +137,7 @@ def test_tables_agree_with_torch(name, prior_name):
     data, likelihood = SERIES[name]()
     prior = PRIORS[prior_name](len(data))
     torch_tables, rust_tables = both_backends(
-        offline_changepoint_detection, data, prior, **likelihood
+        offline_changepoint_detection, data, prior, likelihood
     )
     for expected, actual in zip(torch_tables, rust_tables):
         difference = log_difference(expected, actual)
@@ -116,7 +157,7 @@ def test_marginals_agree_with_torch(name, prior_name):
     data, likelihood = SERIES[name]()
     prior = PRIORS[prior_name](len(data))
     expected, actual = both_backends(
-        offline_changepoint_marginals, data, prior, **likelihood
+        offline_changepoint_marginals, data, prior, likelihood
     )
     difference = log_difference(expected, actual)
     assert difference <= TOLERANCE[name], difference
@@ -125,13 +166,15 @@ def test_marginals_agree_with_torch(name, prior_name):
 
 @needs_rust
 @pytest.mark.behavior
-def test_the_table_keeps_the_entries_below_the_float64_range():
+@pytest.mark.parametrize("name", ["jumps-450", "mv-jumps-450"])
+def test_the_table_keeps_the_entries_below_the_float64_range(name):
     # The test above compares them with Torch. This one checks that the
     # series has them, and that the row products did not lose them: the
     # reference is the log-space loop of Torch, which takes no product.
-    n = 450
-    data, prior = _jumps(n, seed=1), PRIORS["const"](n)
-    _, _, Pcp = offline_changepoint_detection(data, prior, student_t(), backend="rust")
+    data, likelihood = SERIES[name]()
+    n = len(data)
+    prior = PRIORS["const"](n)
+    _, _, Pcp = offline_changepoint_detection(data, prior, likelihood(), backend="rust")
     finite = Pcp[torch.isfinite(Pcp)]
     assert int((finite < -745).sum()) > 1000
     # Rows are computed until one has less mass than exp(-1000).
@@ -186,10 +229,49 @@ def test_memory_layouts_and_shapes_give_the_same_result():
 
 @needs_rust
 @pytest.mark.behavior
-def test_the_likelihood_and_the_data_are_only_read():
+def test_multivariate_memory_layouts_give_the_same_result():
+    series = torch.as_tensor(make_data(80, dims=3)[0])
+    prior = PRIORS["const"](len(series))
+    tables = table(series, prior, multivariate_t())
+    log_marginals = marginals(series, prior, multivariate_t())
+    strided = torch.cat([series, series + 1.0], dim=1)[:, :3]
+    assert not strided.is_contiguous()
+    fortran = np.asfortranarray(series.numpy())
+    for data in (strided, fortran, series.numpy(), series.tolist()):
+        for expected, actual in zip(tables, table(data, prior, multivariate_t())):
+            assert torch.equal(actual, expected)
+        assert torch.equal(marginals(data, prior, multivariate_t()), log_marginals)
+
+
+@needs_rust
+@pytest.mark.behavior
+def test_the_defaults_of_multivariate_t_are_those_of_torch():
+    # dims, dof0, mu0 and Psi0 come from the data when they are not given,
+    # and one model serves series of different dimensions.
+    likelihood = multivariate_t()
+    for dims in (1, 2, 4):
+        data = torch.as_tensor(make_data(50, dims=dims)[0])
+        prior = PRIORS["const"](len(data))
+        expected = offline_changepoint_marginals(data, prior, likelihood)
+        actual = marginals(data, prior, likelihood)
+        assert log_difference(expected, actual) < 1e-11
+    # A scalar prior mean is the same in every dimension, as in Torch.
+    data = torch.as_tensor(make_data(50, dims=2)[0])
+    scalar, vector = (
+        multivariate_t(mu0=mu0) for mu0 in (torch.tensor(0.5), torch.tensor([0.5, 0.5]))
+    )
+    expected = offline_changepoint_marginals(data, prior, scalar)
+    assert log_difference(expected, marginals(data, prior, scalar)) < 1e-11
+    assert torch.equal(marginals(data, prior, scalar), marginals(data, prior, vector))
+
+
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("make_likelihood", [student_t, multivariate_t])
+def test_the_likelihood_and_the_data_are_only_read(make_likelihood):
     data = torch.as_tensor(make_data(60)[0])
     before = data.clone()
-    likelihood = student_t()
+    likelihood = make_likelihood()
     state = dict(vars(likelihood))
     prior = PRIORS["const"](len(data))
     offline_changepoint_detection(data, prior, likelihood, backend="rust")
@@ -217,8 +299,18 @@ class CustomStudentT(offline_likelihoods.StudentT):
     """A subclass can compute anything."""
 
 
+class CustomMultivariateT(offline_likelihoods.MultivariateT):
+    """So can this one."""
+
+
 UNSUPPORTED = {
-    "multivariate": lambda: offline_likelihoods.MultivariateT(dims=1, device="cpu"),
+    "full_covariance": lambda: offline_likelihoods.FullCovarianceLikelihood(
+        device="cpu"
+    ),
+    "multivariate_subclass": lambda: CustomMultivariateT(device="cpu"),
+    "online_multivariate": lambda: online_likelihoods.MultivariateT(
+        dims=1, device="cpu"
+    ),
     "poisson": lambda: offline_likelihoods.Poisson(device="cpu"),
     "subclass": lambda: CustomStudentT(device="cpu"),
     "online": lambda: online_likelihoods.StudentT(device="cpu"),
@@ -230,7 +322,8 @@ UNSUPPORTED = {
 @pytest.mark.parametrize("case", UNSUPPORTED)
 def test_an_unsupported_likelihood_names_what_is_supported(case, run):
     # Rejected before the extension is loaded, so this runs without it.
-    with pytest.raises(ValueError, match=r"offline_likelihoods\.StudentT, got"):
+    supported = r"offline_likelihoods\.StudentT and offline_likelihoods\.MultivariateT"
+    with pytest.raises(ValueError, match=supported + ", got"):
         run(torch.zeros(5), PRIORS["const"](5), UNSUPPORTED[case]())
 
 
@@ -265,12 +358,14 @@ def test_the_legacy_truncation_is_rejected():
 @needs_rust
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
-def test_multivariate_data_and_gradients_are_rejected(run):
+def test_multivariate_data_for_student_t_and_gradients_are_rejected(run):
     prior = PRIORS["const"](6)
-    with pytest.raises(ValueError, match="supports univariate data"):
+    with pytest.raises(ValueError, match="StudentT on univariate data"):
         run(torch.zeros(6, 2), prior, student_t())
-    with pytest.raises(ValueError, match="does not compute gradients"):
-        run(torch.zeros(6, dtype=torch.float64, requires_grad=True), prior, student_t())
+    for likelihood in (student_t(), multivariate_t()):
+        data = torch.zeros(6, dtype=torch.float64, requires_grad=True)
+        with pytest.raises(ValueError, match="does not compute gradients"):
+            run(data, prior, likelihood)
 
 
 @pytest.mark.behavior
@@ -299,6 +394,51 @@ def test_a_prior_that_is_no_distribution_is_rejected(prior, run):
         run(torch.zeros(5), PRIORS["const"](5), student_t(**prior))
 
 
+INDEFINITE = torch.tensor([[1.0, 2.0], [2.0, 1.0]], dtype=torch.float64)
+ASYMMETRIC = torch.tensor([[2.0, 0.5], [0.4, 2.0]], dtype=torch.float64)
+
+
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+@pytest.mark.parametrize(
+    "prior, message",
+    [
+        # Two dimensions need more than one degree of freedom.
+        ({"dof0": 1.0}, "prior parameter dof is out of range"),
+        ({"kappa0": 0.0}, "prior parameter kappa is out of range"),
+        ({"mu0": torch.tensor([0.0, float("nan")])}, "prior parameter mu is out"),
+        ({"Psi0": INDEFINITE}, "prior parameter psi is not positive definite"),
+        ({"Psi0": ASYMMETRIC}, "needs a symmetric Psi0"),
+        ({"Psi0": torch.eye(3)}, r"Psi0 must have shape \[2, 2\]"),
+        ({"mu0": torch.zeros(3)}, "mu0 must hold 2 values"),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_a_multivariate_prior_that_is_no_distribution_is_rejected(prior, message, run):
+    # Torch checks none of these: it returns NaN or the result of another
+    # model, or raises an error of a tensor operation.
+    with pytest.raises(ValueError, match=message):
+        run(torch.zeros(5, 2), PRIORS["const"](5), multivariate_t(**prior))
+
+
+@needs_rust
+@pytest.mark.behavior
+def test_a_psi0_symmetric_to_float32_rounding_is_accepted():
+    root = torch.tensor([[1.3, 0.2], [-0.4, 0.9]])
+    psi0 = (root @ root.T).double()
+    psi0[0, 1] *= 1 + 1e-7
+    data = torch.as_tensor(make_data(40, dims=2)[0])
+    expected, actual = both_backends(
+        offline_changepoint_marginals,
+        data,
+        PRIORS["const"](len(data)),
+        partial(multivariate_t, Psi0=psi0),
+    )
+    # The two backends read the two halves of Psi0 differently.
+    assert log_difference(expected, actual) < 1e-5
+
+
 @needs_rust
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
@@ -319,9 +459,14 @@ def test_a_scatter_beyond_float64_is_rejected(run):
     data = torch.tensor([1e200, -1e200, 0.0], dtype=torch.float64)
     with pytest.raises(ValueError, match="overflow float64"):
         run(data, PRIORS["const"](3), student_t())
+    with pytest.raises(ValueError, match="overflow float64"):
+        run(torch.stack([data, data], dim=1), PRIORS["const"](3), multivariate_t())
 
 
 # --- the native call and the interpreter --------------------------------------
+
+
+STUDENT_T = ("student_t", 1.0, 1.0, 1.0, 0.0)
 
 
 def native_marginals(n):
@@ -329,7 +474,7 @@ def native_marginals(n):
     extension = _rust_backend._load_extension()
     log_prior = np.full(n, -math.log(n + 1))
     return extension.offline_changepoint_marginals(
-        np.zeros(n), log_prior, 1.0, 1.0, 1.0, 0.0
+        np.zeros((n, 1)), log_prior, STUDENT_T
     )
 
 
@@ -337,20 +482,34 @@ def native_marginals(n):
 @pytest.mark.behavior
 def test_the_extension_rejects_tables_of_another_shape_or_order():
     extension = _rust_backend._load_extension()
-    data, log_prior = np.zeros(4), np.full(4, math.log(0.2))
+    data, log_prior = np.zeros((4, 1)), np.full(4, math.log(0.2))
     Q, P, Pcp = np.empty(4), np.empty((4, 4)), np.empty((3, 3))
-    extension.offline_changepoint_detection(data, log_prior, Q, P, Pcp, 1, 1, 1, 0)
+    run = extension.offline_changepoint_detection
+    run(data, log_prior, Q, P, Pcp, STUDENT_T)
     with pytest.raises(ValueError, match="C-contiguous with shapes"):
-        extension.offline_changepoint_detection(
-            data, log_prior, Q, P, np.empty((4, 4)), 1, 1, 1, 0
-        )
+        run(data, log_prior, Q, P, np.empty((4, 4)), STUDENT_T)
     # Rows of a Fortran-ordered table would be written as its columns.
     with pytest.raises(ValueError, match="C-contiguous with shapes"):
-        extension.offline_changepoint_detection(
-            data, log_prior, Q, np.empty((4, 4), order="F"), Pcp, 1, 1, 1, 0
-        )
+        run(data, log_prior, Q, np.empty((4, 4), order="F"), Pcp, STUDENT_T)
     with pytest.raises(ValueError, match="covers 2 segment lengths"):
-        extension.offline_changepoint_marginals(data, log_prior[:2], 1, 1, 1, 0)
+        extension.offline_changepoint_marginals(data, log_prior[:2], STUDENT_T)
+
+
+@needs_rust
+@pytest.mark.behavior
+def test_the_extension_rejects_a_likelihood_that_does_not_fit_the_data():
+    marginals = _rust_backend._load_extension().offline_changepoint_marginals
+    log_prior = np.full(4, math.log(0.2))
+    multivariate = ("multivariate_t", 3.0, 1.0, [0.0, 0.0], [3.0, 0.0, 0.0, 3.0])
+    assert marginals(np.zeros((4, 2)), log_prior, multivariate).shape == (3,)
+    with pytest.raises(ValueError, match=r"shape \(n, 2\)"):
+        marginals(np.zeros((4, 3)), log_prior, multivariate)
+    with pytest.raises(ValueError, match=r"shape \(n, 1\)"):
+        marginals(np.zeros((4, 2)), log_prior, STUDENT_T)
+    with pytest.raises(ValueError, match="psi must hold 4 values"):
+        marginals(np.zeros((4, 2)), log_prior, (*multivariate[:4], [3.0, 3.0]))
+    with pytest.raises(ValueError, match="unknown likelihood"):
+        marginals(np.zeros((4, 1)), log_prior, ("poisson", 1.0, 1.0))
 
 
 @needs_rust

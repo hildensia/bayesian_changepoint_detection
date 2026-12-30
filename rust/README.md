@@ -8,7 +8,7 @@ neither is published.
   `online_changepoint_detection` and `OnlineChangepointDetector`, with a
   univariate or a multivariate Student-t likelihood. The offline recursions
   (Fearnhead 2006) have the semantics of `offline_changepoint_detection` and
-  `offline_changepoint_marginals`, with the univariate likelihood.
+  `offline_changepoint_marginals`, with the same two likelihoods.
 - `bcp-py` wraps `bcp-core` for Python, with PyO3 and rust-numpy. Maturin
   builds it into the extension module `bayesian_changepoint_rust`, which the
   Python package loads when a caller passes `backend="rust"`.
@@ -63,13 +63,18 @@ only intended caller, and it must come from the same checkout.
   `("student_t", alpha, beta, kappa, mu)`, or
   `("multivariate_t", dof, kappa, mu, scale_inv)` with `mu` as a list and
   `scale_inv` as a list in row-major order. Another name raises `ValueError`.
-- `offline_changepoint_detection(data, log_prior, q, p, pcp, alpha, beta,
-  kappa, mu)` writes the tables `Q`, `P` and `Pcp` to `q`, `p` and `pcp`,
-  which the caller allocates. `log_prior[l - 1]` is the log prior mass of
-  segment length `l`. The Python package evaluates its `prior_function` once
-  per length to fill it, so every prior that Torch accepts works.
-- `offline_changepoint_marginals(data, log_prior, alpha, beta, kappa, mu)`
-  returns the log marginal probability of a changepoint at each position.
+- `offline_changepoint_detection(data, log_prior, q, p, pcp, likelihood)`
+  writes the tables `Q`, `P` and `Pcp` to `q`, `p` and `pcp`, which the caller
+  allocates. `data` has one row per observation. `log_prior[l - 1]` is the log
+  prior mass of segment length `l`. The Python package evaluates its
+  `prior_function` once per length to fill it, so every prior that Torch
+  accepts works.
+- `offline_changepoint_marginals(data, log_prior, likelihood)` returns the log
+  marginal probability of a changepoint at each position.
+- The `likelihood` of the offline functions is the same kind of tuple, with
+  the parameters of the offline classes:
+  `("student_t", alpha0, beta0, kappa0, mu0)`, or
+  `("multivariate_t", dof0, kappa0, mu0, Psi0)`.
 
 The online state is `f32`, as in Torch, and the offline functions are `f64`.
 The module reads a contiguous float64 array in place and copies any other
@@ -128,8 +133,10 @@ The state type is `f32` or `f64`. Observations and prior parameters are
 `f64` in both cases. `cargo doc --open` has the
 full reference, and the crate documentation names the data shapes.
 
-The offline functions take a `SegmentLikelihood`, a trait whose first
-implementation is `SegmentStudentT`, and a `LengthPrior`:
+The offline functions take a `SegmentLikelihood` and a `LengthPrior`. The
+trait has two implementations: `SegmentStudentT`, and `SegmentMultivariateT`,
+whose constructor takes the observations one after the other with `dof`,
+`kappa`, `mu` and the scale matrix by rows.
 
 ```rust
 use bcp_core::{offline_changepoint_detection, offline_changepoint_marginals, LengthPrior, SegmentStudentT};
@@ -164,8 +171,9 @@ The offline functions match in these ways:
 - The sum over segment ends is exact. There is no `truncate`.
 - The same entries are finite, including those below `exp(-745)`, and a suffix
   with zero evidence gives `-inf` and never NaN.
-- Prefix sums are taken on the data minus their mean, so data near `1e10`
-  keep their marginal likelihoods.
+- `SegmentStudentT` takes prefix sums on the data minus their mean, and
+  `SegmentMultivariateT` takes every observation minus the first one of its
+  row. So data near `1e10` keep their marginal likelihoods.
 
 ## What differs from the Python detectors
 
@@ -234,6 +242,28 @@ The offline functions differ in these ways:
   NaN. Torch does not check these inputs: depending on the input it raises a
   math domain error or returns NaN, `inf` or `-inf`.
 
+`SegmentMultivariateT` differs from the Python class in these ways:
+
+- It keeps no prefix sums. A row holds the Cholesky factor of the prior scale
+  matrix plus the scatter of the segment, and each observation adds one term
+  of rank one to it, with the plane rotations of the online `MultivariateT`.
+  One segment costs `O(dims^2)` operations. The Python class takes the scatter
+  as a difference of prefix sums of outer products and factors it per segment.
+- That difference can come out indefinite to rounding, for example with a
+  regime at `1e8` next to one at 0. The Python class then sets the negative
+  eigenvalues of the scatter to 0, and falls back to `slogdet` if the
+  factorization still fails. The sum of the crate has no negative term, so its
+  factor keeps a positive diagonal and it needs no fallback. On three such
+  series the crate stays within 9.1e-11 of the exact value, relative, and the
+  Python class is off by 30 to 51 nats.
+- `SegmentMultivariateT::new` rejects `dof` at or below `dims - 1`, a `kappa`
+  that is not positive and finite, a `mu` that is not finite and a scale
+  matrix whose lower triangle has no Cholesky factor. The Python package
+  rejects a matrix that is not symmetric before it calls the crate. The Python
+  class checks none of these.
+- A segment whose prior mean is so far from the data, in units of the scale
+  matrix, that the square of the distance overflows `f64` gets `-inf`.
+
 ## Run the checks
 
 Run these commands from `rust/`.
@@ -283,6 +313,11 @@ The offline recursions are `f64` only:
 | Chain rule of `scipy.stats.t` predictives, segment log marginals | independent math | 2.8e-14 |
 | Exact rational sums at offsets up to `1e10`, segment log marginals | independent math | 3.0e-15 relative |
 | Enumeration of all segmentations, Student-t, three priors | independent math | 3.6e-15 |
+| Chain rule of `scipy.stats.multivariate_t` predictives, segment log marginals | independent math | 4.3e-14 |
+| Exact rational arithmetic at offsets up to `1e10`, multivariate segment log marginals | independent math | 5.1e-15 relative |
+| Exact rational arithmetic, a regime at `1e8` next to one at 0, multivariate | independent math | 9.1e-11 relative |
+| Enumeration of all segmentations, multivariate Student-t, three priors | independent math | 7.1e-15 |
+| `SegmentStudentT` with the same prior, 1 dimension | one formula, two paths | 2.1e-14 |
 | Enumeration on tabulated likelihoods, six sets of constants | independent math | 2.5e-14 relative |
 | Enumeration in log space, entries below `exp(-745)` | independent math | 4.5e-13 |
 | Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 5.6e-9 |
@@ -290,6 +325,8 @@ The offline recursions are `f64` only:
 On the series of the last row, the prefix sums of both backends lose digits.
 Against exact sums, the segment log likelihoods of both are off by up to 1.6e-8
 over a sample of the table (every 7th start, every 11th end).
+The multivariate tables are compared with Torch in the Python suite only
+(`tests/test_rust_offline_backend.py`).
 
 The largest `f32` differences are on `torch_underflow` with the bound, where
 dropping the run lengths above it divides by a small retained mass. On the

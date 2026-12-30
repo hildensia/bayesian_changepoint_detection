@@ -9,18 +9,28 @@ prefix sums were centered, the errors at an offset of 1e8 were 44 nats
 (FullCovariance) and 1.6 (IndependentFeatures). ``NormalKnownVariance``
 meets the same bound; ``Poisson`` is checked against 60-digit arithmetic
 with a bound set by the float64 rounding of its lgamma terms (see its test).
+
+``MultivariateT`` is checked on both backends too, through the table ``P``
+of ``offline_changepoint_detection``.
 """
+
+from functools import partial
 
 import pytest
 import torch
 
+from bayesian_changepoint_detection import offline_changepoint_detection
 from bayesian_changepoint_detection import offline_likelihoods as off
+from bayesian_changepoint_detection.priors import const_prior
 from tests import _exact_marginals as exact
+from tests._backends import needs_rust
 
 pytestmark = pytest.mark.math
 
 OFFSETS = [1e4, 1e6, 1e8, 1e10]
 SEGMENTS = [(0, 60), (10, 40), (55, 57)]
+# The default of MultivariateT in 2 dimensions: dof0 * I with dof0 = d + 1.
+PSI0 = [[3.0, 0.0], [0.0, 3.0]]
 
 
 def series(offset, dims=None, seed=0):
@@ -53,10 +63,46 @@ def test_multivariate_t(offset, prior_at_data):
     data = series(offset, dims=2, seed=1)
     mu0 = [offset, offset] if prior_at_data else [0.0, 0.0]
     model = off.MultivariateT(device="cpu", mu0=torch.tensor(mu0, dtype=torch.float64))
-    psi0 = [[3.0, 0.0], [0.0, 3.0]]  # the default: dof0 * I with dof0 = d + 1
     for t, s in SEGMENTS:
-        expected = exact.multivariate_t(data[t:s].tolist(), 1.0, 3.0, mu0, psi0)
+        expected = exact.multivariate_t(data[t:s].tolist(), 1.0, 3.0, mu0, PSI0)
         assert_close(model.pdf(data, t, s), expected)
+
+
+def segment_table(data, model, backend):
+    """``P`` of the detector: ``P[t, s - 1]`` is the log marginal likelihood
+    of ``data[t:s]``."""
+    prior = partial(const_prior, p=1.0 / (len(data) + 1))
+    return offline_changepoint_detection(data, prior, model, backend=backend)[1]
+
+
+@pytest.mark.parametrize("offset", OFFSETS)
+@pytest.mark.parametrize("prior_at_data", [False, True], ids=["mu0=0", "mu0=data"])
+def test_multivariate_t_on_both_backends(offset, prior_at_data, backend):
+    # Measured, relative: 2.9e-15 on Torch and 3.1e-15 on Rust.
+    data = series(offset, dims=2, seed=1)
+    mu0 = [offset, offset] if prior_at_data else [0.0, 0.0]
+    model = off.MultivariateT(device="cpu", mu0=torch.tensor(mu0, dtype=torch.float64))
+    P = segment_table(data, model, backend)
+    for t, s in SEGMENTS:
+        expected = exact.multivariate_t(data[t:s].tolist(), 1.0, 3.0, mu0, PSI0)
+        assert_close(P[t, s - 1].item(), expected)
+
+
+@needs_rust
+@pytest.mark.parametrize("noise", [0.0, 1e-3, 1.0])
+def test_multivariate_t_across_distant_regimes_on_rust(noise):
+    # A regime at 1e8 next to one at 0. The scatter matrix that Torch takes
+    # as a difference of prefix sums is indefinite to rounding here, and its
+    # log marginals are off by 30 to 51 nats on these three series. The Rust
+    # backend adds one term of rank one per observation and is off by at
+    # most 4.4e-11 of the value (3.9e-8 nats).
+    gen = torch.Generator().manual_seed(3)
+    data = noise * torch.randn(40, 2, generator=gen, dtype=torch.float64)
+    data[20:] += 1e8
+    P = segment_table(data, off.MultivariateT(device="cpu"), "rust")
+    for t, s in [(0, 20), (20, 40), (22, 35), (0, 40), (15, 25), (25, 26)]:
+        expected = exact.multivariate_t(data[t:s].tolist(), 1.0, 3.0, [0.0, 0.0], PSI0)
+        assert abs(P[t, s - 1].item() - expected) <= 1e-9 * max(1.0, abs(expected))
 
 
 @pytest.mark.parametrize("offset", OFFSETS)

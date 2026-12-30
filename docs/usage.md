@@ -233,9 +233,10 @@ print(torch.allclose(log_marginals_rust, log_marginals, atol=1e-9))  # True
 ```
 
 The results are float64 CPU tensors with the shapes of the PyTorch ones. The
-extension supports a univariate `offline_likelihoods.StudentT` with any prior
-function, which the library calls once per segment length. Another likelihood,
-multivariate data, or a device other than the CPU raises `ValueError`.
+extension supports `offline_likelihoods.StudentT` on univariate data and
+`offline_likelihoods.MultivariateT`, with any prior function, which the library
+calls once per segment length. Another likelihood, multivariate data for
+`StudentT`, or a device other than the CPU raises `ValueError`.
 
 On a 2-core Intel laptop with one thread, the Rust backend took 1/7 of the time
 of PyTorch for the tables of 1,000 points and 1/5 for 2,000 points. For the
@@ -259,6 +260,19 @@ The backends differ in these ways:
   mean overflow float64. PyTorch does not check these inputs. Depending on the
   input it raises `ValueError: math domain error` or returns NaN, `inf`, or
   `-inf`, which reads as a probability of 0.
+- With `MultivariateT`, the two differences above are 1.4e-11, on 1,000 points
+  of 5 dimensions, and 1.9e-8. Only PyTorch takes prefix sums for this model.
+- With `MultivariateT`, PyTorch takes the scatter matrix of a segment as a
+  difference of prefix sums. When rounding makes that difference indefinite,
+  PyTorch replaces it with the nearest positive semi-definite matrix. Rust adds
+  one term of rank one per observation, so its matrix stays positive definite.
+  On a series with a regime at 1e8 next to one at 0, the segment log
+  likelihoods of PyTorch are off by 30 to 51 nats against exact arithmetic, and
+  those of Rust by at most 3.9e-8.
+- For `MultivariateT`, Rust also rejects a `dof0` at or below `dims - 1` and a
+  `Psi0` that is not symmetric and positive definite. It takes a `mu0` of one
+  value or of `dims` values and a `Psi0` of shape `[dims, dims]`, where PyTorch
+  broadcasts other shapes.
 - Rust raises `MemoryError` when its transition matrix of `4 n^2` bytes does not
   fit, where Torch raises `RuntimeError` for a table that does not fit.
 - Rust raises `ValueError` for a finite `truncate` and for data that require a

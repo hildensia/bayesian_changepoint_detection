@@ -153,7 +153,10 @@ probabilities and it did. Their Rust counterpart in `rust/bcp-core`, behind
 `backend="rust"`, is in log space as well. It has the online `StudentT` and
 `MultivariateT`; a new online likelihood there implements the trait
 `Likelihood`, and gets a variant of `Model` (`rust/bcp-py/src/lib.rs`) and
-a row in `_ONLINE_LIKELIHOODS` (`_rust_backend.py`). The Rust
+a row in `_ONLINE_LIKELIHOODS` (`_rust_backend.py`). It has the offline
+`StudentT` and `MultivariateT` too; a new offline likelihood there
+implements `SegmentLikelihood`, and gets a variant of `SegmentModel` and a
+row in `_OFFLINE_LIKELIHOODS`. The Rust
 offline recursions follow the Torch ones: log space, and the rows of `Pcp`
 as products with the transition matrix at every length
 (`rust/bcp-core/src/transition.rs`). Each block of a row is scaled by a
@@ -181,7 +184,10 @@ through `_logdet_plus_rank_one`. `tests/test_offline_large_offsets.py`
 checks every offline likelihood against exact rational arithmetic at
 offsets up to 1e10; a new offline likelihood belongs there too. The Rust
 offline backend is float64 as well, with the same centered prefix sums
-(`rust/bcp-core/src/segment.rs`). The online
+(`rust/bcp-core/src/segment.rs`). Its `MultivariateT` takes no prefix sums:
+a row holds the Cholesky factor of the scale matrix and adds one term of
+rank one per observation, relative to the first observation of the row
+(`rust/bcp-core/src/segment_multivariate_t.rs`). The online
 state is float32 by design (it runs on MPS); the translation-equivariant
 online likelihoods keep means relative to the first observation (`_mu_c`,
 `_shift`, subtraction in float64 where the device has it) and expose the
