@@ -30,6 +30,10 @@ run-length matrix `R` is stored under `col.<t>` (the posterior after `t`
 observations, run lengths `0..`). Long series store a sample of the columns
 and the MAP run length of every column.
 
+The fixtures of the multivariate Student-t model have `mv` in their name.
+Their `data` holds the observations one after the other, `dims` values each,
+and `scale_inv` the inverse scale matrix by rows.
+
 The fixtures of the offline recursions have `offline` in their name. A row
 of segment log likelihoods is stored under `loglik.<a>` (the segments
 `data[a:b]` for `b = a + 1 .. n`), the log prior mass of the segment lengths
@@ -56,7 +60,7 @@ from bayesian_changepoint_detection import (
     offline_likelihoods,
     online_changepoint_detection,
 )
-from bayesian_changepoint_detection.online_likelihoods import StudentT
+from bayesian_changepoint_detection.online_likelihoods import MultivariateT, StudentT
 from bayesian_changepoint_detection.priors import const_prior
 from benchmarks.workloads import make_data
 from tests import _exact_marginals
@@ -153,7 +157,7 @@ def log_marginal(segment, prior):
     )
 
 
-def enumerate_run_length_posterior(x, prior, hazard):
+def enumerate_run_length_posterior(x, prior, hazard, log_marginal=log_marginal):
     """Column `t` of `R` for every `t`, by summing over all segmentations.
 
     After each observation the run ends with probability `hazard(r)`, where
@@ -420,6 +424,230 @@ def torch_fixtures():
 
 
 # ---------------------------------------------------------------------------
+# Multivariate Student-t (online)
+# ---------------------------------------------------------------------------
+
+# (dof, kappa, mu, scale_inv). No parameter equals another or a round number,
+# and the matrix is not diagonal.
+MV_ODD_PRIOR = (
+    4.7,
+    2.5,
+    np.array([-0.4, 0.3, 1.1]),
+    np.array([[1.9, 0.4, -0.3], [0.4, 0.8, 0.2], [-0.3, 0.2, 1.3]]),
+)
+
+
+def mv_default_prior(dims, mu=None):
+    """The default prior of the Python class: `dims + 1` degrees of freedom
+    and the scale `I / (dims + 1)`, whose inverse is `(dims + 1) I`."""
+    mu = np.zeros(dims) if mu is None else np.asarray(mu, dtype=np.float64)
+    return (dims + 1.0, 1.0, mu, (dims + 1.0) * np.eye(dims))
+
+
+def mv_prior_entries(prior):
+    dof, kappa, mu, scale_inv = prior
+    return {
+        "dims": len(mu),
+        "dof": dof,
+        "kappa": kappa,
+        "mu": mu,
+        "scale_inv": scale_inv.ravel(),
+    }
+
+
+def mv_log_predictive(x, segment, prior):
+    """`ln p(x | segment)` from `scipy.stats.multivariate_t`, on the
+    Normal-Wishart posterior of the whole segment in closed form (Murphy
+    2007, equations 252 to 255 and 258), with no recursion over its
+    observations."""
+    dof, kappa, mu, scale_inv = prior
+    n, dims = len(segment), len(mu)
+    if n:
+        mean = segment.mean(axis=0)
+        centered = segment - mean
+        scale_inv = (
+            scale_inv
+            + centered.T @ centered
+            + kappa * n / (kappa + n) * np.outer(mean - mu, mean - mu)
+        )
+        mu = (kappa * mu + n * mean) / (kappa + n)
+        kappa, dof = kappa + n, dof + n
+    df = dof - dims + 1
+    shape = scale_inv * (kappa + 1) / (kappa * df)
+    return float(stats.multivariate_t.logpdf(x, loc=mu, shape=shape, df=df))
+
+
+def mv_exact_log_marginal(segment, prior):
+    """`ln p(segment)` with the sums and determinants in exact rational
+    arithmetic (`tests/_exact_marginals.py`)."""
+    if len(segment) == 0:
+        return 0.0
+    dof, kappa, mu, scale_inv = prior
+    return _exact_marginals.multivariate_t(
+        np.asarray(segment).tolist(), kappa, dof, mu.tolist(), scale_inv.tolist()
+    )
+
+
+def mv_two_regimes(dims, length, seed, shift=3.0):
+    """Two segments of correlated Gaussian vectors, the second one shifted."""
+    rng = np.random.default_rng(seed)
+    mixing = np.eye(dims) + 0.4 * rng.standard_normal((dims, dims))
+    noise = rng.standard_normal((2 * length, dims)) @ mixing.T
+    noise[length:] += shift
+    return noise
+
+
+def mv_torch_model(prior):
+    dof, kappa, mu, scale_inv = prior
+    return MultivariateT(
+        dims=len(mu),
+        dof=dof,
+        kappa=kappa,
+        mu=torch.tensor(mu, dtype=torch.float64),
+        scale=torch.tensor(np.linalg.inv(scale_inv), dtype=torch.float64),
+        device="cpu",
+    )
+
+
+def mv_torch_streaming(x, lam, prior, max_run_length=None):
+    """The posterior after each observation, as a matrix like `R`."""
+    detector = OnlineChangepointDetector(
+        partial(constant_hazard, lam, device="cpu"),
+        mv_torch_model(prior),
+        max_run_length=max_run_length,
+        device="cpu",
+    )
+    n_obs = len(x)
+    R = np.zeros((n_obs + 1, n_obs + 1), dtype=np.float32)
+    R[0, 0] = 1.0
+    for t, row in enumerate(torch.tensor(x, dtype=torch.float64)):
+        posterior = detector.update(row).numpy()
+        R[: len(posterior), t + 1] = posterior
+    return R
+
+
+def mv_torch_case(name, x, lam, prior, every, bound, centered=None):
+    """`torch_case` for the multivariate model. The float64 reference is
+    `reference_mv_bocpd`, whose densities come from scipy. `centered` is the
+    series and the prior mean with a large offset removed."""
+    columns = sampled(len(x), every)
+    # The inverse scale matrix as the Torch class holds it, in float32. Both
+    # backends and the reference start from it.
+    scale_inv = mv_torch_model(prior).scale_inv0.double().numpy()
+    prior = (*prior[:3], scale_inv)
+    entries = {**mv_prior_entries(prior), "lam": lam, "max_run_length": bound}
+    entries["data"] = x.ravel()
+
+    R, _ = online_changepoint_detection(
+        torch.tensor(x, dtype=torch.float64),
+        partial(constant_hazard, lam, device="cpu"),
+        mv_torch_model(prior),
+        device="cpu",
+    )
+    entries.update(matrix_entries(R.numpy(), columns))
+    stream = mv_torch_streaming(x, lam, prior)
+    entries["streaming_equals_batch"] = int(np.array_equal(stream, R.numpy()))
+    bounded = mv_torch_streaming(x, lam, prior, max_run_length=bound)
+    entries.update(
+        matrix_entries(bounded, columns, prefix="bounded.", max_run_length=bound)
+    )
+
+    dof, kappa, mu, _ = prior
+    exact_x, exact_mu = (x, mu) if centered is None else centered
+    for prefix, limit in (("f64.", None), ("f64.bounded.", bound)):
+        exact = reference_mv_bocpd(
+            exact_x,
+            lam,
+            dof,
+            kappa,
+            exact_mu,
+            np.linalg.inv(scale_inv),
+            max_run_length=limit,
+        )
+        entries.update(matrix_entries(exact, columns, prefix, max_run_length=limit))
+    write(name, entries)
+
+
+def multivariate_fixtures():
+    x = mv_two_regimes(dims=3, length=6, seed=21)
+    for label, prior in (("default", mv_default_prior(3)), ("odd", MV_ODD_PRIOR)):
+        entries = {**mv_prior_entries(prior), "data": x.ravel()}
+        for t in range(len(x)):
+            entries[f"logpdf.{t}"] = [
+                mv_log_predictive(x[t], x[t - r : t], prior) for r in range(t + 1)
+            ]
+        write(f"math_mv_predictive_{label}", entries)
+
+    # 8 observations around the change: 2^8 segmentations at most.
+    x = x[2:10, :2]
+    prior = tuple(
+        part if np.ndim(part) == 0 else part[(slice(2),) * np.ndim(part)]
+        for part in MV_ODD_PRIOR
+    )
+    for label, hazard in (
+        ("constant", lambda r: 0.25),
+        ("varying", lambda r: 1.0 / (r + 2)),
+    ):
+        entries = {**mv_prior_entries(prior), "data": x.ravel()}
+        columns = enumerate_run_length_posterior(
+            x, prior, hazard, log_marginal=mv_exact_log_marginal
+        )
+        for t, column in enumerate(columns):
+            entries[f"col.{t}"] = column
+        write(f"math_mv_enumeration_{label}", entries)
+
+    # Log predictive densities as differences of exact marginals, far from
+    # zero, with the prior mean at 0 and at the data.
+    base = mv_two_regimes(dims=2, length=15, seed=22)
+    steps = [0, 1, 2, 7, 19, 29]
+    for offset in (1e4, 1e6, 1e8, 1e10):
+        data = base + offset
+        for label, mu in (("zero", 0.0), ("data", offset)):
+            prior = mv_default_prior(2, mu=[mu, mu])
+            entries = {**mv_prior_entries(prior), "data": data.ravel(), "steps": steps}
+            for t in steps:
+                entries[f"logpdf.{t}"] = [
+                    mv_exact_log_marginal(data[t - r : t + 1], prior)
+                    - mv_exact_log_marginal(data[t - r : t], prior)
+                    for r in range(t + 1)
+                ]
+            write(f"math_mv_exact_{offset:.0e}_{label}".replace("+", ""), entries)
+
+    # The 5-D series of benchmarks/_worker.py, and the default prior.
+    n_obs = 240
+    x, _ = make_data(n_obs, dims=5)
+    mv_torch_case(
+        "torch_mv_benchmark_240",
+        x,
+        n_obs / 4,
+        mv_default_prior(5),
+        every=n_obs // 4,
+        bound=n_obs // 4,
+    )
+    offset = 1e6
+    base = mv_two_regimes(dims=2, length=60, seed=23)
+    mv_torch_case(
+        "torch_mv_offset_1e6",
+        base + offset,
+        60.0,
+        mv_default_prior(2, mu=[offset, offset]),
+        every=30,
+        bound=40,
+        # base + offset - offset differs from base by the rounding at 1e6,
+        # so the reference runs on the series that the backends center.
+        centered=((base + offset) - offset, np.zeros(2)),
+    )
+    mv_torch_case(
+        "torch_mv_one_dimension",
+        mv_two_regimes(dims=1, length=20, seed=24),
+        30.0,
+        (2 * 0.7, 2.0, np.array([0.3]), np.array([[2 * 0.4]])),
+        every=10,
+        bound=12,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Offline recursions (float64)
 # ---------------------------------------------------------------------------
 
@@ -576,6 +804,7 @@ def main():
     math_fixtures()
     numpy_fixtures()
     torch_fixtures()
+    multivariate_fixtures()
     offline_math_fixtures()
     offline_torch_fixtures()
     files = sorted(FIXTURES.glob("*.txt"))

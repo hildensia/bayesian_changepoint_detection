@@ -8,6 +8,8 @@
 //!   float32.
 //! - `contract`: the semantics and the error cases of the Python API.
 //! - `offline`: the offline recursions against all three kinds of reference.
+//! - `multivariate`: the multivariate Student-t model against all three
+//!   kinds of reference, and its contract.
 //!
 //! Every tolerance is a constant next to the largest difference measured
 //! when it was set. Run with `--nocapture` to print the current ones.
@@ -15,6 +17,7 @@
 mod contract;
 mod fixture;
 mod math;
+mod multivariate;
 mod numpy_reference;
 mod offline;
 mod torch;

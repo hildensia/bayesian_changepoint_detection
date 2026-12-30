@@ -81,7 +81,7 @@ class TestIntegration:
         assert P.shape == (len(data), len(data))
         assert Pcp.shape == (len(data) - 1, len(data) - 1)
 
-    def test_multivariate_online_detection(self):
+    def test_multivariate_online_detection(self, backend):
         """Test multivariate online detection."""
         # Generate multivariate test data
         partition, data = generate_multivariate_normal_time_series(
@@ -94,7 +94,7 @@ class TestIntegration:
 
         # Run detection
         R, map_run_lengths = online_changepoint_detection(
-            data, hazard_func, likelihood, device="cpu"
+            data, hazard_func, likelihood, device="cpu", backend=backend
         )
 
         # Verify outputs
@@ -293,7 +293,7 @@ class TestPerformanceIntegration:
         assert torch.isfinite(R).all()
         assert torch.all(map_run_lengths >= 0)
 
-    def test_large_dataset_multivariate(self):
+    def test_large_dataset_multivariate(self, backend):
         """Test multivariate detection on larger dataset."""
         # Generate larger multivariate dataset
         partition, data = generate_multivariate_normal_time_series(
@@ -304,7 +304,9 @@ class TestPerformanceIntegration:
         likelihood = MultivariateT(dims=5)
 
         # Should complete without memory issues
-        R, map_run_lengths = online_changepoint_detection(data, hazard_func, likelihood)
+        R, map_run_lengths = online_changepoint_detection(
+            data, hazard_func, likelihood, backend=backend
+        )
 
         assert torch.isfinite(R).all()
         assert torch.all(map_run_lengths >= 0)

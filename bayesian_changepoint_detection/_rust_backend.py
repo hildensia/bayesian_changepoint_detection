@@ -3,7 +3,7 @@ The Rust backend of the detectors (experimental).
 
 ``backend="rust"`` runs a recursion in ``bayesian_changepoint_rust``, an
 extension module built from ``rust/bcp-py``. The extension takes numbers, not
-callables, and knows one model per algorithm. ``parse_model`` (online) and
+callables, and knows the models listed here. ``parse_model`` (online) and
 ``parse_offline_model`` (offline) are the only places that turn the arguments
 of a detector into those numbers, and they reject everything that has no
 counterpart in Rust.
@@ -12,7 +12,7 @@ counterpart in Rust.
 import functools
 import importlib
 import sys
-from typing import Callable, NamedTuple, Optional
+from typing import Callable, NamedTuple, Optional, Union
 
 import torch
 
@@ -25,13 +25,37 @@ _EXTENSION = "bayesian_changepoint_rust"
 
 class RustModel(NamedTuple):
     """The model the extension runs: ``constant_hazard(lam)`` and a
-    univariate ``online_likelihoods.StudentT`` prior."""
+    likelihood, as the tuple of its name in the extension and its prior
+    parameters. An observation has ``dims`` values."""
 
     lam: float
-    alpha: float
-    beta: float
-    kappa: float
-    mu: float
+    likelihood: tuple
+    dims: int
+
+
+def _student_t(model: online_likelihoods.StudentT) -> tuple[tuple, int]:
+    prior = (model.alpha0, model.beta0, model.kappa0, model.mu0)
+    return ("student_t", *map(float, prior)), 1
+
+
+def _multivariate_t(model: online_likelihoods.MultivariateT) -> tuple[tuple, int]:
+    # The Torch recursion starts from these float32 values of the prior mean
+    # and of the inverse scale matrix, so the extension gets the same ones.
+    return (
+        "multivariate_t",
+        float(model.dof0),
+        float(model.kappa0),
+        model.mu0.double().flatten().tolist(),
+        model.scale_inv0.double().flatten().tolist(),
+    ), model.dims
+
+
+# The online likelihoods of the extension. A subclass may compute anything,
+# so only these exact types are read.
+_ONLINE_LIKELIHOODS = {
+    online_likelihoods.StudentT: _student_t,
+    online_likelihoods.MultivariateT: _multivariate_t,
+}
 
 
 class OfflineRustModel(NamedTuple):
@@ -62,24 +86,20 @@ def parse_model(
     """
     if device.type != "cpu":
         raise ValueError(f'backend="rust" runs on the CPU only, got device {device}')
-    if type(likelihood_model) is not online_likelihoods.StudentT:
-        kind = type(likelihood_model)
+    kind = type(likelihood_model)
+    if kind not in _ONLINE_LIKELIHOODS:
         raise ValueError(
-            'backend="rust" supports one likelihood, online_likelihoods.StudentT, '
-            f"got {kind.__module__}.{kind.__qualname__}"
+            'backend="rust" supports online_likelihoods.StudentT and '
+            "online_likelihoods.MultivariateT, got "
+            f"{kind.__module__}.{kind.__qualname__}"
         )
     if likelihood_model._shift_set:
         raise ValueError(
-            "the likelihood has already seen observations; create a new StudentT "
-            "for each run"
+            "the likelihood has already seen observations; create a new "
+            f"{kind.__name__} for each run"
         )
-    return RustModel(
-        lam=_constant_hazard_lam(hazard_function),
-        alpha=float(likelihood_model.alpha0),
-        beta=float(likelihood_model.beta0),
-        kappa=float(likelihood_model.kappa0),
-        mu=float(likelihood_model.mu0),
-    )
+    likelihood, dims = _ONLINE_LIKELIHOODS[kind](likelihood_model)
+    return RustModel(_constant_hazard_lam(hazard_function), likelihood, dims)
 
 
 def parse_offline_model(
@@ -155,17 +175,29 @@ def _series(data: torch.Tensor):
     return data.reshape(-1).to(torch.float64).numpy(force=True)
 
 
+def _rows(data: torch.Tensor, dims: int):
+    """Validated data of an online detector as a float64 NumPy array of
+    shape ``[T, dims]``, which shares memory with ``data`` when that is
+    float64."""
+    if dims == 1:
+        return _series(data).reshape(-1, 1)
+    # `_validate_data` has checked the shape against the likelihood's `dims`.
+    return data.to(torch.float64).numpy(force=True)
+
+
 def online_changepoint_detection(
     data: torch.Tensor, model: RustModel
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """``R`` and the MAP run lengths, as the Torch detector returns them."""
     extension = _load_extension()
-    series = _series(data)
+    series = _rows(data, model.dims)
     side = len(series) + 1
     # Torch allocates R, so a series too long for memory raises the same
     # error on both backends. The extension writes every entry.
     R = torch.empty(side, side, dtype=torch.float32, device="cpu")
-    map_run_lengths = extension.online_changepoint_detection(series, R.numpy(), *model)
+    map_run_lengths = extension.online_changepoint_detection(
+        series, R.numpy(), model.lam, model.likelihood
+    )
     return R, torch.from_numpy(map_run_lengths)
 
 
@@ -226,7 +258,10 @@ class RustDetector:
             # A larger Python int does not fit the extension's argument, and
             # no stream reaches this bound.
             max_run_length = min(max_run_length, sys.maxsize)
-        self._detector = _load_extension().OnlineDetector(*model, max_run_length)
+        self._dims = model.dims
+        self._detector = _load_extension().OnlineDetector(
+            model.lam, model.likelihood, max_run_length
+        )
 
     @property
     def t(self) -> int:
@@ -240,9 +275,15 @@ class RustDetector:
     def map_run_length(self) -> int:
         return self._detector.map_run_length
 
-    def update(self, x: float) -> torch.Tensor:
-        """Processes ``x`` and returns the new posterior, a copy."""
+    def update(self, x: Union[float, torch.Tensor]) -> torch.Tensor:
+        """Processes ``x`` and returns the new posterior, a copy. ``x`` is a
+        float, or a tensor of the shape the likelihood expects."""
+        if isinstance(x, torch.Tensor):
+            if self._dims == 1:
+                x = x.item()
+            else:
+                x = x.to(torch.float64).numpy(force=True)
         return torch.from_numpy(self._detector.update(x))
 
     def update_many(self, data: torch.Tensor) -> torch.Tensor:
-        return torch.from_numpy(self._detector.update_many(_series(data)))
+        return torch.from_numpy(self._detector.update_many(_rows(data, self._dims)))

@@ -3,7 +3,7 @@
 //! and the offline recursions of Fearnhead (2006).
 //!
 //! The crate depends on no Python and no array library. A series is a
-//! `&[f64]`, and results are plain slices and vectors.
+//! `&[f64]` or an iterator of rows, and results are plain slices and vectors.
 //!
 //! # Data shapes of the online detector
 //!
@@ -17,7 +17,11 @@
 //!   posterior of the last `r` observations. The part that depends on the
 //!   data (mean, `beta`) moves up one run length per observation. The part
 //!   that depends on `r` only (`kappa`, `alpha`, the normalizing constant)
-//!   is a table that never moves.
+//!   is a table that never moves. For [`MultivariateT`] the record is the
+//!   Normal-Wishart posterior: the mean and the Cholesky factor of the
+//!   inverse scale matrix.
+//! - **Observations.** An `f64` for [`StudentT`], and a `[f64]` with one
+//!   entry per dimension for [`MultivariateT`].
 //! - **Hazard.** `H(r)`, a probability per run length, from a [`Hazard`].
 //!   The detector stores `ln H(r)` and `ln(1 - H(r))` per run length.
 //! - **Output.** [`OnlineDetector`] exposes the current posterior.
@@ -74,6 +78,7 @@ mod hazard;
 mod length_prior;
 mod likelihood;
 mod logspace;
+mod multivariate_t;
 mod offline;
 mod real;
 mod segment;
@@ -85,7 +90,8 @@ pub use detector::OnlineDetector;
 pub use error::Error;
 pub use hazard::{ConstantHazard, Hazard};
 pub use length_prior::LengthPrior;
-pub use likelihood::Likelihood;
+pub use likelihood::{Likelihood, Rejection};
+pub use multivariate_t::MultivariateT;
 pub use offline::{
     offline_changepoint_detection, offline_changepoint_detection_into,
     offline_changepoint_marginals, offline_changepoint_marginals_with, OfflineTables,

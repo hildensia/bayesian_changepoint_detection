@@ -109,17 +109,21 @@ fn packed_len(columns: usize, limit: usize) -> usize {
 /// MAP run length of each column. The counterpart of the Python function of
 /// the same name, plus the `max_run_length` of `OnlineChangepointDetector`.
 ///
+/// `data` yields one observation at a time: a `&[f64]` series for a
+/// univariate model, and `rows.chunks_exact(dims)` for a multivariate one
+/// whose observations are the rows of a matrix in row-major order.
+///
 /// `likelihood` must be fresh. `max_run_length = None` gives the exact
-/// posterior, and so does a bound of `data.len()` or more, which is
-/// treated as no bound.
+/// posterior, and so does a bound of the number of observations or more,
+/// which is treated as no bound.
 ///
 /// # Errors
 ///
 /// [`Error::EmptyData`] for an empty series, and every error of
 /// [`OnlineDetector::new`] and [`OnlineDetector::update`], whose `index` is
 /// then the position in `data`.
-pub fn online_changepoint_detection<T, H, L>(
-    data: &[f64],
+pub fn online_changepoint_detection<'a, T, H, L>(
+    data: impl IntoIterator<Item = &'a L::Observation, IntoIter: ExactSizeIterator + Clone>,
     hazard: H,
     likelihood: L,
     max_run_length: Option<usize>,
@@ -127,16 +131,18 @@ pub fn online_changepoint_detection<T, H, L>(
 where
     T: Real,
     H: Hazard,
-    L: Likelihood<T, Observation = f64>,
+    L: Likelihood<T>,
+    L::Observation: 'a,
 {
-    if data.is_empty() {
+    let data = data.into_iter();
+    let observations = data.len();
+    if observations == 0 {
         return Err(Error::EmptyData);
     }
     // Before any allocation that grows with the series.
-    if let Some(index) = data.iter().position(|x| !x.is_finite()) {
-        return Err(Error::NonFiniteObservation { index });
+    for (index, x) in data.clone().enumerate() {
+        likelihood.check(x).map_err(|why| why.at(index))?;
     }
-    let observations = data.len();
     // No run exceeds the series, so a bound that long drops nothing. Without
     // it the buffers follow the series and not the bound. `usize::MAX` stays,
     // for the detector to reject.

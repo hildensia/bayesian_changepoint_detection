@@ -39,9 +39,12 @@ impl Fixture {
         &self.name
     }
 
+    pub fn get(&self, key: &str) -> Option<&[f64]> {
+        self.entries.get(key).map(Vec::as_slice)
+    }
+
     pub fn values(&self, key: &str) -> &[f64] {
-        self.entries
-            .get(key)
+        self.get(key)
             .unwrap_or_else(|| panic!("{}: no key {key}", self.name))
     }
 

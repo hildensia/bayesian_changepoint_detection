@@ -126,15 +126,14 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// # Errors
     ///
     /// [`Error::NonFiniteObservation`] for a NaN or infinite observation,
-    /// [`Error::DegeneratePosterior`] if no run length keeps a finite, positive
+    /// [`Error::ObservationDimension`] for one with a wrong number of
+    /// components, [`Error::DegeneratePosterior`] if no run length keeps a finite, positive
     /// probability, and [`Error::HazardOutOfRange`] if the hazard is not a
     /// probability at the run length this observation reaches. The
     /// detector is unchanged after an error.
     pub fn update(&mut self, x: &L::Observation) -> Result<&[T], Error> {
         let index = self.observations;
-        if !self.likelihood.is_finite(x) {
-            return Err(Error::NonFiniteObservation { index });
-        }
+        self.likelihood.check(x).map_err(|why| why.at(index))?;
         let tracked = self.log_posterior.len();
         let kept = (tracked + 1).min(self.limit());
         self.extend_hazard(tracked)?;

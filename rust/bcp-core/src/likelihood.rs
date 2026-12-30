@@ -1,6 +1,35 @@
 //! The interface between the run-length recursion and a predictive model.
 
+use crate::error::Error;
 use crate::real::Real;
+
+/// Why a model does not accept an observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rejection {
+    /// A component is NaN or infinite.
+    NonFinite,
+    /// The observation has `got` components and the model has `expected`.
+    Dimension {
+        /// The number of components of the model.
+        expected: usize,
+        /// The number of components of the observation.
+        got: usize,
+    },
+}
+
+impl Rejection {
+    /// The error for the observation at position `index`.
+    pub fn at(self, index: usize) -> Error {
+        match self {
+            Rejection::NonFinite => Error::NonFiniteObservation { index },
+            Rejection::Dimension { expected, got } => Error::ObservationDimension {
+                index,
+                expected,
+                got,
+            },
+        }
+    }
+}
 
 /// A conjugate model that scores one observation under every run length.
 ///
@@ -10,16 +39,23 @@ use crate::real::Real;
 /// `min(t, limit - 1) + 1` run lengths, where `limit` is the argument of
 /// the latest [`absorb`](Likelihood::absorb).
 ///
-/// The detector calls [`log_predictive`](Likelihood::log_predictive) and
-/// then, if it accepts the observation, [`absorb`](Likelihood::absorb).
+/// The detector calls [`check`](Likelihood::check), then
+/// [`log_predictive`](Likelihood::log_predictive) and, if it accepts the
+/// observation, [`absorb`](Likelihood::absorb). The last two may assume an
+/// observation that `check` accepts.
 /// `log_predictive` takes `&self`, so a rejected observation cannot change
 /// the model.
 pub trait Likelihood<T: Real> {
-    /// One observation: `f64` for a univariate model.
+    /// One observation: `f64` for a univariate model, `[f64]` for a
+    /// multivariate one.
     type Observation: ?Sized;
 
-    /// `true` if every component of the observation is finite.
-    fn is_finite(&self, x: &Self::Observation) -> bool;
+    /// Whether the model can score `x`.
+    ///
+    /// # Errors
+    ///
+    /// The [`Rejection`] that says why not.
+    fn check(&self, x: &Self::Observation) -> Result<(), Rejection>;
 
     /// Prepares for `run_lengths` tracked run lengths, so that later calls
     /// to `absorb` do not allocate while the count stays within it.

@@ -85,7 +85,7 @@ def test_student_t_matches_float64_reference(offset, backend):
 
 @pytest.mark.math
 @pytest.mark.parametrize("offset", [0.0, 1e4, 1e6])
-def test_multivariate_t_matches_float64_reference(offset):
+def test_multivariate_t_matches_float64_reference(offset, backend):
     rng = np.random.default_rng(1)
     dims = 2
     X = np.concatenate(
@@ -106,6 +106,7 @@ def test_multivariate_t_matches_float64_reference(offset):
             dims=dims, mu=torch.full((dims,), offset, dtype=torch.float64), device="cpu"
         ),
         device="cpu",
+        backend=backend,
     )
     assert np.abs(R.double().numpy() - expected).max() < 1e-4
     assert np.array_equal(R.numpy().argmax(axis=0), expected.argmax(axis=0))

@@ -61,10 +61,12 @@ def reference(X, max_run_length=None):
 
 
 @pytest.mark.math
-def test_matches_the_numpy_reference():
+def test_matches_the_numpy_reference(backend):
     X = mean_shift(0, n=30, dims=2)
     expected = reference(X)
-    detector = OnlineChangepointDetector(HAZARD, MultivariateT(dims=2, device="cpu"))
+    detector = OnlineChangepointDetector(
+        HAZARD, MultivariateT(dims=2, device="cpu"), backend=backend
+    )
     for t, posterior in enumerate(stream(detector, X)):
         column = expected[: t + 2, t + 1]
         assert np.abs(posterior.numpy() - column).max() < 1e-5
@@ -72,11 +74,14 @@ def test_matches_the_numpy_reference():
 
 @pytest.mark.math
 @pytest.mark.parametrize("max_run_length", [1, 5, 20])
-def test_bounded_run_length_matches_the_truncated_reference(max_run_length):
+def test_bounded_run_length_matches_the_truncated_reference(max_run_length, backend):
     X = mean_shift(1, n=30, dims=2)
     expected = reference(X, max_run_length=max_run_length)
     detector = OnlineChangepointDetector(
-        HAZARD, MultivariateT(dims=2, device="cpu"), max_run_length=max_run_length
+        HAZARD,
+        MultivariateT(dims=2, device="cpu"),
+        max_run_length=max_run_length,
+        backend=backend,
     )
     for t, posterior in enumerate(stream(detector, X)):
         keep = min(t + 2, max_run_length + 1)
@@ -118,8 +123,13 @@ def test_univariate_matches_the_numpy_reference(max_run_length, backend):
 @pytest.mark.behavior
 @pytest.mark.parametrize(
     "dims, backend",
-    [(None, "torch"), pytest.param(None, "rust", marks=needs_rust), (3, "torch")],
-    ids=["univariate", "univariate-rust", "multivariate"],
+    [
+        (None, "torch"),
+        pytest.param(None, "rust", marks=needs_rust),
+        (3, "torch"),
+        pytest.param(3, "rust", marks=needs_rust),
+    ],
+    ids=["univariate", "univariate-rust", "multivariate", "multivariate-rust"],
 )
 def test_agrees_with_the_batch_detector(dims, backend):
     # Same recursion. Both normalize only the active run lengths, so the
@@ -219,8 +229,13 @@ def test_rejected_observations_leave_the_state_alone(backend):
 @pytest.mark.behavior
 @pytest.mark.parametrize(
     "dims, backend",
-    [(None, "torch"), pytest.param(None, "rust", marks=needs_rust), (3, "torch")],
-    ids=["univariate", "univariate-rust", "multivariate"],
+    [
+        (None, "torch"),
+        pytest.param(None, "rust", marks=needs_rust),
+        (3, "torch"),
+        pytest.param(3, "rust", marks=needs_rust),
+    ],
+    ids=["univariate", "univariate-rust", "multivariate", "multivariate-rust"],
 )
 def test_update_many_is_one_update_per_observation(dims, backend):
     def make():
@@ -295,14 +310,21 @@ def test_a_detector_pickled_by_an_earlier_version_continues():
 
 
 @pytest.mark.behavior
-def test_multivariate_observations_must_have_the_model_dimension():
-    detector = OnlineChangepointDetector(HAZARD, MultivariateT(dims=3, device="cpu"))
-    with pytest.raises(ValueError, match=r"shape \[3\]"):
-        detector.update(torch.randn(2))
+def test_multivariate_observations_must_have_the_model_dimension(backend):
+    detector = OnlineChangepointDetector(
+        HAZARD, MultivariateT(dims=3, device="cpu"), backend=backend
+    )
+    for wrong in (torch.randn(2), 0.5, torch.randn(1, 3)):
+        with pytest.raises(ValueError, match=r"shape \[3\]"):
+            detector.update(wrong)
     detector.update(torch.randn(3))
-    one_dim = OnlineChangepointDetector(HAZARD, MultivariateT(dims=1, device="cpu"))
+    assert detector.t == 1
+    one_dim = OnlineChangepointDetector(
+        HAZARD, MultivariateT(dims=1, device="cpu"), backend=backend
+    )
     one_dim.update(0.5)  # a scalar is taken as a length-1 vector
-    assert one_dim.t == 1
+    one_dim.update(torch.tensor([0.25]))
+    assert one_dim.t == 2
 
 
 @pytest.mark.behavior

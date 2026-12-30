@@ -880,8 +880,8 @@ def online_changepoint_detection(
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
         ``bayesian_changepoint_rust``, on the CPU, for
-        ``partial(constant_hazard, lam)`` with ``online_likelihoods.StudentT``.
-        See Notes.
+        ``partial(constant_hazard, lam)`` with ``online_likelihoods.StudentT``
+        or ``online_likelihoods.MultivariateT``. See Notes.
 
     Returns
     -------
@@ -961,6 +961,11 @@ def online_changepoint_detection(
       finite, or with ``mu`` not finite, raises ``ValueError`` before any
       observation. Torch does not check the prior and raises at the first
       observation whose densities are not finite.
+    - For ``MultivariateT`` the same holds for ``dof0`` at or below
+      ``dims - 1`` and for a ``scale_inv0`` that is not positive definite,
+      where Torch raises ``LinAlgError`` at the first observation. Rust
+      updates the Cholesky factor of each run length, so it adds no jitter
+      and raises no ``LinAlgError`` later in the series, as Torch can.
     - ``likelihood_model`` is read and not updated.
     - Any other hazard, likelihood or device raises ``ValueError``, and a
       missing extension raises ``ImportError``. Neither falls back to Torch.

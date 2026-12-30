@@ -46,6 +46,8 @@ pub trait Real:
     fn ln_1p(self) -> Self;
     /// Exponential.
     fn exp(self) -> Self;
+    /// Square root.
+    fn sqrt(self) -> Self;
     /// `false` for NaN and for either infinity.
     fn is_finite(self) -> bool;
 }
@@ -76,6 +78,10 @@ macro_rules! impl_real {
             #[inline]
             fn exp(self) -> Self {
                 <$float>::exp(self)
+            }
+            #[inline]
+            fn sqrt(self) -> Self {
+                <$float>::sqrt(self)
             }
             #[inline]
             fn is_finite(self) -> bool {
