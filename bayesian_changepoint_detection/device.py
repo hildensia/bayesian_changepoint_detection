@@ -87,6 +87,7 @@ def to_tensor(
     Examples
     --------
     >>> import numpy as np
+    >>> import torch
     >>> import bayesian_changepoint_detection as bcpd
     >>> bcpd.to_tensor(np.array([1, 2, 3]), device="cpu").dtype
     torch.float32

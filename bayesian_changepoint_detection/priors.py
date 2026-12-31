@@ -45,6 +45,7 @@ def const_prior(
 
     Examples
     --------
+    >>> import torch
     >>> import bayesian_changepoint_detection as bcpd
     >>> # Single time point
     >>> log_prob = bcpd.const_prior(5, p=0.1)
@@ -106,6 +107,7 @@ def geometric_prior(
     Examples
     --------
     >>> import math
+    >>> import torch
     >>> import bayesian_changepoint_detection as bcpd
     >>> math.isclose(bcpd.geometric_prior(1, p=0.1), math.log(0.1), rel_tol=1e-6)
     True
@@ -181,6 +183,7 @@ def negative_binomial_prior(
     Examples
     --------
     >>> import math
+    >>> import torch
     >>> import bayesian_changepoint_detection as bcpd
     >>> math.isclose(
     ...     bcpd.negative_binomial_prior(3, k=2, p=0.5),
