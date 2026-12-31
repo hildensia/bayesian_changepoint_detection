@@ -11,6 +11,15 @@ use crate::error::Error;
 pub trait Hazard {
     /// `H(run_length)`, a probability.
     fn probability(&self, run_length: usize) -> f64;
+
+    /// The number of run lengths, from 0 on, that the hazard has a value
+    /// for, or `None` if it has one for every run length. The detector does
+    /// not call [`probability`](Self::probability) beyond them, and an
+    /// update that needs a further value fails with
+    /// [`Error::HazardUndefined`].
+    fn run_lengths(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// The same hazard `1 / lam` at every run length.
@@ -47,8 +56,41 @@ impl Hazard for ConstantHazard {
     }
 }
 
+/// A table of hazards: `table[r]` is `H(r)`.
+///
+/// This is how a hazard that is not constant reaches the detector, for
+/// example one that the caller evaluated in another language. A series of
+/// `n` observations reads the run lengths `0..n`, and a detector with
+/// `max_run_length = k` the run lengths `0..=k`. The detector checks each
+/// value when it first reads it, as for every hazard.
+impl Hazard for [f64] {
+    fn probability(&self, run_length: usize) -> f64 {
+        self[run_length]
+    }
+
+    fn run_lengths(&self) -> Option<usize> {
+        Some(self.len())
+    }
+}
+
+/// A table that can grow while a detector owns it, through
+/// [`OnlineDetector::hazard_mut`](crate::OnlineDetector::hazard_mut).
+impl Hazard for Vec<f64> {
+    fn probability(&self, run_length: usize) -> f64 {
+        self[run_length]
+    }
+
+    fn run_lengths(&self) -> Option<usize> {
+        Some(self.len())
+    }
+}
+
 impl<H: Hazard + ?Sized> Hazard for &H {
     fn probability(&self, run_length: usize) -> f64 {
         (**self).probability(run_length)
+    }
+
+    fn run_lengths(&self) -> Option<usize> {
+        (**self).run_lengths()
     }
 }

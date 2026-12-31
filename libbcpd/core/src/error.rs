@@ -22,6 +22,12 @@ pub enum Error {
         /// The value it returned.
         value: f64,
     },
+    /// A hazard given as a table has no value at a run length that an
+    /// update reads.
+    HazardUndefined {
+        /// The first run length without a value.
+        run_length: usize,
+    },
     /// A prior parameter is outside its domain.
     InvalidPrior {
         /// The parameter name, as in the Python class of the model.
@@ -153,6 +159,9 @@ impl fmt::Display for Error {
                 f,
                 "the hazard at run length {run_length} must be a probability in [0, 1], got {value}"
             ),
+            Error::HazardUndefined { run_length } => {
+                write!(f, "the hazard has no value at run length {run_length}")
+            }
             Error::InvalidPrior { name, value } => {
                 write!(f, "prior parameter {name} is out of range: {value}")
             }

@@ -287,6 +287,66 @@ fn a_hazard_outside_the_unit_interval_is_rejected() {
 }
 
 #[test]
+fn a_table_of_one_value_is_the_constant_hazard() {
+    let data = series();
+    for bound in [None, Some(20)] {
+        let table = vec![1.0 / 40.0; data.len()];
+        let from_table =
+            online_changepoint_detection::<f64, _, _>(&data, table, prior(), bound).unwrap();
+        let constant = run(&data, 40.0, bound);
+        for t in 0..=data.len() {
+            assert_eq!(from_table.column(t), constant.column(t));
+        }
+    }
+}
+
+#[test]
+fn a_table_that_ends_too_early_is_reported_and_can_grow() {
+    let data = series();
+    let full: Vec<f64> = (0..data.len()).map(|r| 1.0 / (r as f64 + 2.0)).collect();
+    // A series of n observations reads n values.
+    let short = &full[..data.len() - 1];
+    assert_eq!(
+        online_changepoint_detection::<f64, _, _>(&data, short, prior(), None).err(),
+        Some(Error::HazardUndefined {
+            run_length: data.len() - 1
+        })
+    );
+    // With a bound of 20 it reads 21, and `new` reads only the ones it has.
+    let expected =
+        online_changepoint_detection::<f64, _, _>(&data, full.as_slice(), prior(), Some(20))
+            .unwrap();
+    let mut detector = OnlineDetector::new(full[..3].to_vec(), prior(), Some(20)).unwrap();
+    for x in &data[..3] {
+        detector.update(x).unwrap();
+    }
+    let before = detector.run_length_posterior().to_vec();
+    assert_eq!(
+        detector.update(&data[3]).err(),
+        Some(Error::HazardUndefined { run_length: 3 })
+    );
+    assert_eq!(detector.run_length_posterior(), before);
+    assert_eq!(detector.observations(), 3);
+    detector.hazard_mut().extend_from_slice(&full[3..21]);
+    for (t, x) in data.iter().enumerate().skip(3) {
+        assert_eq!(detector.update(x).unwrap(), expected.column(t + 1));
+    }
+    // A value outside [0, 1] is rejected when the detector first reads it.
+    assert_eq!(
+        online_changepoint_detection::<f64, _, _>(&data[..2], &[0.5, 1.5][..], prior(), None).err(),
+        Some(Error::HazardOutOfRange {
+            run_length: 1,
+            value: 1.5
+        })
+    );
+    let nan = online_changepoint_detection::<f64, _, _>(&data[..1], &[f64::NAN][..], prior(), None);
+    assert!(matches!(
+        nan.err(),
+        Some(Error::HazardOutOfRange { run_length: 0, .. })
+    ));
+}
+
+#[test]
 fn a_rejected_observation_leaves_the_detector_as_it_was() {
     let data = series();
     let hazard = ConstantHazard::new(40.0).unwrap();

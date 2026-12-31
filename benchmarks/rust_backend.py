@@ -38,6 +38,9 @@ state, ``bcpd.online_likelihoods.StudentT(0.1, 0.1, 1, 0)``, 1 thread):
 - ``online_poisson``, ``update_poisson`` and ``update_many_poisson``: the
   same three with ``workloads.make_counts`` and
   ``bcpd.online_likelihoods.Poisson()``.
+- ``online_nb``, ``update_nb`` and ``update_many_nb``: the first three with
+  ``partial(bcpd.negative_binomial_hazard, 3, 3 / mean)`` for the same mean
+  segment length, which the Rust backend takes as a table of its values.
 
 Offline workloads (the same series, float64 throughout, the default
 ``bcpd.offline_likelihoods.StudentT`` and
@@ -120,6 +123,10 @@ CASES = [
     ("online_poisson", 5000, ("torch", "rust")),
     ("update_poisson", 10_000, ("torch", "rust")),
     ("update_many_poisson", 10_000, ("torch", "rust")),
+    ("online_nb", 1000, ("torch", "rust")),
+    ("online_nb", 5000, ("torch", "rust")),
+    ("update_nb", 10_000, ("torch", "rust")),
+    ("update_many_nb", 10_000, ("torch", "rust")),
     ("offline", 500, ("torch", "rust")),
     ("offline", 1000, ("torch", "rust")),
     ("offline", 2000, ("torch", "rust")),
@@ -227,12 +234,26 @@ MODELS = {
     "_mv": (_multivariate_t, partial(make_data, dims=DIMS)),
     "_normal": (_normal_known_variance, make_data),
     "_poisson": (_poisson, make_counts),
+    "_nb": (_student_t, make_data),
     "_independent": (None, partial(make_data, dims=DIMS)),
     "_full": (None, partial(make_data, dims=DIMS)),
     "_normal_columns": (None, partial(make_data, dims=DIMS)),
     "_poisson_columns": (None, partial(make_counts, dims=DIMS)),
     "_columns": (None, partial(make_data, dims=DIMS)),
 }
+
+
+def _constant(mean):
+    return partial(hazard_functions.constant_hazard, mean)
+
+
+def _negative_binomial(mean):
+    return partial(hazard_functions.negative_binomial_hazard, 3, 3 / mean)
+
+
+# Suffix of a workload -> its hazard, a function of the mean segment length.
+# Every other workload has the constant hazard.
+HAZARDS = {"_nb": _negative_binomial}
 
 
 # Suffix of an offline workload -> its likelihood class.
@@ -257,19 +278,21 @@ def _split(workload):
     return workload, ""
 
 
-def _detector(backend, max_run_length=MAX_RUN_LENGTH, likelihood=_student_t):
+def _detector(
+    backend, max_run_length=MAX_RUN_LENGTH, likelihood=_student_t, hazard=_constant
+):
     return bcpd.OnlineChangepointDetector(
-        partial(hazard_functions.constant_hazard, SEGMENT),
+        hazard(SEGMENT),
         likelihood(),
         max_run_length=max_run_length,
         backend=backend,
     )
 
 
-def _online(backend, data, likelihood=_student_t):
+def _online(backend, data, likelihood=_student_t, hazard=_constant):
     return bayesian_models.online_changepoint_detection(
         data,
-        partial(hazard_functions.constant_hazard, len(data) / 4),
+        hazard(len(data) / 4),
         likelihood(),
         backend=backend,
     )
@@ -308,14 +331,15 @@ def _runner(side, workload, clock):
         return _online_v04
     workload, suffix = _split(workload)
     likelihood, _ = MODELS[suffix]
+    model = {"likelihood": likelihood, "hazard": HAZARDS.get(suffix, _constant)}
     if workload == "online":
-        return partial(_online, side, likelihood=likelihood)
+        return partial(_online, side, **model)
     if workload in OFFLINE:
         run = _offline if workload == "offline" else _marginals
         return partial(run, side, likelihood=OFFLINE_MODELS[suffix])
 
     def update(data):
-        detector = _detector(side, likelihood=likelihood)
+        detector = _detector(side, **model)
         map_run_lengths = np.empty(len(data), dtype=np.int64)
         clock.append(time.perf_counter_ns())
         for t, x in enumerate(data):
@@ -326,7 +350,7 @@ def _runner(side, workload, clock):
 
     if workload == "update":
         return update
-    return lambda data: _detector(side, likelihood=likelihood).update_many(data)
+    return lambda data: _detector(side, **model).update_many(data)
 
 
 def _detections(workload, output):
@@ -655,19 +679,18 @@ def agreement(args):
         if suffix not in online:
             continue
         stream = 10_000 if suffix else 50_000
+        model = {"likelihood": likelihood, "hazard": HAZARDS.get(suffix, _constant)}
         for n_obs in (1000, 5000):
             data = torch.as_tensor(series(n_obs)[0])
-            R, m = _online("torch", data, likelihood)
-            R_rust, m_rust = _online("rust", data, likelihood)
+            R, m = _online("torch", data, **model)
+            R_rust, m_rust = _online("rust", data, **model)
             worst = R.sub_(R_rust).abs_().max().item()
             print(
                 f"online{suffix} {n_obs}: {worst:.2e}, "
                 f"same MAP run lengths {m.equal(m_rust)}"
             )
         data = series(stream, segment_length=SEGMENT)[0]
-        on_torch, on_rust = (
-            _detector(side, likelihood=likelihood) for side in ("torch", "rust")
-        )
+        on_torch, on_rust = (_detector(side, **model) for side in ("torch", "rust"))
         worst, same = 0.0, True
         for x in torch.as_tensor(data):
             difference = on_torch.update(x).sub_(on_rust.update(x))
@@ -833,7 +856,7 @@ def multivariate_breakdown(show):
             _multivariate_t(dims),
             torch.device("cpu"),
         )
-        return native.OnlineDetector(model.lam, model.likelihood).update_many(
+        return native.OnlineDetector(model.hazard, model.likelihood).update_many(
             series[dims]
         )
 
@@ -883,7 +906,7 @@ def scalar_breakdown(show):
         )
         x = series(n_obs)[0][:, None]
         kernels[name] = lambda model=model, x=x: native.OnlineDetector(
-            model.lam, model.likelihood
+            model.hazard, model.likelihood
         ).update_many(x)
     # All zeros: the two lgamma terms of the Poisson density are equal.
     kernels["Poisson, counts all 0"] = lambda: native.OnlineDetector(

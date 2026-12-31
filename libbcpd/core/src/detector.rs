@@ -274,6 +274,13 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
         &self.likelihood
     }
 
+    /// The hazard, to extend one that is a table. The detector reads the
+    /// hazard once per run length, so a change at a run length that it has
+    /// read has no effect.
+    pub fn hazard_mut(&mut self) -> &mut H {
+        &mut self.hazard
+    }
+
     /// The largest number of run lengths the posterior may hold.
     fn limit(&self) -> usize {
         self.max_run_length.map_or(usize::MAX, |k| k + 1)
@@ -282,7 +289,10 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// Makes every buffer ready for a posterior over `run_lengths` run
     /// lengths, and evaluates the hazard for the first `hazard_values`.
     fn prepare(&mut self, run_lengths: usize, hazard_values: usize) -> Result<(), Error> {
-        self.extend_hazard(hazard_values)?;
+        // Reading ahead only saves work in `update`, so it stops where a
+        // table ends. The update that needs the next value reports it.
+        let defined = self.hazard.run_lengths().unwrap_or(usize::MAX);
+        self.extend_hazard(hazard_values.min(defined))?;
         self.likelihood.reserve(run_lengths)?;
         for buffer in [
             &mut self.log_posterior,
@@ -299,6 +309,13 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// Evaluates the hazard for run lengths up to `run_lengths - 1`.
     fn extend_hazard(&mut self, run_lengths: usize) -> Result<(), Error> {
         for run_length in self.log_hazard.len()..run_lengths {
+            if self
+                .hazard
+                .run_lengths()
+                .is_some_and(|defined| run_length >= defined)
+            {
+                return Err(Error::HazardUndefined { run_length });
+            }
             let value = self.hazard.probability(run_length);
             if !(0.0..=1.0).contains(&value) {
                 return Err(Error::HazardOutOfRange { run_length, value });

@@ -13,6 +13,25 @@ All notable changes to this project are documented here. The format follows
   is the same module object as `bayesian_changepoint_detection.<submodule>`.
   Neither name warns. The wheel and the sdist ship both, with type stubs for
   `bcpd`. The Rust crate of the same name is a different thing.
+- `backend="rust"` on `online_changepoint_detection` and
+  `OnlineChangepointDetector` accepts any hazard function, for example
+  `partial(negative_binomial_hazard, k, p)` (experimental). It read only
+  `partial(constant_hazard, lam)` before, and still reads that one as a
+  number. It calls any other function in Python on all the run lengths at
+  once and passes the table of its values to the extension: once for the
+  batch function, and for a streaming detector on the first 1,024 run lengths
+  and then on at least twice as many when the stream reaches the end of the
+  table, up to `max_run_length`. Torch calls the function before every
+  observation, so the backends agree for a function whose value at a run
+  length depends on nothing else, which excludes `negative_binomial_hazard`
+  with `p = 1` and `k >= 3`. Rust raises `ValueError` for a hazard
+  outside `[0, 1]` or NaN, which Torch does not check. In `bcpd`, `[f64]`
+  and `Vec<f64>` implement `Hazard`, the trait gains `run_lengths`, and the
+  detector gains `hazard_mut` and `Error::HazardUndefined`. The tests
+  compare both detectors with a float64 NumPy recursion and with Torch.
+  Torch results do not change.
+- `benchmarks/rust_backend.py` times the workloads `online_nb`, `update_nb`
+  and `update_many_nb`, with a negative binomial hazard.
 - `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` accepts every class of
   `offline_likelihoods` (experimental). It gains

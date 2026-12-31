@@ -104,6 +104,17 @@ code after that:
 | `Poisson` | Streaming `update`, 10,000 points, `max_run_length=1000` | 3.85 s | 0.380 s | 10.1 |
 | `Poisson` | Streaming `update_many`, the same series | 3.82 s | 0.307 s | 12.5 |
 
+The online `StudentT` with `negative_binomial_hazard`, which Rust takes as a
+table of its values, measured the same way
+([report](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-hazard.md)):
+
+| Workload | Torch | Rust | Speedup |
+|---|---|---|---|
+| Online, 1,000 points | 470 ms | 23.1 ms | 20.4 |
+| Online, 5,000 points | 3.88 s | 0.498 s | 7.7 |
+| Streaming `update`, 10,000 points, `max_run_length=1000` | 5.70 s | 0.434 s | 13.1 |
+| Streaming `update_many`, the same series | 5.78 s | 0.350 s | 16.2 |
+
 The offline `NormalKnownVariance` and `Poisson`, measured the same way on the
 code after that:
 

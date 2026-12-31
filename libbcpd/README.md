@@ -118,7 +118,14 @@ for x in &data {
 }
 ```
 
-`Hazard` and `Likelihood` are traits. `ConstantHazard` is the one hazard.
+`Hazard` and `Likelihood` are traits. The hazards are `ConstantHazard` and a
+table of probabilities, `[f64]` or `Vec<f64>`, whose entry `r` is the hazard
+at run length `r`. A series of `n` observations reads `n` entries, and a
+detector with `max_run_length = k` reads `k + 1`. An update that needs an
+entry past the end fails with `Error::HazardUndefined`, and
+`OnlineDetector::hazard_mut` reaches a `Vec<f64>` to extend it. The Python
+package evaluates every hazard function but `constant_hazard` into such a
+table.
 The likelihoods are `StudentT`, `NormalKnownVariance` and `Poisson`, whose
 observation is an `f64`, and `MultivariateT`, whose observation is a `[f64]`
 of the model's dimension:
@@ -167,6 +174,9 @@ let log_evidence = tables.log_evidence()[0];
 - `max_run_length` drops the longer run lengths after each update and
   renormalizes the rest, as `OnlineChangepointDetector` does.
 - `ConstantHazard::new` rejects `lam` below 1 and NaN.
+- A hazard outside `[0, 1]` or NaN is `Error::HazardOutOfRange`, when the
+  detector first reads that run length. The Python detectors do not check
+  it.
 - Means are kept relative to the first observation, so data near `1e10`
   keep their changepoints.
 

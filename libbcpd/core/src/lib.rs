@@ -24,7 +24,8 @@
 //! - **Observations.** An `f64` for [`StudentT`], [`NormalKnownVariance`]
 //!   and [`Poisson`], and a `[f64]` with one entry per dimension for
 //!   [`MultivariateT`].
-//! - **Hazard.** `H(r)`, a probability per run length, from a [`Hazard`].
+//! - **Hazard.** `H(r)`, a probability per run length, from a [`Hazard`]:
+//!   [`ConstantHazard`], or a table of probabilities, `[f64]` or `Vec<f64>`.
 //!   The detector stores `ln H(r)` and `ln(1 - H(r))` per run length.
 //! - **Output.** [`OnlineDetector`] exposes the current posterior.
 //!   [`online_changepoint_detection`] returns a [`RunLengthPosterior`]: the
