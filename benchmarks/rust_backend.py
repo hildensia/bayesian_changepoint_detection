@@ -32,6 +32,10 @@ state, ``StudentT(0.1, 0.1, 1, 0)``, 1 thread):
 - ``update_many``: the same detector, one call for the whole series.
 - ``online_mv``, ``update_mv`` and ``update_many_mv``: the same three with
   ``make_data(n, dims=5)`` and the default ``MultivariateT(dims=5)``.
+- ``online_normal``, ``update_normal`` and ``update_many_normal``: the same
+  three with the default ``NormalKnownVariance()``.
+- ``online_poisson``, ``update_poisson`` and ``update_many_poisson``: the
+  same three with ``workloads.make_counts`` and the default ``Poisson()``.
 
 Offline workloads (the same series, float64 throughout, the default
 ``offline_likelihoods.StudentT`` and ``const_prior(p=1 / (n + 1))``, 1 thread):
@@ -71,6 +75,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from performance import _cpu_name, _export, _git  # noqa: E402
 from workloads import (  # noqa: E402
+    make_counts,
     make_data,
     offline_starts,
     online_starts,
@@ -89,6 +94,14 @@ CASES = [
     ("online_mv", 5000, ("torch", "rust")),
     ("update_mv", 10_000, ("torch", "rust")),
     ("update_many_mv", 10_000, ("torch", "rust")),
+    ("online_normal", 1000, ("torch", "rust")),
+    ("online_normal", 5000, ("torch", "rust")),
+    ("update_normal", 10_000, ("torch", "rust")),
+    ("update_many_normal", 10_000, ("torch", "rust")),
+    ("online_poisson", 1000, ("torch", "rust")),
+    ("online_poisson", 5000, ("torch", "rust")),
+    ("update_poisson", 10_000, ("torch", "rust")),
+    ("update_many_poisson", 10_000, ("torch", "rust")),
     ("offline", 500, ("torch", "rust")),
     ("offline", 1000, ("torch", "rust")),
     ("offline", 2000, ("torch", "rust")),
@@ -133,6 +146,32 @@ def _student_t():
 
 def _multivariate_t(dims=DIMS):
     return online_likelihoods.MultivariateT(dims=dims, device="cpu")
+
+
+def _normal_known_variance():
+    return online_likelihoods.NormalKnownVariance(device="cpu")
+
+
+def _poisson():
+    return online_likelihoods.Poisson(device="cpu")
+
+
+# Suffix of a workload -> its likelihood and its series, a function of
+# ``n_obs``, ``seed`` and ``segment_length``. No suffix is ``StudentT``.
+MODELS = {
+    "": (_student_t, make_data),
+    "_mv": (_multivariate_t, partial(make_data, dims=DIMS)),
+    "_normal": (_normal_known_variance, make_data),
+    "_poisson": (_poisson, make_counts),
+}
+
+
+def _split(workload):
+    """``online_mv`` as ``("online", "_mv")``."""
+    for suffix in MODELS:
+        if suffix and workload.endswith(suffix):
+            return workload.removesuffix(suffix), suffix
+    return workload, ""
 
 
 def _detector(backend, max_run_length=MAX_RUN_LENGTH, likelihood=_student_t):
@@ -184,8 +223,8 @@ def _runner(side, workload, clock):
     one reading per observation of ``update``."""
     if side == "v0.4":
         return _online_v04
-    likelihood = _multivariate_t if workload.endswith("_mv") else _student_t
-    workload = workload.removesuffix("_mv")
+    workload, suffix = _split(workload)
+    likelihood, _ = MODELS[suffix]
     if workload == "online":
         return partial(_online, side, likelihood=likelihood)
     if workload == "offline":
@@ -209,7 +248,7 @@ def _runner(side, workload, clock):
 
 
 def _detections(workload, output):
-    workload = workload.removesuffix("_mv")
+    workload, _ = _split(workload)
     if workload == "online":
         return online_starts(np.asarray(output[0]))
     if workload == "offline":
@@ -221,12 +260,11 @@ def _detections(workload, output):
 
 def worker(case):
     side, workload, n_obs = case["side"], case["workload"], case["n"]
-    streaming = workload.removesuffix("_mv") in ("update", "update_many")
-    dims = DIMS if workload.endswith("_mv") else 1
-    data, truth = make_data(
-        n_obs, dims=dims, segment_length=SEGMENT if streaming else None
-    )
-    warmup, _ = make_data(40, dims=dims, seed=12345)
+    base, suffix = _split(workload)
+    _, series = MODELS[suffix]
+    streaming = base in ("update", "update_many")
+    data, truth = series(n_obs, segment_length=SEGMENT if streaming else None)
+    warmup, _ = series(40, seed=12345)
     if side != "v0.4":
         torch.set_num_threads(1)
         data, warmup = torch.as_tensor(data), torch.as_tensor(warmup)
@@ -521,18 +559,13 @@ def agreement(args):
     torch.set_num_threads(1)
     if set(args.workloads) & set(OFFLINE):
         offline_agreement()
-    for suffix, dims, likelihood, stream in (
-        ("", 1, _student_t, 50_000),
-        ("_mv", DIMS, _multivariate_t, 10_000),
-    ):
-        if not {"online", "update", "update_many"} & {
-            workload.removesuffix(suffix)
-            for workload in args.workloads
-            if workload.endswith("_mv") == bool(suffix)
-        }:
+    chosen = {_split(w)[1] for w in args.workloads if w not in OFFLINE}
+    for suffix, (likelihood, series) in MODELS.items():
+        if suffix not in chosen:
             continue
+        stream = 10_000 if suffix else 50_000
         for n_obs in (1000, 5000):
-            data = torch.as_tensor(make_data(n_obs, dims=dims)[0])
+            data = torch.as_tensor(series(n_obs)[0])
             R, m = _online("torch", data, likelihood)
             R_rust, m_rust = _online("rust", data, likelihood)
             worst = R.sub_(R_rust).abs_().max().item()
@@ -540,7 +573,7 @@ def agreement(args):
                 f"online{suffix} {n_obs}: {worst:.2e}, "
                 f"same MAP run lengths {m.equal(m_rust)}"
             )
-        data = make_data(stream, dims=dims, segment_length=SEGMENT)[0]
+        data = series(stream, segment_length=SEGMENT)[0]
         on_torch, on_rust = (
             _detector(side, likelihood=likelihood) for side in ("torch", "rust")
         )
@@ -639,6 +672,49 @@ def multivariate_breakdown(show):
     )
 
 
+def scalar_breakdown(show):
+    """The kernels of the three univariate models, and the public function
+    above them. A series of ``n`` points has ``n (n + 1) / 2`` pairs of an
+    observation and a run length."""
+    n_obs = 2000
+    pairs = n_obs * (n_obs + 1) / 2
+    hazard = partial(hazard_functions.constant_hazard, n_obs / 4)
+    kernels = {}
+    for name, suffix in (
+        ("StudentT", ""),
+        ("NormalKnownVariance", "_normal"),
+        ("Poisson", "_poisson"),
+    ):
+        likelihood, series = MODELS[suffix]
+        model = bcd._rust_backend.parse_model(hazard, likelihood(), torch.device("cpu"))
+        x = series(n_obs)[0][:, None]
+        kernels[name] = lambda model=model, x=x: native.OnlineDetector(
+            model.lam, model.likelihood
+        ).update_many(x)
+    # All zeros: the two lgamma terms of the Poisson density are equal.
+    kernels["Poisson, counts all 0"] = lambda: native.OnlineDetector(
+        n_obs / 4, ("poisson", 1.0, 1.0)
+    ).update_many(np.zeros((n_obs, 1)))
+    print(f"online {n_obs}, kernel per observation and run length")
+    show("ns", 1e9 / pairs, kernels)
+    for suffix in ("_normal", "_poisson"):
+        likelihood, series = MODELS[suffix]
+        data = torch.as_tensor(series(n_obs)[0])
+        print(f"online{suffix} {n_obs}")
+        show(
+            "ms",
+            1e3,
+            {
+                "the public function, Rust": lambda data=data, f=likelihood: _online(
+                    "rust", data, f
+                ),
+                "the public function, Torch": lambda data=data, f=likelihood: _online(
+                    "torch", data, f
+                ),
+            },
+        )
+
+
 def breakdown(args):
     """Times the layers of the Rust backend on one series, alternating."""
     torch.set_num_threads(1)
@@ -660,6 +736,8 @@ def breakdown(args):
         offline_breakdown(show)
     if "online_mv" in args.workloads:
         multivariate_breakdown(show)
+    if {"online_normal", "online_poisson"} & set(args.workloads):
+        scalar_breakdown(show)
     if not {"online", "update", "update_many"} & set(args.workloads):
         return
     prior = ("student_t", *prior)

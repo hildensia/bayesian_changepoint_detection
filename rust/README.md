@@ -5,8 +5,9 @@ neither is published.
 
 - `bcp-core` computes Bayesian changepoint detection. The online recursion
   (Adams and MacKay 2007) has the semantics of the Python detectors
-  `online_changepoint_detection` and `OnlineChangepointDetector`, with a
-  univariate or a multivariate Student-t likelihood. The offline recursions
+  `online_changepoint_detection` and `OnlineChangepointDetector`, with four
+  likelihoods: a univariate and a multivariate Student-t, a Normal with known
+  variance, and a Poisson. The offline recursions
   (Fearnhead 2006) have the semantics of `offline_changepoint_detection` and
   `offline_changepoint_marginals`, with the univariate likelihood.
 - `bcp-py` wraps `bcp-core` for Python, with PyO3 and rust-numpy. Maturin
@@ -60,7 +61,9 @@ only intended caller, and it must come from the same checkout.
   `update_many(data)`, `run_length_posterior()`, `t` and `map_run_length`.
   `update` takes a float or a vector of the model's dimension.
 - `likelihood` is a tuple that starts with the model's name:
-  `("student_t", alpha, beta, kappa, mu)`, or
+  `("student_t", alpha, beta, kappa, mu)`,
+  `("normal_known_variance", variance, mu, prior_variance)`,
+  `("poisson", alpha, beta)`, or
   `("multivariate_t", dof, kappa, mu, scale_inv)` with `mu` as a list and
   `scale_inv` as a list in row-major order. Another name raises `ValueError`.
 - `offline_changepoint_detection(data, log_prior, q, p, pcp, alpha, beta,
@@ -115,8 +118,9 @@ for x in &data {
 ```
 
 `Hazard` and `Likelihood` are traits. `ConstantHazard` is the one hazard.
-The likelihoods are `StudentT`, whose observation is an `f64`, and
-`MultivariateT`, whose observation is a `[f64]` of the model's dimension:
+The likelihoods are `StudentT`, `NormalKnownVariance` and `Poisson`, whose
+observation is an `f64`, and `MultivariateT`, whose observation is a `[f64]`
+of the model's dimension:
 
 ```rust
 // dof, kappa, mu, and scale_inv in row-major order.
@@ -178,6 +182,29 @@ The offline functions match in these ways:
   not positive and finite. The Python class accepts it, and the Torch
   detectors raise `ValueError` at the first observation whose densities are
   not finite.
+
+`NormalKnownVariance` and `Poisson` differ from the Python classes in these
+ways:
+
+- `NormalKnownVariance` computes the posterior variance of each run length
+  once, in `f64`, from `1 / (1 / prior_variance + r / variance)`. Torch
+  updates it in float32 at every step.
+- `Poisson` keeps the shape of each run length and computes the density in
+  `f64`, then rounds it to the state type. Torch computes it in float32, as a
+  difference of two `lgamma` terms that cancel. The crate takes that
+  difference without the cancellation: as the logarithm of the product
+  `alpha (alpha + 1) ...` for a count up to 16, and from Stirling's series
+  for a shape of 1,000 or more. On a stream of counts with
+  rates of 2 to 12 and `max_run_length = 300`, the `f32` state stays within
+  1.6e-5 of a float64 recursion and Torch within 2.1e-4.
+- `Poisson` rejects an observation that is negative or has a fractional part
+  with `Error::NotACount`, and the detector is unchanged. The Python class
+  raises `ValueError` for the same values after it rounds them to float32,
+  so it takes `16777216.5` as a count.
+- `NormalKnownVariance::new` and `Poisson::new` reject a parameter that is
+  not finite. The Python classes reject only the ones that are not positive.
+  `NormalKnownVariance::new` also rejects a variance whose reciprocal is
+  outside the state type, such as `1e-60` with `f32`.
 
 `MultivariateT` differs from the Python class in these ways:
 
@@ -245,7 +272,7 @@ cargo test
 ```
 
 `bcp-py` needs a Python 3.9 or later on the path to compile. Its tests are in
-Python, in `tests/test_rust_backend.py`.
+Python, in `tests/test_rust_*.py`.
 
 `cargo test -- --nocapture` prints every measured difference next to its
 tolerance. The largest differences measured when the tolerances were set:
@@ -268,6 +295,27 @@ tolerance. The largest differences measured when the tolerances were set:
 | Float64 recursion with `scipy` on the Torch series | float64 NumPy | 9.3e-15 | |
 | Torch detectors, bounded and unbounded | pins Torch (float32) | | 5.2e-6 |
 | `StudentT` with the same prior, 1 dimension | one formula, two paths | 4.4e-16 | |
+
+`NormalKnownVariance` and `Poisson`, online:
+
+| Reference | Kind | `f64` state | `f32` state |
+| --- | --- | --- | --- |
+| `scipy.stats.norm` log predictive densities | independent math | 7.8e-16 | 2.7e-7 |
+| `scipy.stats.nbinom` log predictive probabilities, counts up to 30 | independent math | 5.5e-14 relative | 5.3e-8 relative |
+| The same, counts near 5e4 | independent math | 3.3e-11 relative | 5.7e-8 relative |
+| Enumeration of all segmentations, both models | independent math | 8.8e-15 | 7.0e-8 |
+| `NormalKnownVariance` at an offset of `1e10` against the same series at 0 | one formula, two inputs | | 3.0e-8 |
+
+The last row has the prior mean at the data. With the prior mean at 0 and the
+data at `1e6`, both backends stay within 1.1e-7 of a float64 recursion
+(`tests/test_online_large_offsets.py`). The log densities of the short runs
+are near `-1e11` there, where two neighboring `f32` values are 8192 apart. The
+recursion subtracts the largest log density of each observation before it
+adds the logarithm of the hazard, as Torch does, so the hazard is not lost.
+
+Their comparison with Torch and with a float64 recursion on `scipy` densities
+is in Python, in `tests/test_rust_scalar_likelihoods.py` and
+`tests/test_online_large_offsets.py`.
 
 The exact arithmetic row has the prior mean at the data. With the prior mean
 at 0, the posterior mean of a run lies between 0 and the data, and the state

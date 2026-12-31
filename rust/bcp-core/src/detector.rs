@@ -129,7 +129,8 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     ///
     /// [`Error::NonFiniteObservation`] for a NaN or infinite observation,
     /// [`Error::ObservationDimension`] for one with a wrong number of
-    /// components, [`Error::DegeneratePosterior`] if no run length keeps a
+    /// components, [`Error::NotACount`] for one that a model of counts
+    /// does not take, [`Error::DegeneratePosterior`] if no run length keeps a
     /// finite, positive probability, [`Error::HazardOutOfRange`] if the
     /// hazard is not a probability at the run length this observation
     /// reaches, and [`Error::OutOfMemory`] if the likelihood cannot allocate
@@ -144,6 +145,19 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
 
         self.terms.resize(tracked, T::ZERO);
         self.likelihood.log_predictive(x, &mut self.terms);
+        // The posterior is normalized below, so only the differences of the
+        // log densities count. Without the subtraction, densities near
+        // `-1e10` absorb the hazard terms, which are below the spacing of
+        // `f32` there.
+        let largest = self
+            .terms
+            .iter()
+            .fold(T::NEG_INFINITY, |a, &b| if b > a { b } else { a });
+        if largest.is_finite() {
+            for term in &mut self.terms {
+                *term = *term - largest;
+            }
+        }
         self.next_log_posterior.resize(kept, T::NEG_INFINITY);
         self.next_posterior.resize(kept, T::ZERO);
 

@@ -60,6 +60,12 @@ pub enum Error {
         /// The number of components of the observation.
         got: usize,
     },
+    /// An observation of a model of counts is negative or has a fractional
+    /// part.
+    NotACount {
+        /// Position of the observation, as in `NonFiniteObservation`.
+        index: usize,
+    },
     /// No run length that the detector keeps has a finite, positive
     /// probability after an observation. Two things cause it. The squared
     /// distance to the mean, divided by `beta`, overflows the state type for
@@ -162,6 +168,10 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "observation {index} has {got} components, and the model has {expected}"
+            ),
+            Error::NotACount { index } => write!(
+                f,
+                "observation {index} is not a non-negative integer count"
             ),
             Error::DegeneratePosterior { index } => write!(
                 f,

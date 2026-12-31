@@ -38,6 +38,17 @@ def _student_t(model: online_likelihoods.StudentT) -> tuple[tuple, int]:
     return ("student_t", *map(float, prior)), 1
 
 
+def _normal_known_variance(
+    model: online_likelihoods.NormalKnownVariance,
+) -> tuple[tuple, int]:
+    prior = (model.variance, model.mu0, model.prior_variance)
+    return ("normal_known_variance", *map(float, prior)), 1
+
+
+def _poisson(model: online_likelihoods.Poisson) -> tuple[tuple, int]:
+    return ("poisson", float(model.alpha0), float(model.beta0)), 1
+
+
 def _multivariate_t(model: online_likelihoods.MultivariateT) -> tuple[tuple, int]:
     # The Torch recursion starts from these float32 values of the prior mean
     # and of the inverse scale matrix, so the extension gets the same ones.
@@ -54,6 +65,8 @@ def _multivariate_t(model: online_likelihoods.MultivariateT) -> tuple[tuple, int
 # so only these exact types are read.
 _ONLINE_LIKELIHOODS = {
     online_likelihoods.StudentT: _student_t,
+    online_likelihoods.NormalKnownVariance: _normal_known_variance,
+    online_likelihoods.Poisson: _poisson,
     online_likelihoods.MultivariateT: _multivariate_t,
 }
 
@@ -88,18 +101,28 @@ def parse_model(
         raise ValueError(f'backend="rust" runs on the CPU only, got device {device}')
     kind = type(likelihood_model)
     if kind not in _ONLINE_LIKELIHOODS:
+        supported = ", ".join(
+            f"online_likelihoods.{model.__name__}" for model in _ONLINE_LIKELIHOODS
+        )
         raise ValueError(
-            'backend="rust" supports online_likelihoods.StudentT and '
-            "online_likelihoods.MultivariateT, got "
+            f'backend="rust" supports {supported}, got '
             f"{kind.__module__}.{kind.__qualname__}"
         )
-    if likelihood_model._shift_set:
+    if _has_seen_observations(likelihood_model):
         raise ValueError(
             "the likelihood has already seen observations; create a new "
             f"{kind.__name__} for each run"
         )
     likelihood, dims = _ONLINE_LIKELIHOODS[kind](likelihood_model)
     return RustModel(_constant_hazard_lam(hazard_function), likelihood, dims)
+
+
+def _has_seen_observations(likelihood_model: online_likelihoods.BaseLikelihood) -> bool:
+    # `pdf` counts its calls in `t`, and `update_theta` adds one run length.
+    return likelihood_model.t > 0 or any(
+        len(getattr(likelihood_model, name)) > 1
+        for name in likelihood_model._run_length_state
+    )
 
 
 def parse_offline_model(
@@ -169,7 +192,7 @@ def _series(data: torch.Tensor):
     shares memory with ``data`` when that is contiguous float64."""
     if data.dim() == 2 and data.shape[1] != 1:
         raise ValueError(
-            "StudentT expects scalar observations, got data of shape "
+            "the likelihood expects scalar observations, got data of shape "
             f"{list(data.shape)}"
         )
     return data.reshape(-1).to(torch.float64).numpy(force=True)

@@ -102,7 +102,7 @@ SEEDS = range(20)
 
 
 @pytest.mark.behavior
-def test_online_detects_rate_changes():
+def test_online_detects_rate_changes(backend):
     hits = 0
     for seed in SEEDS:
         R, _ = online_changepoint_detection(
@@ -110,6 +110,7 @@ def test_online_detects_rate_changes():
             partial(constant_hazard, 100, device="cpu"),
             online_likelihoods.Poisson(alpha=1.0, beta=0.1, device="cpu"),
             device="cpu",
+            backend=backend,
         )
         probs = changepoint_probabilities(R, lag=10)
         found = (torch.where(probs[1:] > 0.5)[0] + 1).tolist()
@@ -134,18 +135,21 @@ def test_offline_detects_rate_changes():
 
 
 @pytest.mark.behavior
-def test_streaming_with_a_bound():
+def test_streaming_with_a_bound(backend):
     counts = rate_change(4, rates=(2.0, 9.0), length=300)
     detector = OnlineChangepointDetector(
         partial(constant_hazard, 200, device="cpu"),
         online_likelihoods.Poisson(alpha=1.0, beta=0.1, device="cpu"),
         max_run_length=100,
+        backend=backend,
     )
     map_start = {}
     for x in counts:
         detector.update(x)
         map_start[detector.t] = detector.t - detector.map_run_length
-    assert detector.likelihood_model.alpha.numel() == 101
+    assert detector.run_length_posterior.numel() == 101
+    if backend == "torch":  # the Rust backend keeps this vector in Rust
+        assert detector.likelihood_model.alpha.numel() == 101
     # 40 points after the change (run length below the bound) the MAP
     # segment starts at the change. The lag-10 probability is not used: on
     # this draw its mass splits between starts 300 and 301.
@@ -162,6 +166,35 @@ def test_non_counts_are_rejected(bad):
     data = torch.tensor([1.0, 3.0, bad, 2.0])
     with pytest.raises(ValueError, match="non-negative integer"):
         offline.pdf(data, 0, 4)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("bad", [-1.0, 2.5])
+def test_the_detectors_reject_non_counts_and_keep_their_state(bad, backend):
+    hazard = partial(constant_hazard, 100, device="cpu")
+    with pytest.raises(ValueError, match="non-negative integer count"):
+        online_changepoint_detection(
+            torch.tensor([1.0, 3.0, bad, 2.0]),
+            hazard,
+            online_likelihoods.Poisson(device="cpu"),
+            backend=backend,
+        )
+    detector, expected = (
+        OnlineChangepointDetector(
+            hazard, online_likelihoods.Poisson(device="cpu"), backend=backend
+        )
+        for _ in range(2)
+    )
+    for x in (1.0, 3.0):
+        detector.update(x)
+        expected.update(x)
+    before = detector.run_length_posterior
+    with pytest.raises(ValueError, match="non-negative integer count"):
+        detector.update(bad)
+    assert detector.t == 2
+    assert torch.equal(detector.run_length_posterior, before)
+    # The rejected value left no trace in the model either.
+    assert torch.equal(detector.update(2.0), expected.update(2.0))
 
 
 @pytest.mark.behavior

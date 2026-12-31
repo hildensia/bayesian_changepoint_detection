@@ -170,7 +170,7 @@ OFFLINE_THRESHOLD = 18
 
 
 @pytest.mark.behavior
-def test_online_detects_mean_changes():
+def test_online_detects_mean_changes(backend):
     hits = 0
     for seed in SEEDS:
         R, _ = online_changepoint_detection(
@@ -180,6 +180,7 @@ def test_online_detects_mean_changes():
                 variance=SIGMA**2, prior_variance=4.0, device="cpu"
             ),
             device="cpu",
+            backend=backend,
         )
         probs = changepoint_probabilities(R, lag=10).clone()
         probs[0] = 0.0  # the prior, not a detection
@@ -205,19 +206,24 @@ def test_offline_detects_mean_changes():
 
 
 @pytest.mark.behavior
-def test_streaming_with_a_bound():
+def test_streaming_with_a_bound(backend):
     data = mean_shift(5, means=(0.0, 1.5), length=300).float()
     likelihood = online_likelihoods.NormalKnownVariance(
         variance=SIGMA**2, prior_variance=4.0, device="cpu"
     )
     detector = OnlineChangepointDetector(
-        partial(constant_hazard, 200, device="cpu"), likelihood, max_run_length=100
+        partial(constant_hazard, 200, device="cpu"),
+        likelihood,
+        max_run_length=100,
+        backend=backend,
     )
     map_start = {}
     for x in data:
         detector.update(x)
         map_start[detector.t] = detector.t - detector.map_run_length
-    assert likelihood.mu.numel() == likelihood.var.numel() == 101
+    assert detector.run_length_posterior.numel() == 101
+    if backend == "torch":  # the Rust backend keeps these vectors in Rust
+        assert likelihood.mu.numel() == likelihood.var.numel() == 101
     assert abs(map_start[340] - 300) <= 3
 
 

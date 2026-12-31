@@ -15,6 +15,9 @@ pub enum Rejection {
         /// The number of components of the observation.
         got: usize,
     },
+    /// The model takes counts, and the observation is negative or has a
+    /// fractional part.
+    NotACount,
 }
 
 impl Rejection {
@@ -27,6 +30,7 @@ impl Rejection {
                 expected,
                 got,
             },
+            Rejection::NotACount => Error::NotACount { index },
         }
     }
 }
