@@ -7,6 +7,7 @@ import pickle
 import pkgutil
 import subprocess
 import sys
+from importlib.machinery import PathFinder
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,9 @@ def test_every_submodule_on_disk_has_one_module_object(submodule):
 )
 def test_every_public_submodule_has_a_type_stub(submodule):
     """A type checker reads ``bcpd/<submodule>.pyi``: the alias is dynamic."""
-    stub = Path(__file__).parent.parent / "bcpd" / f"{submodule}.pyi"
+    # `bcpd` is the package itself, so ask for the file of the alias.
+    alias = PathFinder.find_spec("bcpd").origin
+    stub = Path(alias).with_name(f"{submodule}.pyi")
     assert stub.read_text() == f"from {LONG_NAME}.{submodule} import *\n"
 
 
