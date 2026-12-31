@@ -21,7 +21,7 @@ body:
     id: version
     attributes:
       label: Library version
-      description: Output of `python -c "import bayesian_changepoint_detection as b; print(b.__version__)"`, or the commit hash if installed from source.
+      description: Output of `python -c "import bayesian_changepoint_detection as bcpd; print(bcpd.__version__)"`, or the commit hash if installed from source.
     validations:
       required: true
   - type: input

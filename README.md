@@ -38,36 +38,30 @@ multivariate series. It runs on PyTorch and has no other dependency.
 pip install bayesian-changepoint
 ```
 
-The import name is `bayesian_changepoint_detection`. You need Python 3.9 or
-later.
+The import name is `bayesian_changepoint_detection`. The examples import it as
+`bcpd`. You need Python 3.9 or later.
 
 ```python
 from functools import partial
 
 import torch
 
-from bayesian_changepoint_detection import (
-    const_prior,
-    constant_hazard,
-    get_map_changepoints,
-    offline_changepoint_detection,
-    offline_likelihoods,
-    online_changepoint_detection,
-    online_likelihoods,
-)
+import bayesian_changepoint_detection as bcpd
 
 # 150 points. The mean moves to 3 at index 50 and back to 0 at index 100.
 torch.manual_seed(42)
 data = torch.cat([torch.randn(50), torch.randn(50) + 3, torch.randn(50)])
 
 # Online. The hazard says how often you expect a change: about every 250 points.
-hazard = partial(constant_hazard, 250)
-R, _ = online_changepoint_detection(data, hazard, online_likelihoods.StudentT())
-print(get_map_changepoints(R, min_separation=10))
+hazard = partial(bcpd.constant_hazard, 250)
+likelihood = bcpd.online_likelihoods.StudentT()
+R, _ = bcpd.online_changepoint_detection(data, hazard, likelihood)
+print(bcpd.get_map_changepoints(R, min_separation=10))
 
 # Offline. The prior is flat over segment lengths.
-prior = partial(const_prior, p=1 / (len(data) + 1))
-_, _, log_probs = offline_changepoint_detection(data, prior, offline_likelihoods.StudentT())
+prior = partial(bcpd.const_prior, p=1 / (len(data) + 1))
+likelihood = bcpd.offline_likelihoods.StudentT()
+_, _, log_probs = bcpd.offline_changepoint_detection(data, prior, likelihood)
 probs = torch.exp(log_probs).sum(0)  # probs[t] = P(a segment ends at t)
 print(torch.where(probs > 0.5)[0])
 ```

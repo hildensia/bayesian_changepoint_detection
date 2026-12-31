@@ -12,11 +12,7 @@ from functools import partial
 
 import torch
 
-from bayesian_changepoint_detection.bayesian_models import (
-    offline_changepoint_detection,
-)
-from bayesian_changepoint_detection.offline_likelihoods import StudentT
-from bayesian_changepoint_detection.priors import const_prior
+import bayesian_changepoint_detection as bcpd
 
 
 def make_data(n, segments=5, seed=0):
@@ -35,11 +31,13 @@ def main():
     print(f"{'n':>6} {'seconds':>9}   detected changepoints (prob > 0.5)")
     for n in (250, 500, 1000):
         data = make_data(n)
-        prior = partial(const_prior, p=1.0 / (len(data) + 1))
-        likelihood = StudentT(device="cpu")
+        prior = partial(bcpd.const_prior, p=1.0 / (len(data) + 1))
+        likelihood = bcpd.offline_likelihoods.StudentT(device="cpu")
 
         start = time.perf_counter()
-        _, _, Pcp = offline_changepoint_detection(data, prior, likelihood, device="cpu")
+        _, _, Pcp = bcpd.offline_changepoint_detection(
+            data, prior, likelihood, device="cpu"
+        )
         elapsed = time.perf_counter() - start
 
         probs = torch.exp(Pcp).sum(0)

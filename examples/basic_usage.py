@@ -12,21 +12,7 @@ import matplotlib.pyplot as plt
 import torch
 
 # Import the refactored modules
-from bayesian_changepoint_detection import (
-    changepoint_probabilities,
-    get_device,
-    get_device_info,
-    get_map_changepoints,
-    offline_changepoint_detection,
-    online_changepoint_detection,
-)
-from bayesian_changepoint_detection.generate_data import generate_mean_shift_example
-from bayesian_changepoint_detection.hazard_functions import constant_hazard
-from bayesian_changepoint_detection.offline_likelihoods import (
-    StudentT as OfflineStudentT,
-)
-from bayesian_changepoint_detection.online_likelihoods import StudentT
-from bayesian_changepoint_detection.priors import const_prior
+import bayesian_changepoint_detection as bcpd
 
 
 def main():
@@ -36,10 +22,10 @@ def main():
     print("=" * 60)
 
     # Display device information
-    device = get_device()
-    device_info = get_device_info()
+    device = bcpd.get_device()
+    device_info = bcpd.get_device_info()
     print(
-        f"Using device: {device} (the default; device='auto' would pick {get_device('auto')})"
+        f"Using device: {device} (the default; device='auto' would pick {bcpd.get_device('auto')})"
     )
     print(f"Available devices: {device_info['devices']}")
     print(f"CUDA available: {device_info['cuda_available']}")
@@ -50,7 +36,7 @@ def main():
     torch.manual_seed(42)  # For reproducibility
 
     # Create a simple step function with 4 segments
-    partition, data = generate_mean_shift_example(
+    partition, data = bcpd.generate_data.generate_mean_shift_example(
         num_segments=4,
         segment_length=100,
         shift_magnitude=3.0,
@@ -69,22 +55,26 @@ def main():
     print("=" * 40)
 
     # Set up online detection
-    hazard_func = partial(constant_hazard, 250)  # Expected run length = 250
-    online_likelihood = StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0, device=device)
+    hazard_func = partial(bcpd.constant_hazard, 250)  # Expected run length = 250
+    online_likelihood = bcpd.online_likelihoods.StudentT(
+        alpha=0.1, beta=0.01, kappa=1, mu=0, device=device
+    )
 
     print("Running online changepoint detection...")
-    R, map_run_lengths = online_changepoint_detection(
+    R, map_run_lengths = bcpd.online_changepoint_detection(
         data.squeeze(), hazard_func, online_likelihood, device=device
     )
 
     # Segment starts implied by the MAP run-length path
-    detected_online = get_map_changepoints(R, min_separation=10)
+    detected_online = bcpd.get_map_changepoints(R, min_separation=10)
     print(f"Detected changepoints (MAP run-length path): {detected_online.tolist()}")
 
     # Calibrated probability per position, judged `lag` observations later
     lag = 10
     changepoint_probs = torch.zeros(len(data) + 1, device=R.device)
-    changepoint_probs[: len(data) + 1 - lag] = changepoint_probabilities(R, lag=lag)
+    changepoint_probs[: len(data) + 1 - lag] = bcpd.changepoint_probabilities(
+        R, lag=lag
+    )
     threshold = 0.5
     peaks = (torch.where(changepoint_probs[1:] > threshold)[0] + 1).tolist()
     print(f"Positions with P(change) > {threshold} at lag {lag}: {peaks}")
@@ -96,11 +86,11 @@ def main():
     print("=" * 40)
 
     # Set up offline detection
-    prior_func = partial(const_prior, p=1 / (len(data) + 1))
-    offline_likelihood = OfflineStudentT(device=device)
+    prior_func = partial(bcpd.const_prior, p=1 / (len(data) + 1))
+    offline_likelihood = bcpd.offline_likelihoods.StudentT(device=device)
 
     print("Running offline changepoint detection...")
-    Q, P, Pcp = offline_changepoint_detection(
+    Q, P, Pcp = bcpd.offline_changepoint_detection(
         data.squeeze(), prior_func, offline_likelihood, device=device
     )
 
