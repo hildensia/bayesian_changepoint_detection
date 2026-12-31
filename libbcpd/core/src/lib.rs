@@ -30,7 +30,9 @@
 //! - **Output.** [`OnlineDetector`] exposes the current posterior.
 //!   [`online_changepoint_detection`] returns a [`RunLengthPosterior`]: the
 //!   matrix `R[r, t]` with one column per prefix of the series, and the MAP
-//!   run length of each column.
+//!   run length of each column. [`viterbi_changepoints`] returns
+//!   [`MapRunLengths`]: the most probable sequence of run lengths, one per
+//!   prefix of the series, and its log probability.
 //!
 //! # Data shapes of the offline recursions
 //!
@@ -103,6 +105,7 @@ mod segment_poisson;
 mod segment_xuan_murphy;
 mod student_t;
 mod transition;
+mod viterbi;
 
 pub use batch::{map_changepoints, online_changepoint_detection, RunLengthPosterior};
 pub use detector::OnlineDetector;
@@ -126,3 +129,4 @@ pub use segment_poisson::SegmentPoisson;
 pub use segment_xuan_murphy::{SegmentFullCovariance, SegmentIndependentFeatures};
 pub use student_t::StudentT;
 pub use transition::ProductSettings;
+pub use viterbi::{viterbi_changepoints, viterbi_changepoints_with, MapRunLengths};

@@ -194,7 +194,9 @@ power of two, and the same bound sends a column back to the log-space sum.
 The offline tests that take the `backend` fixture run on both backends, so
 a change to the offline mathematics has to hold in both.
 (`viterbi_changepoints` keeps its score table `V` in log space and takes a
-max where the forward pass sums.) Check which
+max where the forward pass sums. Behind `backend="rust"` it is
+`libbcpd/core/src/viterbi.rs`, with one column of `V` in float64 and the
+tie-breaking of `torch.argmax`, the smallest run length.) Check which
 convention a function uses before editing it.
 
 **Hazard functions return probabilities.** `constant_hazard(lam, r)` returns

@@ -13,6 +13,22 @@ All notable changes to this project are documented here. The format follows
   is the same module object as `bayesian_changepoint_detection.<submodule>`.
   Neither name warns. The wheel and the sdist ship both, with type stubs for
   `bcpd`. The Rust crate of the same name is a different thing.
+- `viterbi_changepoints` takes `backend="rust"` (experimental), with the
+  four classes of `online_likelihoods` and any hazard function, on the CPU.
+  It was the last detector function on Torch only. The two backends return
+  the same path on the benchmark series, and break a tie the same way, in
+  favor of the smallest run length. Rust keeps its scores and the statistics
+  of the likelihood in float64, in `O(T)` memory, and subtracts the largest
+  log density of each observation before it adds it to the scores. Torch
+  keeps float32 scores in two tables of `(T + 1)^2` entries, and can lose
+  the logarithm of the hazard where the log densities are large. Rust raises
+  `ValueError` for an observation that no run length can score and for a
+  hazard outside `[0, 1]`, where Torch returns a path. In `bcpd`, the
+  functions are `viterbi_changepoints` and `viterbi_changepoints_with`, and
+  the result is `MapRunLengths`. The tests compare the path with an
+  enumeration of all segmentations, with a float64 NumPy recursion and with
+  Torch. Torch results do not change.
+- `benchmarks/rust_backend.py` times the workload `viterbi`.
 - `backend="rust"` on `online_changepoint_detection` and
   `OnlineChangepointDetector` accepts any hazard function, for example
   `partial(negative_binomial_hazard, k, p)` (experimental). It read only

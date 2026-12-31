@@ -354,14 +354,33 @@ def online_changepoint_detection(
     # Torch allocates R, so a series too long for memory raises the same
     # error on both backends. The extension writes every entry.
     R = torch.empty(side, side, dtype=torch.float32, device="cpu")
-    hazard = model.hazard
-    if not isinstance(hazard, float):
-        # Observation t starts from the run lengths 0 .. t.
-        hazard = _hazard_table(hazard, 0, len(series))
     map_run_lengths = extension.online_changepoint_detection(
-        series, R.numpy(), hazard, model.likelihood
+        series, R.numpy(), _series_hazard(model, len(series)), model.likelihood
     )
     return R, torch.from_numpy(map_run_lengths)
+
+
+def _series_hazard(model: RustModel, observations: int):
+    """The hazard of ``model`` as the extension takes it for a whole series:
+    ``lam``, or the table of the run lengths that the recursion reads."""
+    if isinstance(model.hazard, float):
+        return model.hazard
+    # Observation t starts from the run lengths 0 .. t.
+    return _hazard_table(model.hazard, 0, observations)
+
+
+def viterbi_changepoints(
+    data: torch.Tensor, model: RustModel
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The run lengths of the best path and its changepoints, as the Torch
+    function returns them."""
+    extension = _load_extension()
+    series = _rows(data, model.dims)
+    run_lengths, _ = extension.viterbi_changepoints(
+        series, _series_hazard(model, len(series)), model.likelihood
+    )
+    path = torch.from_numpy(run_lengths)
+    return path, torch.where(path[1:] == 0)[0] + 1
 
 
 def _offline_rows(data: torch.Tensor):

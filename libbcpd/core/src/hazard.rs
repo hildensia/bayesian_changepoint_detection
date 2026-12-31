@@ -1,6 +1,7 @@
 //! Hazard functions: the prior probability that a run ends.
 
 use crate::error::Error;
+use crate::real::Real;
 
 /// The prior probability that a segment ends, given how long it has run.
 ///
@@ -92,5 +93,53 @@ impl<H: Hazard + ?Sized> Hazard for &H {
 
     fn run_lengths(&self) -> Option<usize> {
         (**self).run_lengths()
+    }
+}
+
+/// `ln H(r)` and `ln(1 - H(r))` at the run lengths a recursion has read.
+#[derive(Debug)]
+pub(crate) struct LogHazard<T> {
+    /// `ln H(r)`, indexed by run length.
+    pub(crate) end: Vec<T>,
+    /// `ln(1 - H(r))`, indexed by run length.
+    pub(crate) survival: Vec<T>,
+}
+
+impl<T: Real> LogHazard<T> {
+    pub(crate) fn new() -> Self {
+        Self {
+            end: Vec::new(),
+            survival: Vec::new(),
+        }
+    }
+
+    /// Evaluates `hazard` for the run lengths up to `run_lengths - 1` that
+    /// have no value yet.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::HazardUndefined`] at a run length past the end of a table,
+    /// and [`Error::HazardOutOfRange`] for a value that is no probability.
+    /// The values before it are kept.
+    pub(crate) fn extend<H: Hazard>(
+        &mut self,
+        hazard: &H,
+        run_lengths: usize,
+    ) -> Result<(), Error> {
+        for run_length in self.end.len()..run_lengths {
+            if hazard
+                .run_lengths()
+                .is_some_and(|defined| run_length >= defined)
+            {
+                return Err(Error::HazardUndefined { run_length });
+            }
+            let value = hazard.probability(run_length);
+            if !(0.0..=1.0).contains(&value) {
+                return Err(Error::HazardOutOfRange { run_length, value });
+            }
+            self.end.push(T::from_f64(value.ln()));
+            self.survival.push(T::from_f64((-value).ln_1p()));
+        }
+        Ok(())
     }
 }

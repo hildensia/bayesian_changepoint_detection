@@ -7,7 +7,9 @@ neither is published on crates.io.
   (Adams and MacKay 2007) has the semantics of the Python detectors
   `online_changepoint_detection` and `OnlineChangepointDetector`, with four
   likelihoods: a univariate and a multivariate Student-t, a Normal with known
-  variance, and a Poisson. The offline recursions
+  variance, and a Poisson. `viterbi_changepoints` returns the most probable
+  sequence of run lengths under the same model, as the Python function of
+  that name does. The offline recursions
   (Fearnhead 2006) have the semantics of `offline_changepoint_detection` and
   `offline_changepoint_marginals`, with the same four likelihoods and the two
   models of Xuan and Murphy (2007) whose prior scale comes from the segment.
@@ -48,7 +50,7 @@ Python side.
 
 ## The extension module
 
-The module has three functions and one class. The Python package that holds
+The module has four functions and one class. The Python package that holds
 it is their only intended caller.
 
 - `online_changepoint_detection(data, out, lam, likelihood)` writes the
@@ -58,6 +60,9 @@ it is their only intended caller.
 - `OnlineDetector(lam, likelihood, max_run_length=None)` has `update(x)`,
   `update_many(data)`, `run_length_posterior()`, `t` and `map_run_length`.
   `update` takes a float or a vector of the model's dimension.
+- `viterbi_changepoints(data, lam, likelihood)` returns the run length on
+  the most probable path after each prefix of the series, and the log
+  probability of that path.
 - `likelihood` is a tuple that starts with the model's name:
   `("student_t", alpha, beta, kappa, mu)`,
   `("normal_known_variance", variance, mu, prior_variance)`,
@@ -81,11 +86,12 @@ it is their only intended caller.
   or `("full_covariance",)`. The first three give every dimension of the
   series the same prior and sum the log marginals of the dimensions.
 
-The online state is `f32`, as in Torch, and the offline functions are `f64`.
+The online state is `f32`, as in Torch. The offline functions and
+`viterbi_changepoints` are `f64`.
 The module reads a contiguous float64 array in place and copies any other
 layout once. Native loops release the GIL. The online loops take it back every
-256 observations and the offline loops every 64 rows, so Ctrl-C works during a
-long call. Do not write to the input array from another thread during a call.
+256 observations, and the offline loops and `viterbi_changepoints` every 64
+rows or observations, so Ctrl-C works during a long call. Do not write to the input array from another thread during a call.
 
 ### Names
 
@@ -140,6 +146,19 @@ The state type is `f32` or `f64`. Observations and prior parameters are
 `f64` in both cases. `cargo doc --open` has the
 full reference, and the crate documentation names the data shapes.
 
+`viterbi_changepoints` takes the same series, hazard and likelihood, and
+returns the most probable sequence of run lengths:
+
+```rust
+use bcpd::viterbi_changepoints;
+
+let likelihood = StudentT::<f64>::new(0.1, 0.01, 1.0, 0.0)?;
+let path = viterbi_changepoints(&data, hazard, likelihood)?;
+let run_length_after_10 = path.run_lengths()[10];
+let starts = path.changepoints(); // where the run length is 0
+let log_probability = path.log_probability(); // of the path and the series
+```
+
 The offline functions take a `SegmentLikelihood` and a `LengthPrior`. The
 trait has seven implementations. `SegmentStudentT`,
 `SegmentNormalKnownVariance` and `SegmentPoisson` take a univariate series and
@@ -179,6 +198,17 @@ let log_evidence = tables.log_evidence()[0];
   it.
 - Means are kept relative to the first observation, so data near `1e10`
   keep their changepoints.
+
+`viterbi_changepoints` matches the Python function in these ways:
+
+- Entry `t` of the path is the run length after `t` observations, and a
+  changepoint is an index `t >= 1` where it is 0.
+- A tie goes to the smallest run length, as `torch.argmax` decides: among the
+  run lengths that a changepoint can come from, and among those the path can
+  end at.
+- The transition after the last observation counts. With a hazard of 1/2 or
+  more the path therefore ends with a changepoint at index `n`, where the
+  series has no observation.
 
 The offline functions match in these ways:
 
@@ -255,6 +285,25 @@ float32 range keeps its run length (`torch_underflow.txt`). Both also
 reject an `update` that cannot produce a finite posterior and leave the
 detector unchanged: the crate returns `Error::DegeneratePosterior`, whose
 documentation has the two causes, and Torch raises `ValueError`.
+
+`viterbi_changepoints` differs from the Python function in these ways:
+
+- It keeps the scores of one prefix of the series and one predecessor per
+  observation, in `O(n)` memory. Torch fills two tables of `(n + 1)^2`
+  entries, 12 bytes per entry.
+- The extension runs it in `f64`, statistics of the likelihood included.
+  Torch keeps both in float32, so its path can differ from the best one
+  where two paths are closer than the rounding of its scores.
+- It subtracts the largest log density of each observation from all of them,
+  as the online recursion does, and keeps the sum of those terms apart for
+  the log probability. Torch adds the densities as they are. With
+  `NormalKnownVariance`, unit variances and data `1e5` from the prior mean,
+  the float32 scores of Torch lose the logarithm of the hazard, and its path
+  ends with a changepoint that the best path does not have.
+- It returns `Error::DegeneratePosterior` for an observation that no run
+  length can score, and `Error::HazardOutOfRange` for a hazard that is no
+  probability. Torch returns a path in both cases, with a changepoint at
+  every index after such an observation.
 
 The offline functions differ in these ways:
 
@@ -418,6 +467,16 @@ adds the logarithm of the hazard, as Torch does, so the hazard is not lost.
 Their comparison with Torch and with a float64 recursion on `scipy` densities
 is in Python, in `tests/test_rust_scalar_likelihoods.py` and
 `tests/test_online_large_offsets.py`.
+
+`viterbi_changepoints`, with the four online likelihoods and three hazards:
+
+| Reference | Kind | `f64` state | `f32` state |
+| --- | --- | --- | --- |
+| Enumeration of all segmentations, the path | independent math | equal | equal |
+| The same, the log probability of the path | independent math | 2.5e-15 relative | 9.8e-8 relative |
+
+Its comparison with Torch and with a float64 NumPy recursion on `scipy`
+densities is in Python, in `tests/test_rust_viterbi.py`.
 
 The exact arithmetic row has the prior mean at the data. With the prior mean
 at 0, the posterior mean of a run lies between 0 and the data, and the state
