@@ -109,7 +109,7 @@ def _default_float_dtype(data, device: torch.device) -> torch.dtype:
     stays complex so that the detectors' "data must be real" check sees it
     (casting it to a real dtype would silently drop the imaginary part).
 
-    Needs no NumPy import (the package depends only on torch): tensors and
+    Needs no NumPy import: tensors and
     NumPy arrays or scalars expose ``dtype``; Python floats are float64.
     """
     source = getattr(data, "dtype", None)

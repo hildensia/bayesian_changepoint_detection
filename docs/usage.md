@@ -95,15 +95,8 @@ PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
 neither backend falls back to the other. The two offline functions take the same
 argument, and [Offline detection](#on-the-rust-backend) describes it.
 
-The extension is not on PyPI. Build it from a checkout of the repository, with
-[Rust](https://rustup.rs) 1.85 or later, and install the library from the same
-checkout:
-
-```bash
-git clone https://github.com/hildensia/bayesian_changepoint_detection.git
-cd bayesian_changepoint_detection
-pip install -e . ./libbcpd/python
-```
+The module is part of the package after 1.3.1, and no release has it yet.
+Until one does, [install from source](installation.md#install-from-source).
 
 ```python
 def prior():
@@ -221,8 +214,8 @@ changepoint number `j`.
 
 ### On the Rust backend
 
-Both offline functions take `backend="rust"` (experimental). Build the extension
-as [Rust backend](#rust-backend-experimental) says.
+Both offline functions take `backend="rust"` (experimental).
+[Rust backend](#rust-backend-experimental) says which install has it.
 
 ```python
 likelihood = bcpd.offline_likelihoods.StudentT()

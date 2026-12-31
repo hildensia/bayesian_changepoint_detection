@@ -1,6 +1,6 @@
 # Explicit Dependabot configuration so version-update PRs are predictable.
-# The library depends only on torch; numpy/scipy and the tooling live in
-# extras, and there is no lock file, so the "pip" entry mostly keeps the
+# The library depends on torch and numpy; scipy and the tooling live in
+# extras, and no lock file pins them, so the "pip" entry mostly keeps the
 # lower bounds in pyproject.toml honest. open-pull-requests-limit is per
 # ecosystem and counts version updates only (security updates are not
 # limited by it): every Actions update lands in one grouped PR, so one open

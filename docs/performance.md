@@ -55,7 +55,7 @@ says what limits each detector.
 `backend="rust"` runs the `StudentT` and `MultivariateT` detectors, online
 and offline, and the online `NormalKnownVariance` and `Poisson` in a compiled
 extension. It is experimental, and [Usage](usage.md#rust-backend-experimental)
-says how to build it. Medians of 7 runs on an Intel i5-5257U with 1 thread, on
+describes it. Medians of 7 runs on an Intel i5-5257U with 1 thread, on
 the code after 1.3.1, with the two backends alternating in new processes:
 
 | Workload | Torch | Rust | Speedup |

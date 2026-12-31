@@ -402,7 +402,7 @@ def offline_changepoint_detection(
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
-        ``bayesian_changepoint_rust``, on the CPU, for
+        ``_native``, on the CPU, for
         ``offline_likelihoods.StudentT`` on univariate data or
         ``offline_likelihoods.MultivariateT``, with any ``prior_function``.
         See Notes.
@@ -692,7 +692,7 @@ def offline_changepoint_marginals(
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the two passes on Torch tensors.
         ``"rust"`` (experimental) runs them in the extension module
-        ``bayesian_changepoint_rust``, under the conditions and with the
+        ``_native``, under the conditions and with the
         differences that ``offline_changepoint_detection`` lists. See Notes.
 
     Returns
@@ -891,7 +891,7 @@ def online_changepoint_detection(
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
-        ``bayesian_changepoint_rust``, on the CPU, for
+        ``_native``, on the CPU, for
         ``partial(bcpd.constant_hazard, lam)`` with the ``StudentT``,
         ``NormalKnownVariance``, ``Poisson`` or ``MultivariateT`` of
         ``online_likelihoods``. See Notes.

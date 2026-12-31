@@ -37,6 +37,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Stop until this workflow builds the compiled wheels
+        # Since the move to Maturin, `python -m build` gives the sdist and
+        # one Linux wheel tagged for the glibc of this runner. A release
+        # needs the sdist and one wheel per platform, as the `wheels` job
+        # of ci.yml builds them. Remove this step with that change.
+        run: |
+          echo "::error::cd.yml does not build the wheels of each platform yet. Nothing was uploaded."
+          exit 1
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7

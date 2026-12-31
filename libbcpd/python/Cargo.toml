@@ -9,8 +9,9 @@ rust-version.workspace = true
 publish = false
 
 [lib]
-# The name Python imports.
-name = "bayesian_changepoint_rust"
+# The last part of `bayesian_changepoint_detection._native`, the name Python
+# imports.
+name = "_native"
 crate-type = ["cdylib"]
 # The tests are in Python, in `tests/test_rust_*.py`.
 test = false

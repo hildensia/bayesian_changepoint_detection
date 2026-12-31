@@ -60,11 +60,11 @@ import time
 from functools import partial
 from statistics import median
 
-import bayesian_changepoint_rust as native
 import numpy as np
 import torch
 
 import bayesian_changepoint_detection as bcd
+from bayesian_changepoint_detection import _native as native
 from bayesian_changepoint_detection import (
     bayesian_models,
     hazard_functions,
@@ -332,11 +332,11 @@ def _quiet(result, cores):
 _IMPORT = """
 import json, sys, time
 if {blocked}:
-    sys.modules["bayesian_changepoint_rust"] = None
+    sys.modules["bayesian_changepoint_detection._native"] = None
 start = time.perf_counter()
 import bayesian_changepoint_detection
 package = time.perf_counter() - start
-loaded = sys.modules.get("bayesian_changepoint_rust") is not None
+loaded = sys.modules.get("bayesian_changepoint_detection._native") is not None
 extension = None
 if not {blocked}:
     start = time.perf_counter()
@@ -351,7 +351,7 @@ print(json.dumps([package, extension, loaded]))
 def import_times(rounds):
     """Import time of the package without and with the extension, alternating.
     ``without`` blocks the extension's name in ``sys.modules``, which Python
-    treats as not installed. ``extension`` is the first use: import of the
+    treats as not installed. ``extension`` is the first use: lookup of the
     module, a detector and one update."""
     times = {"without": [], "with": [], "extension": []}
     for i in range(rounds):
@@ -364,7 +364,7 @@ def import_times(rounds):
                 env={**os.environ, **ONE_THREAD, "PYTHONPATH": os.path.dirname(HERE)},
             ).stdout
             package, extension, loaded = json.loads(output)
-            assert not loaded, "importing the package imported the extension"
+            assert loaded != blocked, "the extension was not blocked"
             times["without" if blocked else "with"].append(package)
             if not blocked:
                 times["extension"].append(extension)

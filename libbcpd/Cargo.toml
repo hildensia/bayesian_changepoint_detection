@@ -3,7 +3,9 @@ resolver = "2"
 members = ["core", "python"]
 
 [workspace.package]
-version = "0.1.0"
+# Also the version of the Python distribution: the root pyproject.toml
+# declares it dynamic, and Maturin reads it from the crate bcpd-python.
+version = "1.3.1"
 edition = "2021"
 # The rust-msrv job of .github/workflows/ci.yml builds and tests with this
 # toolchain.

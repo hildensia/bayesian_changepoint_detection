@@ -70,7 +70,7 @@ class OnlineChangepointDetector:
         Device for the computation; defaults to the likelihood's device.
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default), or ``"rust"`` (experimental) for the extension
-        module ``bayesian_changepoint_rust``. ``"rust"`` supports the same
+        module ``_native``. ``"rust"`` supports the same
         models as ``online_changepoint_detection(..., backend="rust")``, and
         the Notes there list how the two backends differ. The detector then
         reads the hazard and the prior once, when it is created, so an

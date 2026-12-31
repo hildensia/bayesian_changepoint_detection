@@ -12,7 +12,6 @@ rejects.
 
 import math
 import signal
-import sys
 import threading
 import time
 from functools import partial
@@ -435,10 +434,9 @@ def test_the_prior_is_read_as_the_tuple_of_the_extension():
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
 def test_a_missing_extension_says_how_to_build_it(run, monkeypatch):
-    # None makes the import system raise ModuleNotFoundError for this name.
-    monkeypatch.setitem(sys.modules, "bayesian_changepoint_rust", None)
+    monkeypatch.setattr(_rust_backend, "_native", None)
     for likelihood in (student_t(), multivariate_t()):
-        with pytest.raises(ImportError, match=r"pip install \./libbcpd/python"):
+        with pytest.raises(ImportError, match=r"pip install -e \."):
             run(torch.zeros(5), PRIORS["const"](5), likelihood)
     # The default backend does not need it.
     offline_changepoint_marginals(torch.zeros(5), PRIORS["const"](5), student_t())
