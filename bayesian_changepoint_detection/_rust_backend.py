@@ -4,9 +4,10 @@ The Rust backend of the detectors (experimental).
 ``backend="rust"`` runs a recursion in ``_native``, the extension module of
 this package, built from ``libbcpd/python``. The extension takes numbers, not
 callables, and knows the models listed here. ``parse_model`` (online) and
-``parse_offline_model`` (offline) turn the hazard and the likelihood into those
-numbers, and reject what has no counterpart in Rust. ``bayesian_models``
-evaluates the prior function and rejects a finite ``truncate``.
+``parse_offline_model`` (offline) turn the likelihood, and online the hazard,
+into those numbers, and reject what has no counterpart in Rust.
+``bayesian_models`` evaluates the prior function and rejects a finite
+``truncate``.
 """
 
 import functools

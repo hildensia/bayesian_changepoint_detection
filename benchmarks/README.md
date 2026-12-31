@@ -47,10 +47,11 @@ details.
   -1, and 1.5 and unit Gaussian noise, in float64, from a fixed seed. The
   streaming series has 250-point segments whose means cycle through those four.
 - **Timing.** The report gives the median of up to `--repeats` timed calls, and
-  the JSON adds the range and the number of calls. An untimed call precedes each
-  timed one. The worker stops once the timed calls exceed the budget, and the
-  driver skips a size that it expects to exceed the budget with one call. Moving
-  the data to the device is timed, and preparing them is not.
+  the JSON adds the range and the number of calls. The worker makes one warm-up
+  call on a 40-point series first, and another untimed one before each timed
+  call. It stops once the timed calls exceed the budget, and the driver skips a
+  size that it expects to exceed the budget with one call. Moving the data to
+  the device is timed, and preparing them is not.
 - **Load and reruns.** On Linux, each timed run records `other_cpu`, the average
   number of cores that other processes kept busy. `--rerun FILE` repeats the
   noisy cases. The new runs replace the old ones even when they are slower, and

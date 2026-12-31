@@ -116,18 +116,20 @@ supports `partial(bcpd.constant_hazard, lam)` with
 Anything else raises `ValueError`.
 
 On a 2-core Intel laptop with one thread, the Rust backend took
-[1/5 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-torch),
+[1/5 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
 depending on the likelihood and the series length.
 
 The backends differ in these ways. The
 [API reference](api/detectors.md#bayesian_changepoint_detection.bayesian_models.online_changepoint_detection)
-lists every input that Rust rejects.
+has the full list of priors that Rust rejects.
 
 - Probabilities differ by float32 rounding: by up to 7.2e-5 with `StudentT` on a
   benchmark series of 5,000 points, and by up to 8.2e-4 with `Poisson` on one of
   5,000 counts. For both, Rust is closer to a float64 recursion than PyTorch.
 - Rust raises `ValueError` for an invalid prior before the first observation.
   PyTorch may run with one, or fail during the series.
+- `Poisson` on Rust rejects a value such as `16777216.5`. PyTorch rounds it to
+  float32 before it checks that it is a count, and accepts it.
 - With `MultivariateT` and `max_run_length`, Rust allocates the state of up to
   65,536 run lengths when you create the detector, and raises `MemoryError` if
   it does not fit. At 100 dimensions that is 1.3 GB.
@@ -193,22 +195,15 @@ print(torch.allclose(log_marginals_rust, log_marginals, atol=1e-9))  # True
 ```
 
 The results are float64 CPU tensors with the shapes of the PyTorch ones. The
-extension supports `offline_likelihoods.StudentT`, `NormalKnownVariance`, and
-`Poisson` on univariate data, and `offline_likelihoods.MultivariateT`, with any
+extension supports `StudentT`, `NormalKnownVariance`, and `Poisson` of
+`bcpd.offline_likelihoods` on univariate data, and its `MultivariateT`, with any
 prior function, which the library calls once per segment length. Another
 likelihood, multivariate data for one of the first three, or a device other than
 the CPU raises `ValueError`.
 
-On a 2-core Intel laptop with one thread, the Rust backend took 1/7 of the time
-of PyTorch for the tables of 1,000 points and 1/5 for 2,000 points. For the
-marginals, it took 1/6 and 1/4. The
-[measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md)
-say how. With `MultivariateT` on 5 dimensions and 1,000 points it took 1/10 of
-the time for the tables and 1/7 for the marginals
-([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md)).
-With `NormalKnownVariance` on 1,000 points it took 1/6 of the time for the
-tables and 1/7 for the marginals, and with `Poisson` 1/5 and 1/4
-([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md)).
+On a 2-core Intel laptop with one thread, the Rust backend took
+[1/2 to 1/14 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
+depending on the function, the likelihood, and the series length.
 
 The backends differ in these ways:
 

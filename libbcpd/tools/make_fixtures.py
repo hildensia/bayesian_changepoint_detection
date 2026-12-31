@@ -566,7 +566,7 @@ def mv_prior_entries(prior):
 def mv_log_predictive(x, segment, prior):
     """`ln p(x | segment)` from `scipy.stats.multivariate_t`, on the
     Normal-Wishart posterior of the whole segment in closed form (Murphy
-    2007, equations 252 to 255 and 258), with no recursion over its
+    2007, equations 251 to 254 and 258), with no recursion over its
     observations."""
     dof, kappa, mu, scale_inv = prior
     n, dims = len(segment), len(mu)

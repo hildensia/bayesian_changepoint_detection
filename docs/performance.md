@@ -46,7 +46,7 @@ two versions differ by up to 1.8 times.
 The [profile report](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-profile.md)
 says what limits each detector.
 
-### Rust backend against Torch
+### Rust backend against PyTorch
 
 `backend="rust"` runs the `StudentT`, `MultivariateT`, `NormalKnownVariance`
 and `Poisson` detectors, online and offline, in a compiled extension. It is
@@ -54,7 +54,7 @@ experimental, and [Usage](usage.md#rust-backend-experimental) describes it.
 Medians of 7 runs on an Intel i5-5257U with 1 thread, on
 the code after 1.3.1, with the two backends alternating in new processes:
 
-| Workload | Torch | Rust | Speedup |
+| Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|
 | Online, 1,000 points | 323 ms | 21.4 ms | 15.0 |
 | Online, 5,000 points | 2.50 s | 0.472 s | 5.3 |
@@ -65,15 +65,15 @@ the code after 1.3.1, with the two backends alternating in new processes:
 | Offline marginals, 1,000 points | 271 ms | 42.1 ms | 6.4 |
 | Offline marginals, 4,000 points | 1.78 s | 0.553 s | 3.2 |
 
-The four online and streaming rows predate the move of the Torch recursion to
-log space, which made Torch 15 to 27% slower (see the [changelog](changelog.md)).
-They understate the speedup and await a new run. The same holds for the Torch
+The four online and streaming rows predate the move of the PyTorch recursion to
+log space, which made PyTorch 15 to 27% slower (see the [changelog](changelog.md)).
+They understate the speedup and await a new run. The same holds for the PyTorch
 latency below.
 
 The online `MultivariateT` on 5 dimensions, measured the same way on the code
 after that:
 
-| Workload | Torch | Rust | Speedup |
+| Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|
 | Online, 1,000 points | 824 ms | 75.2 ms | 11.0 |
 | Online, 5,000 points | 10.9 s | 1.75 s | 6.2 |
@@ -82,7 +82,7 @@ after that:
 
 The offline `MultivariateT` on 5 dimensions, measured the same way:
 
-| Workload | Torch | Rust | Speedup |
+| Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|
 | Offline table, 500 points | 518 ms | 38.6 ms | 13.6 |
 | Offline table, 1,000 points | 1.42 s | 0.148 s | 9.6 |
@@ -92,7 +92,7 @@ The offline `MultivariateT` on 5 dimensions, measured the same way:
 The online `NormalKnownVariance` and `Poisson`, measured the same way on the
 code after that:
 
-| Model | Workload | Torch | Rust | Speedup |
+| Model | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|---|
 | `NormalKnownVariance` | Online, 1,000 points | 306 ms | 14.7 ms | 20.8 |
 | `NormalKnownVariance` | Online, 5,000 points | 2.37 s | 0.319 s | 7.4 |
@@ -106,7 +106,7 @@ code after that:
 The offline `NormalKnownVariance` and `Poisson`, measured the same way on the
 code after that:
 
-| Model | Workload | Torch | Rust | Speedup |
+| Model | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|---|
 | `NormalKnownVariance` | Offline table, 1,000 points | 606 ms | 96.0 ms | 6.4 |
 | `NormalKnownVariance` | Offline table, 2,000 points | 1.75 s | 0.397 s | 4.4 |
@@ -123,32 +123,21 @@ The speedup is the median of the ratios within each round.
 - **Precision.** The online and streaming state is float32 on both backends,
   and the offline functions are float64 on both.
 - **Latency.** One streaming `update` takes 40 µs at the median and 64 µs at
-  the 99th percentile on Rust, against 396 µs and 726 µs on Torch.
+  the 99th percentile on Rust, against 396 µs and 726 µs on PyTorch.
 - **Memory.** The offline table at 2,000 points peaks at 322 MiB on Rust and
-  464 MiB on Torch. The online and streaming peaks are within 6 MiB of each
-  other, except `update_many` (245 MiB on Rust, 272 MiB on Torch).
+  464 MiB on PyTorch. The online and streaming peaks are within 6 MiB of each
+  other, except `update_many` (245 MiB on Rust, 272 MiB on PyTorch).
 - **Import.** The package still imports PyTorch. It loads in 3.5 s without the
-  extension and 3.6 s with it.
+  extension and 3.6 s with it, and the ranges overlap.
 
 Part of the speedup is less arithmetic, not a faster language. The Rust code
-computes the Student-t constant of each run length once, where Torch computes
+computes the Student-t constant of each run length once, where PyTorch computes
 it at every step, and the offline table skips the half of the transition
 matrix that is zero.
 
-The reports for the
-[online detectors](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend.md)
-and the
-[offline functions](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md)
-have the ranges, the agreement between the backends and what limits each one.
-The reports for the
-[online `MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md),
-the
-[offline `MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md)
-the
-[online `NormalKnownVariance` and `Poisson`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md)
-and the
-[offline ones](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md)
-have the same.
+The [benchmark README](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/README.md#results)
+links the report of each table, with the ranges, the agreement between the
+backends, and what limits each one.
 
 ### Offline, probability at each position only
 

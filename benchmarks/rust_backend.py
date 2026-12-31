@@ -47,11 +47,11 @@ Offline workloads (the same series, float64 throughout, the default
   ``Pcp``.
 - ``marginals``: ``offline_changepoint_marginals``.
 - ``offline_mv`` and ``marginals_mv``: the same two with
-  ``make_data(n, dims=5)`` and the default ``offline_likelihoods.MultivariateT``.
+  ``make_data(n, dims=5)`` and ``bcpd.offline_likelihoods.MultivariateT(dims=5)``.
 - ``offline_normal`` and ``marginals_normal``: the same two with the default
-  ``offline_likelihoods.NormalKnownVariance``.
+  ``bcpd.offline_likelihoods.NormalKnownVariance``.
 - ``offline_poisson`` and ``marginals_poisson``: the same two with
-  ``workloads.make_counts`` and the default ``offline_likelihoods.Poisson``.
+  ``workloads.make_counts`` and ``bcpd.offline_likelihoods.Poisson()``.
 """
 
 import argparse

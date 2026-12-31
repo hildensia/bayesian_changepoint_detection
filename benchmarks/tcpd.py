@@ -43,9 +43,9 @@ licenses. Protocol, following TCPDBench:
   lists, per series, their largest difference, whether the detections are
   the same and the time of each call;
 - ``zero``: no changepoints, TCPDBench's baseline;
-- multivariate series use the ``MultivariateT`` of the same module, with its
-  default prior (the oracle varies only the hazard for them: alpha, beta and
-  kappa are univariate parameters);
+- multivariate series use ``MultivariateT`` with its default prior, online and
+  offline (the oracle varies only the hazard for them: alpha, beta and kappa
+  are univariate parameters);
 - as in TCPDBench, reported locations 0 and past ``n - 2`` are dropped
   before scoring (none of this library's readouts produced one here);
 - series with missing values are skipped (TCPDBench's BOCPD also has no
