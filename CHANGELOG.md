@@ -235,13 +235,19 @@ All notable changes to this project are documented here. The format follows
 - `negative_binomial_hazard(k, p, r)` with `p = 1` and `k >= 3` depended on
   the other run lengths of the call. With `p = 1` every segment has length
   `k`, so the hazard is 0 at a run length below `k - 1` and 1 at `k - 1`. A
-  call whose largest run length was below `k - 2` returned 1 at every run
-  length: its table of segment lengths stopped before `k`, and the hazard
-  came out as `0 / 0`. The online detectors call the function on run length
-  0 alone before the first observation, so with such a hazard the Torch
-  backend ended a run at its first observations, where the Rust backend,
-  which calls the function once, did not. The table now reaches
-  length `k`. Results with `p < 1`, or with `k <= 2`, do not change.
+  short call returned 1 at every run length: its table of segment lengths
+  stopped before `k`, and the hazard came out as `0 / 0`. The online
+  detectors call the function on run length 0 alone before the first
+  observation, so with such a hazard the Torch backend ended a run at its
+  first observations, where the Rust backend, which calls the function
+  once, did not.
+- `negative_binomial_hazard` with `p < 1` and a large `k` depended on the
+  call too, by less. The sum of the survival function could stop below the
+  mode of the lengths, `(k - 1) / p`: with `k = 100` and `p = 0.05` a call
+  on run length 1023 alone returned 4.1e-11, where the hazard is 1.6e-11.
+  The largest absolute error found was 1.1e-6. The table is now a chain of
+  blocks whose bounds depend on `k` and `p` alone, each summed past the
+  mode, so a run length has the same hazard, bit for bit, in every call.
 
 ## [1.3.1] — 2026-12-20
 
