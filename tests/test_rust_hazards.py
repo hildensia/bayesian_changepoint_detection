@@ -57,6 +57,12 @@ HAZARDS = {
         # P(length = r + 1) / P(length >= r + 1).
         lambda r: stats.nbinom.pmf(r - 2, 3, 0.02) / stats.nbinom.sf(r - 3, 3, 0.02),
     ),
+    # Every segment has length 3: H(0) = H(1) = 0 and H(2) = 1. Up to 1.3.1
+    # the Torch backend read H(0) = 1 before the first observation.
+    "fixed-length": (
+        partial(negative_binomial_hazard, 3, 1.0, device="cpu"),
+        lambda r: np.where(r >= 2, 1.0, 0.0),
+    ),
     "geometric": (
         partial(negative_binomial_hazard, 1, 0.04, device="cpu"),
         lambda r: np.full(len(r), 0.04),
