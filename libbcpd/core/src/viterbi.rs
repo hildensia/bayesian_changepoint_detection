@@ -65,7 +65,8 @@ impl MapRunLengths {
 /// `V` and the statistics of the likelihood are in `T`. The largest
 /// `ln p(x | r)` of each observation is subtracted from all of them, which
 /// changes no maximum either, and the sum of those terms is kept apart in
-/// `f64`. Without the subtraction, an observation whose every density is
+/// `f64`. The largest is taken over the run lengths that a path reaches.
+/// Without the subtraction, an observation whose every density is
 /// near `-1e19` would put that term in every `V(r)`, where the logarithm
 /// of the hazard is below the spacing of `f64`.
 ///
@@ -85,7 +86,7 @@ impl MapRunLengths {
 /// [`Error::HazardOutOfRange`] if the hazard has no value or no probability
 /// at a run length below `n`. [`Error::DegeneratePosterior`] if, after an
 /// observation, no path has a positive probability, or if a predictive
-/// density is NaN or infinite. [`Error::OutOfMemory`] if the likelihood
+/// density is NaN or `+inf`. [`Error::OutOfMemory`] if the likelihood
 /// cannot allocate its statistics.
 pub fn viterbi_changepoints<'a, T, H, L>(
     data: impl IntoIterator<Item = &'a L::Observation, IntoIter: ExactSizeIterator + Clone>,
@@ -148,11 +149,13 @@ where
         let densities = &mut densities[..=t];
         likelihood.log_predictive(x, densities);
         let mut largest = T::NEG_INFINITY;
-        for &density in densities.iter() {
+        for (&density, &score) in densities.iter().zip(&scores) {
             if !(density.is_finite() || density == T::NEG_INFINITY) {
                 return Err(Error::DegeneratePosterior { index: t });
             }
-            if density > largest {
+            // A run length that no path reaches takes no part: its density
+            // can be far above the others.
+            if score > T::NEG_INFINITY && density > largest {
                 largest = density;
             }
         }
@@ -167,6 +170,10 @@ where
         // Downward, so that each V(r) is read before V'(r) replaces it,
         // and `>=` leaves the smallest run length of a tie in `origin`.
         for r in (0..=t).rev() {
+            if scores[r] == T::NEG_INFINITY {
+                scores[r + 1] = T::NEG_INFINITY;
+                continue;
+            }
             let joint = scores[r] + (densities[r] - largest);
             let grown = joint + log_hazard.survival[r];
             scores[r + 1] = grown;

@@ -91,7 +91,8 @@ The online state is `f32`, as in Torch. The offline functions and
 The module reads a contiguous float64 array in place and copies any other
 layout once. Native loops release the GIL. The online loops take it back every
 256 observations, and the offline loops and `viterbi_changepoints` every 64
-rows or observations, so Ctrl-C works during a long call. Do not write to the input array from another thread during a call.
+rows or observations, so Ctrl-C works during a long call. Do not write to the
+input array from another thread during a call.
 
 ### Names
 

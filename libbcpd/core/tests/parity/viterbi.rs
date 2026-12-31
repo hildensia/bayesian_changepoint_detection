@@ -222,6 +222,8 @@ fn a_tie_goes_to_the_smallest_run_length() {
 /// A model under which every observation has density 1 at every run length.
 struct Flat {
     run_lengths: usize,
+    /// The log density at the run lengths from 2.
+    beyond: f64,
 }
 
 impl Likelihood<f64> for Flat {
@@ -241,6 +243,9 @@ impl Likelihood<f64> for Flat {
 
     fn log_predictive(&self, _x: &f64, out: &mut [f64]) {
         out.fill(0.0);
+        if let Some(rest) = out.get_mut(2..) {
+            rest.fill(self.beyond);
+        }
     }
 
     fn absorb(&mut self, _x: &f64, limit: usize) {
@@ -253,10 +258,28 @@ impl Likelihood<f64> for Flat {
 /// returns this path for the same model (`tests/test_rust_viterbi.py`).
 #[test]
 fn equal_paths_go_to_a_changepoint_after_every_observation() {
-    let flat = Flat { run_lengths: 1 };
+    let flat = Flat {
+        run_lengths: 1,
+        beyond: 0.0,
+    };
     let path = viterbi_changepoints(&[0.0; 6], ConstantHazard::new(2.0).unwrap(), flat).unwrap();
     assert_eq!(path.run_lengths(), [0; 7]);
     assert_eq!(path.log_probability(), 6.0 * 0.5_f64.ln());
+}
+
+/// A run of length 1 always ends here, so no path reaches a run length
+/// from 2, and the densities there take no part: subtracting the largest
+/// of them would leave no finite score.
+#[test]
+fn a_run_length_that_no_path_reaches_does_not_set_the_scale() {
+    let flat = Flat {
+        run_lengths: 1,
+        beyond: f64::MAX,
+    };
+    let hazard = [0.5, 1.0, 1.0, 1.0];
+    let path = viterbi_changepoints(&[0.0; 4], hazard.as_slice(), flat).unwrap();
+    assert_eq!(path.run_lengths(), [0, 1, 0, 1, 0]);
+    assert_eq!(path.log_probability(), 2.0 * 0.5_f64.ln());
 }
 
 #[test]
