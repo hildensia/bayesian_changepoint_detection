@@ -11,7 +11,7 @@ use crate::real::Real;
 ///
 /// `R[r, t]` is `P(run length = r | the first t observations)`. Column `t`
 /// is the posterior after `t` observations, for `t = 0..=n`. Column 0 is
-/// the prior, all mass at run length 0. Under a constant hazard `R[0, t]`
+/// the prior, all mass at run length 0. Under a constant hazard and no bound, `R[0, t]`
 /// equals the hazard for every `t >= 1` and says nothing about the data. A
 /// change at index `tau` shows as mass at run length `k` in column
 /// `tau + k`.

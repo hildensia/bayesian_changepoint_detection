@@ -23,15 +23,15 @@ def const_prior(
 
     Returns ``log(p)`` for every length. This is not a probability mass
     function on its own; it is the conventional choice of the original
-    library, used as ``partial(bcpd.const_prior, p=1 / (n + 1))`` for a series of
+    library, used as ``partial(const_prior, p=1 / (n + 1))`` for a series of
     ``n`` observations. ``offline_changepoint_detection`` needs the prior mass
-    on lengths ``1 .. n - 1`` to stay below 1, i.e. ``p * (n - 1) < 1``, and
+    on lengths ``1 .. n - 1`` not to exceed 1, i.e. ``p * (n - 1) < 1``, and
     raises otherwise.
 
     Parameters
     ----------
     t : int or torch.Tensor
-        Time index or tensor of time indices.
+        Segment length or tensor of segment lengths.
     p : float, optional
         Constant probability value (default: 0.25).
         Must be between 0 and 1.
@@ -47,20 +47,20 @@ def const_prior(
     --------
     >>> import torch
     >>> import bayesian_changepoint_detection as bcpd
-    >>> # Single time point
+    >>> # One length
     >>> log_prob = bcpd.const_prior(5, p=0.1)
     >>> print(log_prob)  # log(0.1)
 
-    >>> # Multiple time points
+    >>> # Several lengths
     >>> t = torch.arange(10)
     >>> log_probs = bcpd.const_prior(t, p=0.2)
     >>> print(log_probs.shape)  # torch.Size([10])
 
     Notes
     -----
-    Under this prior every segmentation with the same number of changepoints
-    has the same prior probability, regardless of where the changepoints
-    fall.
+    A segmentation with ``m`` changepoints and a last segment of length ``l``
+    has prior probability ``p^m (1 - p (l - 1))``. Only the number of
+    changepoints and the position of the last one matter.
     """
     if not 0 < p <= 1:
         raise ValueError("Probability p must be between 0 and 1")

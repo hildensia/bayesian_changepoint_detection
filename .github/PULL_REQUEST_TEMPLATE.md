@@ -12,7 +12,7 @@
 
 ## Checklist
 
-- [ ] CI is green on `lint`, every `test (3.x)` leg, `examples` and `build`
+- [ ] CI is green on every job
 - [ ] Tests added or updated for behavior changes
 - [ ] `CHANGELOG.md` has an entry under `[Unreleased]`
 - [ ] Docs updated (`docs/`, `README.md`, docstrings, `examples/`) when user-facing behavior changed

@@ -32,15 +32,15 @@ const PREALLOCATED_RUN_LENGTHS: usize = 1 << 16;
 /// and `P'` is then divided by its sum. The detector does this on
 /// logarithms: products are sums, the sum over `r` is a log-sum-exp. A
 /// predictive density far below the smallest float therefore costs no
-/// precision, where the probability-space recursion of the Torch backend
-/// turns the whole posterior into zeros.
+/// precision.
 ///
 /// With `max_run_length = Some(k)` only run lengths `0..=k` are kept:
 /// after each update the longer ones are dropped and the rest is
 /// renormalized. The result is exact for the first `k` observations. After
-/// them it is the posterior conditioned on the current segment being at
-/// most `k` long. [`new`](Self::new) then allocates every buffer, `k + 1`
-/// entries each, and [`update`](Self::update) allocates nothing. Above
+/// them it is the posterior given that no run length exceeded `k`.
+/// [`new`](Self::new) then allocates every buffer, `k + 1` entries each,
+/// and [`update`](Self::update) allocates nothing, except for a
+/// `MultivariateT` above 16 dimensions. Above
 /// `k = 65_535`, `new` allocates 65,536 entries and the buffers grow with
 /// the run.
 ///
@@ -73,9 +73,10 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     ///
     /// [`Error::InvalidMaxRunLength`] if `max_run_length` is `Some(0)` or
     /// `Some(usize::MAX)`, [`Error::UsedLikelihood`] if `likelihood` has
-    /// absorbed observations, and [`Error::HazardOutOfRange`] if the hazard
+    /// absorbed observations, [`Error::HazardOutOfRange`] if the hazard
     /// is not a probability at run length 0 or, with a bound, at any run
-    /// length that `new` allocates.
+    /// length that `new` allocates, and [`Error::OutOfMemory`] if the
+    /// likelihood cannot allocate its statistics.
     pub fn new(hazard: H, likelihood: L, max_run_length: Option<usize>) -> Result<Self, Error> {
         if let Some(value @ (0 | usize::MAX)) = max_run_length {
             return Err(Error::InvalidMaxRunLength { value });
@@ -252,8 +253,8 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
     /// The probability that a new segment started `lag` observations ago,
     /// `P(run length = lag)`.
     ///
-    /// `lag = 0` carries no information under a constant hazard: it equals
-    /// the hazard. Use `lag >= 1`.
+    /// `lag = 0` carries no information under a constant hazard. Use
+    /// `lag >= 1`.
     ///
     /// # Errors
     ///

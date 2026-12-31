@@ -71,7 +71,7 @@ impl OfflineTables {
     /// The log of the column sums of `Pcp`: entry `t` is the log posterior
     /// probability of a changepoint between `data[t]` and `data[t + 1]`.
     /// [`offline_changepoint_marginals`] computes the same without the
-    /// tables, and keeps the values below `exp(-745)` that this sum loses.
+    /// tables.
     pub fn log_marginals(&self) -> Vec<f64> {
         let side = self.observations - 1;
         (0..side)
@@ -100,6 +100,8 @@ impl OfflineTables {
 /// - [`Error::LengthPriorTooShort`] if `prior` covers fewer than `n - 1`
 ///   lengths, and [`Error::LengthPriorMass`] if its mass on the lengths
 ///   `1..n` exceeds 1.
+/// - [`Error::EmptyData`] if the series has no observation.
+/// - [`Error::OutOfMemory`] if the transition matrix does not fit.
 pub fn offline_changepoint_detection<L: SegmentLikelihood>(
     likelihood: &L,
     prior: &LengthPrior,
@@ -133,8 +135,8 @@ pub fn offline_changepoint_detection<L: SegmentLikelihood>(
 ///
 /// # Errors
 ///
-/// Those of [`offline_changepoint_detection`], [`Error::EmptyData`],
-/// [`Error::BufferLength`], and [`Error::InvalidProductSettings`].
+/// Those of [`offline_changepoint_detection`], [`Error::BufferLength`],
+/// and [`Error::InvalidProductSettings`].
 pub fn offline_changepoint_detection_into<L: SegmentLikelihood>(
     likelihood: &L,
     prior: &LengthPrior,

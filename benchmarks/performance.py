@@ -233,7 +233,7 @@ def run(args):
                         "threads": args.threads,
                     }
                     if previous is not None and "times" in previous:
-                        # Both detectors are O(n^2); skip sizes predicted to
+                        # The cost is at most O(n^2); skip sizes predicted to
                         # take longer than the budget for a single run.
                         predicted = (
                             min(previous["times"]) * (n_obs / previous["n"]) ** 2

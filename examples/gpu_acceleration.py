@@ -16,7 +16,6 @@ from functools import partial
 
 import torch
 
-# Import the refactored modules
 import bayesian_changepoint_detection as bcpd
 
 

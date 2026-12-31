@@ -7,7 +7,7 @@
 //! - `torch`: pins agreement with the Torch backend, whose state is
 //!   float32.
 //! - `contract`: the semantics and the error cases of the Python API.
-//! - `offline`: the offline recursions against all three kinds of reference.
+//! - `offline`: the offline recursions against independent mathematics and Torch.
 //! - `multivariate`: the multivariate Student-t model against all three
 //!   kinds of reference, and its contract.
 //! - `scalar`: the Normal model with known variance and the Poisson model
