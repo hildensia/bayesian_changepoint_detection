@@ -381,11 +381,19 @@ def test_a_partial_that_torch_cannot_call_raises_what_torch_raises(
 
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [batch, streaming])
-def test_a_missing_extension_says_how_to_build_it(run, monkeypatch):
+@pytest.mark.parametrize(
+    "likelihood",
+    [
+        online_likelihoods.StudentT,
+        online_likelihoods.NormalKnownVariance,
+        online_likelihoods.Poisson,
+    ],
+)
+def test_a_missing_extension_says_how_to_build_it(run, likelihood, monkeypatch):
     # None makes the import system raise ModuleNotFoundError for this name.
     monkeypatch.setitem(sys.modules, "bayesian_changepoint_rust", None)
     with pytest.raises(ImportError, match=r"pip install \./rust/bcp-py"):
-        run(hazard(50), online_likelihoods.StudentT(device="cpu"))
+        run(hazard(50), likelihood(device="cpu"))
     # The default backend does not need it.
     online_changepoint_detection(
         torch.zeros(5),
