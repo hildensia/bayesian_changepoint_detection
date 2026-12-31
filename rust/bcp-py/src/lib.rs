@@ -21,8 +21,8 @@
 use std::borrow::Cow;
 
 use bcp_core::{
-    ConstantHazard, Error, LengthPrior, Likelihood, MultivariateT, ProductSettings, Rejection,
-    SegmentLikelihood, SegmentMultivariateT, SegmentStudentT, StudentT,
+    ConstantHazard, Error, LengthPrior, Likelihood, MultivariateT, NormalKnownVariance, Poisson,
+    ProductSettings, Rejection, SegmentLikelihood, SegmentMultivariateT, SegmentStudentT, StudentT,
 };
 use numpy::{
     PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyReadwriteArray1, PyReadwriteArray2,
@@ -37,12 +37,16 @@ type Detector = bcp_core::OnlineDetector<f32, ConstantHazard, Model>;
 /// The online likelihoods of the extension. An observation is a row of
 /// [`dims`](Model::dims) values, also for a univariate model.
 ///
-/// Python names one as a tuple: `("student_t", alpha, beta, kappa, mu)` or
+/// Python names one as a tuple: `("student_t", alpha, beta, kappa, mu)`,
+/// `("normal_known_variance", variance, mu, prior_variance)`,
+/// `("poisson", alpha, beta)` or
 /// `("multivariate_t", dof, kappa, mu, scale_inv)`, where `mu` holds `dims`
 /// floats and `scale_inv` the `dims * dims` entries of the inverse scale
 /// matrix by rows.
 enum Model {
     StudentT(StudentT<f32>),
+    NormalKnownVariance(NormalKnownVariance<f32>),
+    Poisson(Poisson<f32>),
     MultivariateT(MultivariateT<f32>),
 }
 
@@ -54,6 +58,15 @@ impl Model {
             "student_t" => {
                 let (alpha, beta, kappa, mu) = parameters.extract()?;
                 StudentT::new(alpha, beta, kappa, mu).map(Self::StudentT)
+            }
+            "normal_known_variance" => {
+                let (variance, mu, prior_variance) = parameters.extract()?;
+                NormalKnownVariance::new(variance, mu, prior_variance)
+                    .map(Self::NormalKnownVariance)
+            }
+            "poisson" => {
+                let (alpha, beta) = parameters.extract()?;
+                Poisson::new(alpha, beta).map(Self::Poisson)
             }
             "multivariate_t" => {
                 let (dof, kappa, mu, scale_inv): (f64, f64, Vec<f64>, Vec<f64>) =
@@ -72,7 +85,7 @@ impl Model {
     /// The number of values of one observation.
     fn dims(&self) -> usize {
         match self {
-            Self::StudentT(_) => 1,
+            Self::StudentT(_) | Self::NormalKnownVariance(_) | Self::Poisson(_) => 1,
             Self::MultivariateT(model) => model.dims(),
         }
     }
@@ -83,18 +96,22 @@ impl Likelihood<f32> for Model {
 
     fn check(&self, x: &[f64]) -> Result<(), Rejection> {
         match (self, x) {
+            (Self::MultivariateT(model), _) => model.check(x),
             (Self::StudentT(model), [x]) => model.check(x),
-            (Self::StudentT(_), _) => Err(Rejection::Dimension {
+            (Self::NormalKnownVariance(model), [x]) => model.check(x),
+            (Self::Poisson(model), [x]) => model.check(x),
+            _ => Err(Rejection::Dimension {
                 expected: 1,
                 got: x.len(),
             }),
-            (Self::MultivariateT(model), _) => model.check(x),
         }
     }
 
     fn reserve(&mut self, run_lengths: usize) -> Result<(), Error> {
         match self {
             Self::StudentT(model) => model.reserve(run_lengths),
+            Self::NormalKnownVariance(model) => model.reserve(run_lengths),
+            Self::Poisson(model) => model.reserve(run_lengths),
             Self::MultivariateT(model) => model.reserve(run_lengths),
         }
     }
@@ -102,6 +119,8 @@ impl Likelihood<f32> for Model {
     fn run_lengths(&self) -> usize {
         match self {
             Self::StudentT(model) => model.run_lengths(),
+            Self::NormalKnownVariance(model) => model.run_lengths(),
+            Self::Poisson(model) => model.run_lengths(),
             Self::MultivariateT(model) => model.run_lengths(),
         }
     }
@@ -109,6 +128,8 @@ impl Likelihood<f32> for Model {
     fn log_predictive(&self, x: &[f64], out: &mut [f32]) {
         match self {
             Self::StudentT(model) => model.log_predictive(&x[0], out),
+            Self::NormalKnownVariance(model) => model.log_predictive(&x[0], out),
+            Self::Poisson(model) => model.log_predictive(&x[0], out),
             Self::MultivariateT(model) => model.log_predictive(x, out),
         }
     }
@@ -116,6 +137,8 @@ impl Likelihood<f32> for Model {
     fn absorb(&mut self, x: &[f64], limit: usize) {
         match self {
             Self::StudentT(model) => model.absorb(&x[0], limit),
+            Self::NormalKnownVariance(model) => model.absorb(&x[0], limit),
+            Self::Poisson(model) => model.absorb(&x[0], limit),
             Self::MultivariateT(model) => model.absorb(x, limit),
         }
     }

@@ -285,13 +285,13 @@ def test_update_many_rejects_a_bad_series_as_a_whole(backend):
 
 
 @pytest.mark.behavior
-def test_update_many_keeps_what_precedes_an_observation_the_model_rejects():
-    detector = OnlineChangepointDetector(HAZARD, Poisson(device="cpu"))
+def test_update_many_keeps_what_precedes_an_observation_the_model_rejects(backend):
+    detector = OnlineChangepointDetector(HAZARD, Poisson(device="cpu"), backend=backend)
     detector.update_many([3, 4])
     with pytest.raises(ValueError, match="non-negative integer"):
         detector.update_many([5, 6, -1, 7])
     assert detector.t == 4
-    expected = OnlineChangepointDetector(HAZARD, Poisson(device="cpu"))
+    expected = OnlineChangepointDetector(HAZARD, Poisson(device="cpu"), backend=backend)
     expected.update_many([3, 4, 5, 6])
     assert torch.equal(detector.run_length_posterior, expected.run_length_posterior)
 

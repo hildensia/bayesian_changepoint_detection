@@ -24,6 +24,26 @@ All notable changes to this project are documented here. The format follows
 - `benchmarks/rust_backend.py` times the workloads `offline_mv` and
   `marginals_mv`, on 5 dimensions.
 - `backend="rust"` on both online detectors accepts
+  `online_likelihoods.NormalKnownVariance` and `online_likelihoods.Poisson`
+  (experimental). `bcp-core` gains `NormalKnownVariance`, the Normal-Normal
+  model of Murphy (2007), eq. 20, 24 and 36, and `Poisson`, the Gamma-Poisson
+  model with the negative-binomial predictive of Gelman et al. (2013),
+  section 2.6. `Poisson` computes its density in float64, and a value that is
+  not a count raises `ValueError` and leaves the detector unchanged. Their
+  tests compare them with `scipy`, with an enumeration of all segmentations,
+  with a float64 recursion at offsets up to 1e10 and with Torch. Torch
+  results do not change. The Rust detector now subtracts the largest log
+  density of an observation before it adds the hazard, so a prior far from
+  the data no longer hides the hazard in float32; the Rust probabilities of
+  `StudentT` and `MultivariateT` move by rounding, with the same MAP run
+  lengths on the benchmark series. "Rust backend" in `docs/usage.md` lists the
+  differences, and
+  `benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md` has
+  the timings.
+- `benchmarks/rust_backend.py` times the workloads `online`, `update` and
+  `update_many` with the suffixes `_normal` and `_poisson`, and
+  `benchmarks/workloads.py` gains `make_counts`.
+- `backend="rust"` on both online detectors accepts
   `online_likelihoods.MultivariateT` (experimental). `bcp-core` gains
   `MultivariateT`, the Normal-Wishart model with the multivariate Student-t
   predictive of Murphy (2007), eq. 258. Each run length keeps the Cholesky

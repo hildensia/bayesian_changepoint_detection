@@ -3,7 +3,10 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use bcp_core::{ConstantHazard, MultivariateT, OnlineDetector, Real, StudentT};
+use bcp_core::{
+    ConstantHazard, Likelihood, MultivariateT, NormalKnownVariance, OnlineDetector, Poisson, Real,
+    StudentT,
+};
 
 struct Counting;
 
@@ -47,12 +50,19 @@ fn series() -> Vec<f64> {
 }
 
 fn allocations_of_updates<T: Real>(max_run_length: Option<usize>) -> usize {
-    let data = series();
-    let hazard = ConstantHazard::new(100.0).unwrap();
     let model = StudentT::<T>::new(0.1, 0.1, 1.0, 0.0).unwrap();
+    allocations_of(model, &series(), max_run_length)
+}
+
+fn allocations_of<T: Real>(
+    model: impl Likelihood<T, Observation = f64>,
+    data: &[f64],
+    max_run_length: Option<usize>,
+) -> usize {
+    let hazard = ConstantHazard::new(100.0).unwrap();
     let mut detector = OnlineDetector::new(hazard, model, max_run_length).unwrap();
     let before = allocations();
-    for x in &data {
+    for x in data {
         detector.update(x).unwrap();
     }
     allocations() - before
@@ -80,6 +90,14 @@ fn a_bounded_update_allocates_nothing() {
     assert_eq!(allocations_of_updates::<f32>(Some(64)), 0);
     // The counter works: without a bound the buffers grow.
     assert!(allocations_of_updates::<f64>(None) > 0);
+
+    let normal = NormalKnownVariance::<f32>::default();
+    assert_eq!(allocations_of(normal, &series(), Some(64)), 0);
+    let counts: Vec<f64> = series().iter().map(|x| x.round()).collect();
+    assert_eq!(
+        allocations_of(Poisson::<f32>::default(), &counts, Some(64)),
+        0
+    );
 
     // Up to 16 dimensions. Above, scoring an observation allocates its
     // work space, once per update.

@@ -10,6 +10,8 @@
 //! - `offline`: the offline recursions against all three kinds of reference.
 //! - `multivariate`: the multivariate Student-t model against all three
 //!   kinds of reference, and its contract.
+//! - `scalar`: the Normal model with known variance and the Poisson model
+//!   against independent mathematics, and their contract.
 //!
 //! Every tolerance is a constant next to the largest difference measured
 //! when it was set. Run with `--nocapture` to print the current ones.
@@ -20,4 +22,5 @@ mod math;
 mod multivariate;
 mod numpy_reference;
 mod offline;
+mod scalar;
 mod torch;

@@ -896,8 +896,9 @@ def online_changepoint_detection(
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
         ``bayesian_changepoint_rust``, on the CPU, for
-        ``partial(constant_hazard, lam)`` with ``online_likelihoods.StudentT``
-        or ``online_likelihoods.MultivariateT``. See Notes.
+        ``partial(constant_hazard, lam)`` with the ``StudentT``,
+        ``NormalKnownVariance``, ``Poisson`` or ``MultivariateT`` of
+        ``online_likelihoods``. See Notes.
 
     Returns
     -------
@@ -970,8 +971,8 @@ def online_changepoint_detection(
 
     **What differs with** ``backend="rust"``. The return values have the same
     types, dtypes and shapes. Probabilities differ by float32 rounding, which
-    grows with the run length: by 1.2e-5 on a benchmark series of 1,000
-    points, and by 8.1e-5 on one of 5,000. Otherwise:
+    grows with the run length: by 9.5e-6 on a benchmark series of 1,000
+    points, and by 7.2e-5 on one of 5,000. Otherwise:
 
     - A prior with ``alpha``, ``beta`` or ``kappa`` that is not positive and
       finite, or with ``mu`` not finite, raises ``ValueError`` before any
@@ -982,6 +983,15 @@ def online_changepoint_detection(
       where Torch adds jitter and runs, or raises ``LinAlgError``. Rust
       updates the Cholesky factor of each run length, so it adds no jitter
       and raises no ``LinAlgError`` later in the series, as Torch can.
+    - ``NormalKnownVariance`` and ``Poisson`` also raise ``ValueError`` for a
+      parameter that is not finite, and ``NormalKnownVariance`` for a
+      ``variance`` or a ``prior_variance`` whose reciprocal is outside
+      float32. The classes accept those.
+    - The ``Poisson`` density is computed in float64 and then rounded. Torch
+      computes it in float32, where two ``lgamma`` terms cancel, so the
+      backends differ by more: up to 8.2e-4 on a benchmark series of 5,000
+      counts. A value
+      that is not a count raises ``ValueError`` that names its position.
     - ``likelihood_model`` is read and not updated.
     - Any other hazard, likelihood or device raises ``ValueError``, and a
       missing extension raises ``ImportError``. Neither falls back to Torch.

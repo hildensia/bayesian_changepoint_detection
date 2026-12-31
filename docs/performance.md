@@ -53,7 +53,8 @@ says what limits each detector.
 ### Rust backend against Torch
 
 `backend="rust"` runs the `StudentT` and `MultivariateT` detectors, online
-and offline, in a compiled extension. It is experimental, and [Usage](usage.md#rust-backend-experimental)
+and offline, and the online `NormalKnownVariance` and `Poisson` in a compiled
+extension. It is experimental, and [Usage](usage.md#rust-backend-experimental)
 says how to build it. Medians of 7 runs on an Intel i5-5257U with 1 thread, on
 the code after 1.3.1, with the two backends alternating in new processes:
 
@@ -87,6 +88,20 @@ The offline `MultivariateT` on 5 dimensions, measured the same way:
 | Offline marginals, 500 points | 427 ms | 46.6 ms | 9.2 |
 | Offline marginals, 1,000 points | 1.16 s | 0.175 s | 6.6 |
 
+The online `NormalKnownVariance` and `Poisson`, measured the same way on the
+code after that:
+
+| Model | Workload | Torch | Rust | Speedup |
+|---|---|---|---|---|
+| `NormalKnownVariance` | Online, 1,000 points | 306 ms | 14.7 ms | 20.8 |
+| `NormalKnownVariance` | Online, 5,000 points | 2.37 s | 0.319 s | 7.4 |
+| `NormalKnownVariance` | Streaming `update`, 10,000 points, `max_run_length=1000` | 3.66 s | 0.277 s | 13.1 |
+| `NormalKnownVariance` | Streaming `update_many`, the same series | 3.60 s | 0.209 s | 17.1 |
+| `Poisson` | Online, 1,000 points | 306 ms | 19.3 ms | 15.8 |
+| `Poisson` | Online, 5,000 points | 2.71 s | 0.457 s | 5.9 |
+| `Poisson` | Streaming `update`, 10,000 points, `max_run_length=1000` | 3.85 s | 0.380 s | 10.1 |
+| `Poisson` | Streaming `update_many`, the same series | 3.82 s | 0.307 s | 12.5 |
+
 The speedup is the median of the ratios within each round.
 
 - **Detections.** Both backends report the same changepoints in every run.
@@ -115,9 +130,11 @@ and the
 [offline functions](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md)
 have the ranges, the agreement between the backends and what limits each one.
 The reports for the
-[online `MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md)
-and the
+[online `MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md),
+the
 [offline `MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md)
+and
+[`NormalKnownVariance` and `Poisson`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md)
 have the same.
 
 ### Offline, probability at each position only

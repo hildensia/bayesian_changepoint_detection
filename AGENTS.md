@@ -150,8 +150,9 @@ exponential in `R`. A predictive density below the float32 range of
 probabilities (about `exp(-103)`) must not zero a run length
 (`tests/test_online_underflow.py`); up to 1.3.1 the recursion multiplied
 probabilities and it did. Their Rust counterpart in `rust/bcp-core`, behind
-`backend="rust"`, is in log space as well. It has the online `StudentT` and
-`MultivariateT`; a new online likelihood there implements the trait
+`backend="rust"`, is in log space as well. It has the online `StudentT`,
+`NormalKnownVariance`, `Poisson` and `MultivariateT`; a new online likelihood
+there implements the trait
 `Likelihood`, and gets a variant of `Model` (`rust/bcp-py/src/lib.rs`) and
 a row in `_ONLINE_LIKELIHOODS` (`_rust_backend.py`). It has the offline
 `StudentT` and `MultivariateT` too; a new offline likelihood there
