@@ -47,18 +47,23 @@ def make_data(n_obs, dims=1, seed=0, segment_length=None):
 SEGMENT_RATES = (4.0, 12.0, 2.0, 8.0)
 
 
-def make_counts(n_obs, seed=0, segment_length=None):
+def make_counts(n_obs, seed=0, segment_length=None, dims=1):
     """Poisson counts with a piecewise-constant rate, float64.
 
     Returns ``(data, truth)`` with the segments of ``make_data``, whose
-    rates cycle through ``SEGMENT_RATES``.
+    rates cycle through ``SEGMENT_RATES``. ``data`` is ``[n_obs]``
+    (``dims == 1``) or ``[n_obs, dims]``, with the same rate in every
+    dimension.
     """
     rng = np.random.default_rng(seed)
     count = n_obs // segment_length if segment_length else len(SEGMENT_RATES)
     sizes = [n_obs // count] * (count - 1)
     sizes.append(n_obs - sum(sizes))
     rates = [SEGMENT_RATES[i % len(SEGMENT_RATES)] for i in range(count)]
-    data = np.concatenate([rng.poisson(rate, size) for rate, size in zip(rates, sizes)])
+    shape = (lambda size: size) if dims == 1 else (lambda size: (size, dims))
+    data = np.concatenate(
+        [rng.poisson(rate, shape(size)) for rate, size in zip(rates, sizes)]
+    )
     return data.astype(np.float64), [int(t) for t in np.cumsum(sizes)[:-1]]
 
 

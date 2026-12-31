@@ -89,23 +89,9 @@ _ONLINE_LIKELIHOODS = {
 }
 
 
-def _check_univariate(
-    model: offline_likelihoods.BaseLikelihood, data: torch.Tensor
-) -> None:
-    """Raises unless ``data`` hold one value per observation. Torch sums the
-    log marginals of the dimensions for these models, and the extension has
-    them for one dimension."""
-    if data.dim() == 2 and data.shape[1] != 1:
-        raise ValueError(
-            f'backend="rust" runs offline_likelihoods.{type(model).__name__} on '
-            f"univariate data, of shape [T] or [T, 1], got shape {list(data.shape)}"
-        )
-
-
 def _offline_student_t(
     model: offline_likelihoods.StudentT, data: torch.Tensor
 ) -> tuple:
-    _check_univariate(model, data)
     prior = (model.alpha0, model.beta0, model.kappa0, model.mu0)
     return ("student_t", *map(float, prior))
 
@@ -113,13 +99,11 @@ def _offline_student_t(
 def _offline_normal_known_variance(
     model: offline_likelihoods.NormalKnownVariance, data: torch.Tensor
 ) -> tuple:
-    _check_univariate(model, data)
     prior = (model.variance, model.mu0, model.prior_variance)
     return ("normal_known_variance", *map(float, prior))
 
 
 def _offline_poisson(model: offline_likelihoods.Poisson, data: torch.Tensor) -> tuple:
-    _check_univariate(model, data)
     return ("poisson", float(model.alpha0), float(model.beta0))
 
 
@@ -128,11 +112,6 @@ def _offline_multivariate_t(
 ) -> tuple:
     rows = data.reshape(len(data), -1).to(torch.float64)
     dims = rows.shape[1]
-    if dims == 0:
-        raise ValueError(
-            f"data must hold at least one value per observation, got shape "
-            f"{list(data.shape)}"
-        )
     # The defaults depend on the number of dimensions, and the class
     # resolves them.
     dof0, mu0, psi0 = model._resolved_params(rows)
@@ -164,6 +143,18 @@ def _offline_multivariate_t(
     )
 
 
+def _offline_independent_features(
+    model: offline_likelihoods.IndependentFeaturesLikelihood, data: torch.Tensor
+) -> tuple:
+    return ("independent_features",)
+
+
+def _offline_full_covariance(
+    model: offline_likelihoods.FullCovarianceLikelihood, data: torch.Tensor
+) -> tuple:
+    return ("full_covariance",)
+
+
 # The largest difference between two mirrored entries of Psi0 that passes
 # for rounding, relative to the geometric mean of their two diagonal
 # entries. A product computed in float32 is symmetric to about 1e-7.
@@ -178,6 +169,8 @@ _OFFLINE_LIKELIHOODS = {
     offline_likelihoods.MultivariateT: _offline_multivariate_t,
     offline_likelihoods.NormalKnownVariance: _offline_normal_known_variance,
     offline_likelihoods.Poisson: _offline_poisson,
+    offline_likelihoods.IndependentFeaturesLikelihood: _offline_independent_features,
+    offline_likelihoods.FullCovarianceLikelihood: _offline_full_covariance,
 }
 
 
@@ -236,7 +229,8 @@ def parse_offline_model(
     Raises ``ValueError`` for a likelihood or a device that the extension
     does not support. ``device`` is the one the caller asked for, before the
     fallback of MPS to the CPU. The returned function raises ``ValueError``
-    for data or prior parameters of a shape the likelihood does not take.
+    for data without a value per observation and for prior parameters of a
+    shape the likelihood does not take.
     The extension checks the values of the numbers.
     """
     if device.type != "cpu":
@@ -250,7 +244,24 @@ def parse_offline_model(
             f'backend="rust" supports {supported}, got '
             f"{kind.__module__}.{kind.__qualname__}"
         )
-    return functools.partial(_OFFLINE_LIKELIHOODS[kind], likelihood_model)
+    return functools.partial(
+        _read_offline_model, _OFFLINE_LIKELIHOODS[kind], likelihood_model
+    )
+
+
+def _read_offline_model(
+    read: Callable[[offline_likelihoods.BaseLikelihood, torch.Tensor], tuple],
+    likelihood_model: offline_likelihoods.BaseLikelihood,
+    data: torch.Tensor,
+) -> tuple:
+    # Torch sums over the dimensions, and gives such data a log likelihood
+    # of 0.
+    if data.dim() == 2 and data.shape[1] == 0:
+        raise ValueError(
+            f"data must hold at least one value per observation, got shape "
+            f"{list(data.shape)}"
+        )
+    return read(likelihood_model, data)
 
 
 def _read_hazard(hazard_function: Callable) -> Union[float, Callable]:

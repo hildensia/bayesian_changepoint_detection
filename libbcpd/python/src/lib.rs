@@ -22,7 +22,8 @@ use std::borrow::Cow;
 
 use bcpd::{
     ConstantHazard, Error, Hazard, LengthPrior, Likelihood, MultivariateT, NormalKnownVariance,
-    Poisson, ProductSettings, Rejection, SegmentLikelihood, SegmentMultivariateT,
+    PerDimension, Poisson, ProductSettings, Rejection, SegmentFullCovariance,
+    SegmentIndependentFeatures, SegmentLikelihood, SegmentMultivariateT,
     SegmentNormalKnownVariance, SegmentPoisson, SegmentStudentT, StudentT,
 };
 use numpy::{
@@ -231,6 +232,17 @@ fn check_dims(data: &PyReadonlyArray2<'_, f64>, dims: usize) -> PyResult<()> {
     )))
 }
 
+/// Rejects a likelihood tuple that has parameters after its name.
+fn no_parameters(name: &str, parameters: &Bound<'_, PyTuple>) -> PyResult<()> {
+    if parameters.is_empty() {
+        return Ok(());
+    }
+    Err(PyValueError::new_err(format!(
+        "the likelihood {name:?} takes no parameters, got {}",
+        parameters.len()
+    )))
+}
+
 fn contiguous<'a>(data: &'a PyReadonlyArray1<'_, f64>) -> Cow<'a, [f64]> {
     match data.as_slice() {
         Ok(slice) => Cow::Borrowed(slice),
@@ -344,47 +356,65 @@ fn offline<T: Send>(
     }
 }
 
-/// The offline likelihoods of the extension, each on its series.
+/// The offline likelihoods of the extension, each on its series of shape
+/// `(n, dims)`.
 ///
-/// Python names one as a tuple. For a series of shape `(n, 1)` it is
-/// `("student_t", alpha, beta, kappa, mu)`,
-/// `("normal_known_variance", variance, mu, prior_variance)` or
-/// `("poisson", alpha, beta)`. For one of shape `(n, dims)` it is
-/// `("multivariate_t", dof, kappa, mu, psi)`, where `mu` holds `dims` floats
-/// and `psi` the `dims * dims` entries of the scale matrix by rows.
+/// Python names one as a tuple. `("student_t", alpha, beta, kappa, mu)`,
+/// `("normal_known_variance", variance, mu, prior_variance)` and
+/// `("poisson", alpha, beta)` take any `dims` and give every dimension the
+/// same prior. `("multivariate_t", dof, kappa, mu, psi)` has `mu` with `dims`
+/// floats and `psi` with the `dims * dims` entries of the scale matrix by
+/// rows. `("independent_features",)` and `("full_covariance",)` have no
+/// parameters.
 enum SegmentModel {
-    StudentT(SegmentStudentT),
-    NormalKnownVariance(SegmentNormalKnownVariance),
-    Poisson(SegmentPoisson),
+    StudentT(PerDimension<SegmentStudentT>),
+    NormalKnownVariance(PerDimension<SegmentNormalKnownVariance>),
+    Poisson(PerDimension<SegmentPoisson>),
     MultivariateT(SegmentMultivariateT),
+    IndependentFeatures(SegmentIndependentFeatures),
+    FullCovariance(SegmentFullCovariance),
 }
 
 impl SegmentModel {
     fn parse(likelihood: &Bound<'_, PyTuple>, data: &PyReadonlyArray2<'_, f64>) -> PyResult<Self> {
         let name: String = likelihood.get_item(0)?.extract()?;
         let parameters = likelihood.get_slice(1, likelihood.len());
+        let dims = data.shape()[1];
         match name.as_str() {
             "student_t" => {
                 let (alpha, beta, kappa, mu) = parameters.extract()?;
-                check_dims(data, 1)?;
-                SegmentStudentT::new(&rows(data), alpha, beta, kappa, mu).map(Self::StudentT)
+                PerDimension::new(&rows(data), dims, |column| {
+                    SegmentStudentT::new(column, alpha, beta, kappa, mu)
+                })
+                .map(Self::StudentT)
             }
             "normal_known_variance" => {
                 let (variance, mu, prior_variance) = parameters.extract()?;
-                check_dims(data, 1)?;
-                SegmentNormalKnownVariance::new(&rows(data), variance, mu, prior_variance)
-                    .map(Self::NormalKnownVariance)
+                PerDimension::new(&rows(data), dims, |column| {
+                    SegmentNormalKnownVariance::new(column, variance, mu, prior_variance)
+                })
+                .map(Self::NormalKnownVariance)
             }
             "poisson" => {
                 let (alpha, beta) = parameters.extract()?;
-                check_dims(data, 1)?;
-                SegmentPoisson::new(&rows(data), alpha, beta).map(Self::Poisson)
+                PerDimension::new(&rows(data), dims, |column| {
+                    SegmentPoisson::new(column, alpha, beta)
+                })
+                .map(Self::Poisson)
             }
             "multivariate_t" => {
                 let (dof, kappa, mu, psi): (f64, f64, Vec<f64>, Vec<f64>) = parameters.extract()?;
                 check_dims(data, mu.len())?;
                 SegmentMultivariateT::new(&rows(data), dof, kappa, &mu, &psi)
                     .map(Self::MultivariateT)
+            }
+            "independent_features" => {
+                no_parameters(&name, &parameters)?;
+                SegmentIndependentFeatures::new(&rows(data), dims).map(Self::IndependentFeatures)
+            }
+            "full_covariance" => {
+                no_parameters(&name, &parameters)?;
+                SegmentFullCovariance::new(&rows(data), dims).map(Self::FullCovariance)
             }
             _ => {
                 return Err(PyValueError::new_err(format!(
@@ -403,6 +433,8 @@ impl SegmentLikelihood for SegmentModel {
             Self::NormalKnownVariance(model) => model.observations(),
             Self::Poisson(model) => model.observations(),
             Self::MultivariateT(model) => model.observations(),
+            Self::IndependentFeatures(model) => model.observations(),
+            Self::FullCovariance(model) => model.observations(),
         }
     }
 
@@ -412,6 +444,8 @@ impl SegmentLikelihood for SegmentModel {
             Self::NormalKnownVariance(model) => model.log_marginals(start, out),
             Self::Poisson(model) => model.log_marginals(start, out),
             Self::MultivariateT(model) => model.log_marginals(start, out),
+            Self::IndependentFeatures(model) => model.log_marginals(start, out),
+            Self::FullCovariance(model) => model.log_marginals(start, out),
         }
     }
 }

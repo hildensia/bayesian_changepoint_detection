@@ -111,6 +111,7 @@ Result files are in [`results/`](results/).
 | [`2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md`](results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md) | The same for the offline `MultivariateT` on 5 dimensions |
 | [`2026-12-30-intel-i5-5257u-rust-backend-scalar.md`](results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md) | The same for the online `NormalKnownVariance` and `Poisson` |
 | [`2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md`](results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md) | The same for the offline `NormalKnownVariance` and `Poisson` |
+| [`2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md`](results/2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md) | The same for the offline `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`, and for `StudentT`, `NormalKnownVariance` and `Poisson`, all on 5 dimensions |
 | [`2026-12-31-intel-i5-5257u-rust-backend-hazard.md`](results/2026-12-31-intel-i5-5257u-rust-backend-hazard.md) | The same for the online `StudentT` with `negative_binomial_hazard` |
 | [`2026-11-05-titan-xp-cuda.md`](results/2026-11-05-titan-xp-cuda.md) | The CUDA table in [`docs/devices.md`](../docs/devices.md) |
 
