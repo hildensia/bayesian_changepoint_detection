@@ -107,8 +107,7 @@ impl<T: Real> MultivariateT<T> {
     ///   factor, or if the factor has no positive, finite diagonal after
     ///   rounding to `T`.
     ///
-    /// The Python class checks none of these. Torch raises at the first
-    /// observation, or adds a jitter to the matrix and runs.
+    /// The Python class checks none of these.
     pub fn new(dof: f64, kappa: f64, mu: &[f64], scale_inv: &[f64]) -> Result<Self, Error> {
         let dims = mu.len();
         if dims == 0 {

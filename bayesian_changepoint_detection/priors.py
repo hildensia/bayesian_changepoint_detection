@@ -25,7 +25,7 @@ def const_prior(
     function on its own; it is the conventional choice of the original
     library, used as ``partial(const_prior, p=1 / (n + 1))`` for a series of
     ``n`` observations. ``offline_changepoint_detection`` needs the prior mass
-    on lengths ``1 .. n - 1`` not to exceed 1, i.e. ``p * (n - 1) < 1``, and
+    on lengths ``1 .. n - 1`` not to exceed 1, i.e. ``p * (n - 1) <= 1``, and
     raises otherwise.
 
     Parameters

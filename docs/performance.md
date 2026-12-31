@@ -70,7 +70,7 @@ the code after 1.3.1, with the two backends alternating in new processes:
 | Offline marginals, 4,000 points | 1.78 s | 0.553 s | 3.2 |
 
 The four online and streaming rows predate the move of the Torch recursion to
-log space, which made Torch 6 to 27% slower (see the [changelog](changelog.md)).
+log space, which made Torch 15 to 27% slower (see the [changelog](changelog.md)).
 They understate the speedup and await a new run. The same holds for the Torch
 latency below.
 

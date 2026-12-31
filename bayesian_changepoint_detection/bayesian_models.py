@@ -381,7 +381,7 @@ def offline_changepoint_detection(
         Use ``const_prior``, ``geometric_prior`` or ``negative_binomial_prior``
         with ``functools.partial``. The mass on lengths ``1 .. T - 1`` must not
         exceed 1 (always true for a proper distribution; for ``const_prior``
-        this means ``p * (T - 1) < 1``).
+        this means ``p * (T - 1) <= 1``).
     likelihood_model : OfflineLikelihood
         Likelihood model for computing segment probabilities.
     truncate : float, optional
