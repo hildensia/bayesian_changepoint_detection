@@ -12,18 +12,7 @@ import matplotlib.pyplot as plt
 import torch
 
 # Import the refactored modules
-from bayesian_changepoint_detection import (
-    changepoint_probabilities,
-    get_device,
-    get_map_changepoints,
-    online_changepoint_detection,
-)
-from bayesian_changepoint_detection.generate_data import (
-    generate_correlation_change_example,
-    generate_multivariate_normal_time_series,
-)
-from bayesian_changepoint_detection.hazard_functions import constant_hazard
-from bayesian_changepoint_detection.online_likelihoods import MultivariateT
+import bayesian_changepoint_detection as bcpd
 
 
 def correlation_change_example():
@@ -32,14 +21,14 @@ def correlation_change_example():
     print("Correlation Change Detection Example")
     print("=" * 50)
 
-    device = get_device()
+    device = bcpd.get_device()
     print(
-        f"Using device: {device} (the default; device='auto' would pick {get_device('auto')})"
+        f"Using device: {device} (the default; device='auto' would pick {bcpd.get_device('auto')})"
     )
 
     # Generate Xiang & Murphy's motivating example
     print("Generating correlation change example...")
-    partition, data = generate_correlation_change_example(
+    partition, data = bcpd.generate_data.generate_correlation_change_example(
         min_length=100, max_length=150, seed=42, device=device
     )
 
@@ -49,22 +38,24 @@ def correlation_change_example():
     print()
 
     # Set up multivariate online detection
-    hazard_func = partial(constant_hazard, 200)  # Expected run length = 200
-    likelihood = MultivariateT(dims=2, device=device)
+    hazard_func = partial(bcpd.constant_hazard, 200)  # Expected run length = 200
+    likelihood = bcpd.online_likelihoods.MultivariateT(dims=2, device=device)
 
     print("Running multivariate changepoint detection...")
-    R, map_run_lengths = online_changepoint_detection(
+    R, map_run_lengths = bcpd.online_changepoint_detection(
         data, hazard_func, likelihood, device=device
     )
 
     # Segment starts implied by the MAP run-length path
-    detected = get_map_changepoints(R, min_separation=10)
+    detected = bcpd.get_map_changepoints(R, min_separation=10)
     print(f"Detected changepoints (MAP run-length path): {detected.tolist()}")
 
     # Calibrated probability per position, judged `lag` observations later
     lag = 10
     changepoint_probs = torch.zeros(data.shape[0] + 1, device=R.device)
-    changepoint_probs[: data.shape[0] + 1 - lag] = changepoint_probabilities(R, lag=lag)
+    changepoint_probs[: data.shape[0] + 1 - lag] = bcpd.changepoint_probabilities(
+        R, lag=lag
+    )
     peaks = (torch.where(changepoint_probs[1:] > 0.5)[0] + 1).tolist()
     print(f"Positions with P(change) > 0.5 at lag {lag}: {peaks}")
 
@@ -133,11 +124,11 @@ def general_multivariate_example():
     print("General Multivariate Detection Example")
     print("=" * 50)
 
-    device = get_device()
+    device = bcpd.get_device()
 
     # Generate multivariate data with mean and covariance changes
     print("Generating multivariate time series...")
-    partition, data = generate_multivariate_normal_time_series(
+    partition, data = bcpd.generate_data.generate_multivariate_normal_time_series(
         num_segments=3, dims=4, min_length=80, max_length=120, seed=123, device=device
     )
 
@@ -147,22 +138,24 @@ def general_multivariate_example():
     print()
 
     # Set up multivariate online detection
-    hazard_func = partial(constant_hazard, 150)
-    likelihood = MultivariateT(dims=4, device=device)
+    hazard_func = partial(bcpd.constant_hazard, 150)
+    likelihood = bcpd.online_likelihoods.MultivariateT(dims=4, device=device)
 
     print("Running multivariate changepoint detection...")
-    R, map_run_lengths = online_changepoint_detection(
+    R, map_run_lengths = bcpd.online_changepoint_detection(
         data, hazard_func, likelihood, device=device
     )
 
     # Segment starts implied by the MAP run-length path
-    detected = get_map_changepoints(R, min_separation=10)
+    detected = bcpd.get_map_changepoints(R, min_separation=10)
     print(f"Detected changepoints (MAP run-length path): {detected.tolist()}")
 
     # Calibrated probability per position, judged `lag` observations later
     lag = 10
     changepoint_probs = torch.zeros(data.shape[0] + 1, device=R.device)
-    changepoint_probs[: data.shape[0] + 1 - lag] = changepoint_probabilities(R, lag=lag)
+    changepoint_probs[: data.shape[0] + 1 - lag] = bcpd.changepoint_probabilities(
+        R, lag=lag
+    )
     peaks = (torch.where(changepoint_probs[1:] > 0.5)[0] + 1).tolist()
     print(f"Positions with P(change) > 0.5 at lag {lag}: {peaks}")
 

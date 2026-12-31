@@ -13,18 +13,7 @@ from functools import partial
 import matplotlib.pyplot as plt
 import torch
 
-from bayesian_changepoint_detection import (
-    StudentT,
-    changepoint_probabilities,
-    const_prior,
-    constant_hazard,
-    get_map_changepoints,
-    offline_changepoint_detection,
-    online_changepoint_detection,
-)
-from bayesian_changepoint_detection.offline_likelihoods import (
-    StudentT as OfflineStudentT,
-)
+import bayesian_changepoint_detection as bcpd
 
 
 def create_synthetic_data():
@@ -47,22 +36,26 @@ def run_online_detection(data):
     print("Running online changepoint detection...")
 
     # Set up hazard function (prior over changepoint locations)
-    hazard_func = partial(constant_hazard, 250)  # Expected run length of 250
+    hazard_func = partial(bcpd.constant_hazard, 250)  # Expected run length of 250
 
     # Set up likelihood model
-    likelihood = StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
+    likelihood = bcpd.online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
 
     # Run detection. R[r, t] is P(run length = r | first t observations);
     # map_run_lengths is its argmax per column and resets after a change.
-    R, map_run_lengths = online_changepoint_detection(data, hazard_func, likelihood)
+    R, map_run_lengths = bcpd.online_changepoint_detection(
+        data, hazard_func, likelihood
+    )
 
     # Probability that a new segment started at t, judged 10 points later.
     lag = 10
     changepoint_probs = torch.zeros(len(data) + 1, device=R.device)
-    changepoint_probs[: len(data) + 1 - lag] = changepoint_probabilities(R, lag=lag)
+    changepoint_probs[: len(data) + 1 - lag] = bcpd.changepoint_probabilities(
+        R, lag=lag
+    )
 
     print("✓ Online detection completed")
-    print(f"  Segment starts on the MAP path: {get_map_changepoints(R).tolist()}")
+    print(f"  Segment starts on the MAP path: {bcpd.get_map_changepoints(R).tolist()}")
     print(
         f"  Max lag-{lag} changepoint probability (t > 0): "
         f"{changepoint_probs[1:].max().item():.4f}"
@@ -76,13 +69,13 @@ def run_offline_detection(data):
     print("Running offline changepoint detection...")
 
     # Set up prior function
-    prior_func = partial(const_prior, p=1 / (len(data) + 1))
+    prior_func = partial(bcpd.const_prior, p=1 / (len(data) + 1))
 
     # Set up likelihood model
-    likelihood = OfflineStudentT()
+    likelihood = bcpd.offline_likelihoods.StudentT()
 
     # Run detection
-    Q, P, changepoint_log_probs = offline_changepoint_detection(
+    Q, P, changepoint_log_probs = bcpd.offline_changepoint_detection(
         data, prior_func, likelihood
     )
 

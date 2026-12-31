@@ -70,7 +70,7 @@ def segment_statistics(
         ``get_map_changepoints``. Index 0 may be included or not. The
         offline detector reports the *last* index of the old segment
         instead, so add 1 to its positions:
-        ``segment_statistics(data, torch.where(probs > 0.5)[0] + 1)``.
+        ``bcpd.segment_statistics(data, torch.where(probs > 0.5)[0] + 1)``.
 
     Returns
     -------
@@ -86,7 +86,8 @@ def segment_statistics(
 
     Examples
     --------
-    >>> stats = segment_statistics(data, get_map_changepoints(R))
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> stats = bcpd.segment_statistics(data, bcpd.get_map_changepoints(R))
     >>> stats.mean_changes  # tensor([ 3.1, -2.9]): up at the first change, down at the second
     """
     # A handful of means: computed on the CPU in float64 (MPS has no float64).

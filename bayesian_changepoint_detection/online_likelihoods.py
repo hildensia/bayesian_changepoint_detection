@@ -138,7 +138,10 @@ class StudentT(BaseLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.online_likelihoods.StudentT(
+    ...     alpha=0.1, beta=0.01, kappa=1, mu=0
+    ... )
     >>> data = torch.tensor(1.5)
     >>> log_probs = likelihood.pdf(data)
     >>> likelihood.update_theta(data)
@@ -322,7 +325,8 @@ class MultivariateT(BaseLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = MultivariateT(dims=3)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.online_likelihoods.MultivariateT(dims=3)
     >>> data = torch.randn(3)
     >>> log_probs = likelihood.pdf(data)
     >>> likelihood.update_theta(data)
@@ -566,7 +570,8 @@ class Poisson(BaseLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = Poisson(alpha=1.0, beta=0.1)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.online_likelihoods.Poisson(alpha=1.0, beta=0.1)
     >>> log_probs = likelihood.pdf(torch.tensor(3.0))
     >>> likelihood.update_theta(torch.tensor(3.0))
     """
@@ -665,7 +670,10 @@ class NormalKnownVariance(BaseLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = NormalKnownVariance(variance=0.25, prior_variance=100.0)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.online_likelihoods.NormalKnownVariance(
+    ...     variance=0.25, prior_variance=100.0
+    ... )
     >>> log_probs = likelihood.pdf(torch.tensor(0.3))
     >>> likelihood.update_theta(torch.tensor(0.3))
     """

@@ -51,13 +51,14 @@ def constant_hazard(
     Examples
     --------
     >>> import torch
+    >>> import bayesian_changepoint_detection as bcpd
     >>> # Create hazard for run lengths 0 to 9
-    >>> hazard = constant_hazard(10.0, 10)
+    >>> hazard = bcpd.constant_hazard(10.0, 10)
     >>> print(hazard)  # All values will be 0.1
 
     >>> # Use with existing run length tensor
     >>> r = torch.arange(5)
-    >>> hazard = constant_hazard(20.0, r)
+    >>> hazard = bcpd.constant_hazard(20.0, r)
     >>> print(hazard)  # All values will be 0.05
 
     Notes
@@ -164,8 +165,10 @@ def negative_binomial_hazard(
     Examples
     --------
     >>> from functools import partial
-    >>> hazard = partial(negative_binomial_hazard, 3, 0.02)  # mean length 150
-    >>> R, _ = online_changepoint_detection(data, hazard, StudentT())
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> hazard = partial(bcpd.negative_binomial_hazard, 3, 0.02)  # mean length 150
+    >>> likelihood = bcpd.online_likelihoods.StudentT()
+    >>> R, _ = bcpd.online_changepoint_detection(data, hazard, likelihood)
     """
     if isinstance(k, bool) or not isinstance(k, int) or k < 1:
         raise ValueError(f"k must be an integer >= 1, got {k!r}")
