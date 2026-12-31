@@ -13,17 +13,13 @@ neither is published on crates.io.
   models of Xuan and Murphy (2007) whose prior scale comes from the segment.
 - `bcpd-python` wraps `bcpd` for Python, with PyO3 and rust-numpy. Maturin
   builds it into `bayesian_changepoint_detection._native`, the extension
-  module that the Python package runs when a caller passes `backend="rust"`.
+  module behind `backend="rust"`.
 
-`bcpd` has no Python, PyO3 or NumPy dependency, so another Rust project
-can depend on it directly. Its one dependency is `libm`, for the log-gamma
-function that `std` does not have.
+Another Rust project can depend on `bcpd` directly. Its one dependency is
+`libm`, for the log-gamma function that `std` does not have.
 
 ## Build the Python extension
 
-The extension is part of the distribution `bayesian-changepoint`. The root
-`pyproject.toml` names Maturin as the build backend, this crate as
-`manifest-path` and `bayesian_changepoint_detection._native` as `module-name`.
 Install a [Rust toolchain](https://rustup.rs), 1.85 or later. Then run this
 command from the repository root:
 
@@ -37,9 +33,6 @@ pip install -e .
 default. `bayesian_changepoint_detection._native.BUILD_PROFILE` says which
 build you have.
 
-The workspace version in `Cargo.toml` is also the version of the Python
-distribution.
-
 The module uses the stable ABI of CPython (`abi3`), so one build loads on
 CPython 3.9 and later. A free-threaded CPython cannot load it. [What CI checks](#what-ci-checks)
 lists the platforms where the build is tested.
@@ -50,9 +43,8 @@ Build again and run the Python suite after a change to either crate:
 pip install -e . && pytest
 ```
 
-The section "Rust backend" of [`docs/usage.md`](../docs/usage.md) describes
-the Python side: how to select the backend, which models it supports, and how
-its results differ from those of Torch.
+[`docs/usage.md`](../docs/usage.md#rust-backend-experimental) describes the
+Python side.
 
 ## The extension module
 
@@ -101,10 +93,7 @@ long call. Do not write to the input array from another thread during a call.
   `libbcpd` and the crate is `bcpd`, because Cargo prefixes the library
   artifact of a crate with `lib`: a crate named `libbcpd` would build
   `liblibbcpd.rlib`.
-- The extension module is `_native`, inside the Python package. The
-  underscore marks it as private. Up to 1.3.1 the checkout built it as a
-  second distribution, `bayesian-changepoint-rust`, with the module
-  `bayesian_changepoint_rust`.
+- The underscore of the extension module `_native` marks it as private.
 - A short name such as `bcp` could be confused with the R package `bcp`,
   which implements another algorithm.
 
@@ -236,14 +225,12 @@ ways:
 - The state of a run length is the Cholesky factor of the inverse scale
   matrix, and each observation updates it with plane rotations (Gill, Golub,
   Murray and Saunders 1974). Torch keeps the matrix and factors it at every
-  step, adds a multiple of the identity when the factorization fails, and
+  step. When the factorization fails, it adds a multiple of the identity, and
   raises `LinAlgError` when that fails too. The crate never needs either.
 - `MultivariateT::new` rejects `dof` at or below `dims - 1`, a `kappa` that is
   not positive and finite, a `mu` that is not finite and a `scale_inv` that is
-  not positive definite. The Python class accepts them. Torch raises
-  `ValueError` at the first observation for `dof` and `kappa`. For the
-  matrix it adds a multiple of the identity and runs, or raises `LinAlgError`
-  when that does not make it positive definite.
+  not positive definite. The Python class accepts them, and Torch raises
+  `ValueError` at the first observation for `dof` and `kappa`.
 - A run length whose statistics overflow the state type gets probability 0,
   and the rest of the posterior is kept.
 - Up to 16 dimensions an `update` with `max_run_length` allocates nothing.
@@ -254,15 +241,10 @@ ways:
   `MemoryError`. Torch allocates as the stream grows.
 
 Both run the recursion on logarithms, so a predictive density below the
-float32 range keeps its run length (`torch_underflow.txt`). Up to 1.3.1 the
-Torch detectors multiplied probabilities and returned zeros there. Both also
+float32 range keeps its run length (`torch_underflow.txt`). Both also
 reject an `update` that cannot produce a finite posterior and leave the
-detector unchanged: the crate returns `Error::DegeneratePosterior`, Torch
-raises `ValueError`. One cause is an observation whose squared distance to
-the mean, divided by `beta`, overflows the state type for every run length.
-With `f32` state and `beta = 0.1` that distance is about `1e19`, and a
-smaller `beta` lowers it. The other cause is `lam = inf` with a
-`max_run_length` that the stream passes.
+detector unchanged: the crate returns `Error::DegeneratePosterior`, whose
+documentation has the two causes, and Torch raises `ValueError`.
 
 The offline functions differ in these ways:
 
@@ -335,11 +317,10 @@ classes in these ways:
 - That difference can come out indefinite to rounding, for example with a
   regime at `1e8` next to one at 0. The Python class then sets the negative
   eigenvalues of the scatter to 0, and falls back to `slogdet` if the
-  factorization still fails. The sum of the crate has no negative term, so its
-  factor keeps a positive diagonal and it needs no fallback. On the three
-  such series of `tests/test_offline_large_offsets.py` the crate stays within
-  4.4e-11 of the exact value, relative, and the Python class is off by 30 to
-  51 nats. On the three of the fixtures the crate stays within 9.1e-11.
+  factorization still fails. The sum of the crate has no negative term, so it
+  needs no fallback. On the three such series of
+  `tests/test_offline_large_offsets.py` the crate stays within 4.4e-11 of the
+  exact value, relative, and the Python class is off by 30 to 51 nats.
 - `SegmentMultivariateT::new` rejects `dof` at or below `dims - 1`, a `kappa`
   that is not positive and finite, a `mu` that is not finite and a scale
   matrix whose lower triangle has no Cholesky factor. The Python package
@@ -492,26 +473,26 @@ That `-k` expression selects the modules `tests/test_rust_*.py`, the `rust`
 case of every test that takes the `backend` fixture, and the code blocks of the
 documentation. The Torch-only tests run on Linux x86-64 only.
 
-Windows runs less than the other platforms:
-
-- The job leaves out `tests/test_benchmark_performance.py`, because the
-  benchmark scripts import `resource`, a module that Windows does not have.
-- The two tests `test_a_signal_interrupts_a_native_call` skip themselves,
-  because they need POSIX timers. No test checks that Ctrl-C interrupts a
-  native call on Windows.
+Windows runs less than the other platforms. The job leaves out
+`tests/test_benchmark_performance.py`, because Windows has no `resource`
+module. No test checks there that Ctrl-C interrupts a native call, because the
+two that do need POSIX timers.
 
 `wheels` uploads one wheel per platform as the workflow artifact
-`wheel-<platform>`. No job publishes a wheel. The Linux wheels are built
-in the `manylinux2014` container, so they need glibc 2.17 or later.
+`wheel-<platform>`. No job of CI publishes a wheel. The `CD` workflow
+(`.github/workflows/cd.yml`) calls CI when a GitHub release is created, and
+uploads these wheels and the sdist of `build` to PyPI. "Releasing" in
+`CONTRIBUTING.md` has the steps. The Linux wheels are built in the
+`manylinux2014` container, so they need glibc 2.17 or later.
 
-CI does not check macOS on Intel, Windows on ARM64, or Linux with musl.
+CI does not check macOS on Intel, Windows on ARM64, or Linux with musl, and a
+release has no wheel for them. `pip` builds the sdist there, where Torch has
+a wheel for the platform.
 
 ## Regenerate the fixtures
 
-`cargo test` reads reference results from `core/tests/fixtures/`. A
-Python script writes them from scipy, from the NumPy references of the
-Python suite and from the Torch detectors. Run it from the repository root
-after a change to a reference:
+`cargo test` reads reference results from `core/tests/fixtures/`. Write them
+again from the repository root after a change to a reference:
 
 ```bash
 PYTHONPATH=. python libbcpd/tools/make_fixtures.py

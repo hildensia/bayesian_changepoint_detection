@@ -1,5 +1,11 @@
 # Publishes the distribution to PyPI when a GitHub release is created, and to
-# TestPyPI on demand.
+# TestPyPI on demand. A manual run with the target `none` builds and checks
+# the files and uploads nothing.
+#
+# The files are the sdist and one abi3 wheel per platform. The `build` job
+# calls ci.yml, so the release runs every CI job on the tagged commit and
+# publishes the files that the `build` and `wheels` jobs of CI built and
+# tested. A CI job that fails stops the release before any upload.
 #
 # Uploads use PyPI's Trusted Publishing (OpenID Connect): the job proves it is
 # this workflow in this repository and receives a short-lived token, so no API
@@ -23,61 +29,88 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Where to upload the built distribution"
+        description: "Where to upload the built files"
         required: true
-        default: testpypi
+        default: none
         type: choice
-        options: [testpypi, none]
+        options: [none, testpypi]
+      version:
+        description: "Version that the files must have, such as 1.4.0. Empty skips the check."
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
 jobs:
   build:
-    name: Build sdist and wheel
+    name: build
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read # the jobs of ci.yml check out the repository
+
+  collect:
+    # Gathers the artifacts of ci.yml into the one artifact that the upload
+    # jobs read, and refuses a set of files that is not a complete release.
+    name: Collect and check the files
+    needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-      - name: Stop until this workflow builds the compiled wheels
-        # Since the move to Maturin, `python -m build` gives the sdist and
-        # one Linux wheel tagged for the glibc of this runner. A release
-        # needs the sdist and one wheel per platform, as the `wheels` job
-        # of ci.yml builds them. Remove this step with that change.
-        run: |
-          echo "::error::cd.yml does not build the wheels of each platform yet. Nothing was uploaded."
-          exit 1
-
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
+      - uses: actions/download-artifact@v8
         with:
-          python-version: "3.12"
+          name: sdist
+          path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheel-*
+          path: dist/
+          merge-multiple: true
 
-      - name: Build distributions
+      - name: Check the set of files and the version
+        # One sdist and one wheel per platform of the `wheels` job of ci.yml,
+        # all of the version in the name of the sdist. A release compares
+        # that version with the tag, without the leading `v`. A manual run
+        # compares it with the `version` input.
+        env:
+          EXPECTED: ${{ github.event_name == 'release' && github.ref_name || inputs.version }}
         run: |
-          python -m pip install --upgrade pip build twine
-          python -m build
-          twine check --strict dist/*
-
-      - name: Check the version against the tag
-        if: github.event_name == 'release'
-        run: |
-          # dist/bayesian_changepoint-<version>-py3-none-any.whl
-          wheel_version="$(ls dist/*.whl | sed -E 's/.*-([0-9][^-]*)-py3.*/\1/')"
-          tag_version="${GITHUB_REF_NAME#v}"
-          echo "wheel: $wheel_version, tag: $tag_version"
-          if [ "$wheel_version" != "$tag_version" ]; then
-            echo "::error::version in pyproject.toml ($wheel_version) does not match the tag ($tag_version)"
+          ls -l dist/
+          sdist="$(ls dist/*.tar.gz)"
+          version="$(basename "$sdist" .tar.gz)"
+          version="${version#bayesian_changepoint-}"
+          echo "version of the sdist: $version"
+          # Maturin gives a Linux wheel two tags, such as
+          # manylinux2014_x86_64.manylinux_2_17_x86_64.
+          for platform in manylinux2014_x86_64 manylinux2014_aarch64 macosx_11_0_arm64 win_amd64; do
+            if ! ls "dist/bayesian_changepoint-$version-cp39-abi3-"*"$platform"*.whl; then
+              echo "::error::no wheel of version $version for $platform"
+              exit 1
+            fi
+          done
+          count="$(ls dist | wc -l)"
+          if [ "$count" -ne 5 ]; then
+            echo "::error::expected the sdist and 4 wheels, found $count files"
             exit 1
           fi
+          expected="${EXPECTED#v}"
+          if [ -n "$expected" ] && [ "$version" != "$expected" ]; then
+            echo "::error::the files have version $version, expected $expected"
+            exit 1
+          fi
+
+      - name: Check the metadata
+        run: pipx run twine check --strict dist/*
 
       - uses: actions/upload-artifact@v7
         with:
           name: distributions
           path: dist/
+          if-no-files-found: error
 
   testpypi:
     name: Publish to TestPyPI
-    needs: build
+    needs: collect
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -98,7 +131,7 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    needs: build
+    needs: collect
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -118,8 +151,9 @@ jobs:
   attach:
     # Runs after the upload, so a failure here means the release IS already on
     # PyPI (uploads cannot be undone) and only the release assets are missing.
-    # Re-running this job alone is safe.
-    name: Attach the distribution to the release
+    # Re-running this job alone is safe: --clobber replaces an asset that an
+    # earlier attempt uploaded.
+    name: Attach the files to the release
     needs: pypi
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
@@ -132,7 +166,7 @@ jobs:
           name: distributions
           path: dist/
 
-      - name: Upload the sdist and wheel as release assets
+      - name: Upload the sdist and the wheels as release assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"

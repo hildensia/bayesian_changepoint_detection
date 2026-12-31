@@ -4,10 +4,8 @@
 series. [`profile_detectors.py`](#profiling) shows what limits a detector, and
 [`tcpd.py`](#detection-quality-on-real-data-tcpd) scores detections on real
 series. `rust_backend.py` compares `backend="rust"` with `backend="torch"`, and
-its docstring has the protocol.
-
-Every published number was measured. Each result file records its hardware,
-software versions, and commits.
+its docstring has the protocol. Each result file records its hardware, software
+versions, and commits.
 
 ## Running
 
@@ -18,7 +16,7 @@ extra.
 python benchmarks/performance.py                     # full suite: current checkout, v1.1.0, v1.0.0, v0.4
 python benchmarks/performance.py --versions current  # this checkout only
 python benchmarks/performance.py --versions current,origin/master  # a branch against master (any git ref)
-python benchmarks/performance.py --suite quick       # a minute; what CI runs (current only)
+python benchmarks/performance.py --suite quick       # what CI runs, in about 30 s with --repeats 1 (current only)
 python benchmarks/performance.py --output benchmarks/results/<date>-<machine>-<device>.json
 python benchmarks/performance.py --report benchmarks/results/<file>.json  # tables of a saved run
 python benchmarks/performance.py --rerun benchmarks/results/<file>.json   # repeat its noisy cases
@@ -48,48 +46,39 @@ details.
 - **Data.** `workloads.make_data` returns four equal segments with means 0, 2,
   -1, and 1.5 and unit Gaussian noise, in float64, from a fixed seed. The
   streaming series has 250-point segments whose means cycle through those four.
-  Version 1.0.0 gets float32 input, because its multivariate online likelihood
-  fails on float64.
 - **Timing.** The report gives the median of up to `--repeats` timed calls, and
   the JSON adds the range and the number of calls. The worker makes one warm-up
   call on a 40-point series first, and another untimed one before each timed
-  call. It stops once the timed calls exceed the budget. The driver skips a
-  size whose time for one call, extrapolated quadratically from the previous
-  size, exceeds the budget. The worker synchronizes an accelerator before it
-  reads the clock. Moving the data to the device is timed, and preparing them
-  is not.
-- **Load and reruns.** Each case records the load average. On Linux, each timed
-  run also records `other_cpu`, the average number of cores that other
-  processes kept busy. `--rerun FILE` repeats the noisy cases. The new runs
-  replace the old ones even when they are slower, and the old runs stay in the
-  file under `superseded`. A rerun stops unless the checkout is clean and the
-  commit, the machine, the library versions, and the thread count match the
-  file. It does not wait for an idle machine.
+  call. It stops once the timed calls exceed the budget, and the driver skips a
+  size that it expects to exceed the budget with one call. Moving the data to
+  the device is timed, and preparing them is not.
+- **Load and reruns.** On Linux, each timed run records `other_cpu`, the average
+  number of cores that other processes kept busy. `--rerun FILE` repeats the
+  noisy cases. The new runs replace the old ones even when they are slower, and
+  the old runs stay in the file under `superseded`. A rerun stops unless the
+  checkout is clean and the commit, the machine, the library versions, and the
+  thread count match the file. It does not wait for an idle machine.
 - **Import time.** A new process times `import bayesian_changepoint_detection`,
   and `import torch` within it, usually from the file cache.
 - **Streaming latency.** One latency covers `update`, the read of
-  `map_run_length`, and the loop. Each run gives its p50, p95, p99, maximum,
-  and observations per second. The first 1,000 observations are cheaper,
+  `map_run_length`, and the loop. The first 1,000 observations are cheaper,
   because `max_run_length` is not reached yet.
 - **Memory.** The JSON has the increase of the peak resident set size
   (`ru_maxrss`) over its value after the first warm-up. It includes allocator
   slack, so it is a coarse guide.
 - **Detection quality.** Every timed call is scored against the true segment
   starts with the F1 of van den Burg and Williams (2020), at a margin of 5
-  observations. Offline detections are the peaks of runs where the marginal
-  changepoint probability exceeds 0.5. Online detections are forward moves of
-  the start implied by the MAP run length, at least 5 observations apart. This
-  score is a sanity check. The quality benchmark is
+  observations. This score is a sanity check. The quality benchmark is
   [TCPD](#detection-quality-on-real-data-tcpd).
 
 Every version gets these parameters:
 
 | Workload | Likelihood | Hazard or prior |
 |---|---|---|
-| Offline | `StudentT`, or `MultivariateT(dims=5)`, with its defaults | `const_prior(p = 1 / (n + 1))`, and each version's default `truncate` (-40 up to 1.1.0, exact since) |
+| Offline | `bcpd.offline_likelihoods.StudentT()`, or `bcpd.offline_likelihoods.MultivariateT(dims=5)` | `partial(bcpd.const_prior, p=1 / (n + 1))`, and each version's default `truncate` (-40 up to 1.1.0, exact since) |
 | Marginals | The 1-D offline case, through `offline_changepoint_marginals` | The same |
-| Online | `StudentT(alpha=0.1, beta=0.1, kappa=1, mu=0)`, or `MultivariateT(dims=5)` | `constant_hazard(n / 4)` |
-| Streaming | The same `StudentT` | `constant_hazard(250)`, and `max_run_length=1000` |
+| Online | `bcpd.online_likelihoods.StudentT(alpha=0.1, beta=0.1, kappa=1, mu=0)`, or `bcpd.online_likelihoods.MultivariateT(dims=5)` | `partial(bcpd.constant_hazard, n / 4)` |
+| Streaming | The same `StudentT` | `partial(bcpd.constant_hazard, 250)`, and `max_run_length=1000` |
 
 `max_run_length` must exceed the segment length, because the bound conditions
 the posterior on segments no longer than it.
@@ -113,8 +102,8 @@ Result files are in [`results/`](results/).
 |---|---|
 | `2026-11-05-apple-m1-cpu.json` | The 1.2.2 column of the speed table in [`docs/performance.md`](../docs/performance.md) |
 | `2026-09-23-apple-m1-cpu.json` | The older versions in that table |
-| `2026-12-18-intel-i5-5257u-cpu.json` | The same suite on the 1.3.0 code, on an Intel i5-5257U. Its times are not comparable with that table. The code is `master` at 4151159 with the version bump uncommitted, hence `-dirty` |
-| `2026-12-20-intel-i5-5257u-cpu.json` | The 1.3.1 code against `v1.3.0` in one run on that Intel machine. `current` is the release branch with the version bump committed |
+| `2026-12-18-intel-i5-5257u-cpu.json` | The same suite on the 1.3.0 code, on an Intel i5-5257U. The code is `master` at 4151159 with the version bump uncommitted, hence `-dirty` |
+| `2026-12-20-intel-i5-5257u-cpu.json` | The 1.3.1 code against `v1.3.0` in one run on that Intel machine |
 | `2026-12-29-intel-i5-5257u-cpu-1-thread.json`, `2026-12-29-intel-i5-5257u-cpu-default-threads.json` | A newer run of the 1.3.1 code on that machine, with 1 and 2 threads. It is the baseline for the Rust backend |
 | [`2026-12-29-intel-i5-5257u-profile.md`](results/2026-12-29-intel-i5-5257u-profile.md) | What limits each workload in that baseline |
 | [`2026-12-29-intel-i5-5257u-rust-backend.md`](results/2026-12-29-intel-i5-5257u-rust-backend.md), [`2026-12-29-intel-i5-5257u-rust-backend-offline.md`](results/2026-12-29-intel-i5-5257u-rust-backend-offline.md) | `backend="rust"` against `backend="torch"`, online and offline, with `rust_backend.py` |
@@ -167,9 +156,8 @@ the other workloads, look inside `OnlineChangepointDetector.update`,
 [arXiv:2003.06222](https://arxiv.org/abs/2003.06222)). Five annotators marked
 the changepoints of each real series independently. The scores are TCPDBench's
 F1 (margin 5) and covering metrics against all annotators, ported in
-`metrics.py`. The script follows TCPDBench's protocol: standardized series, the
-BOCPD defaults `lambda = 100` and `a = b = k = 1`, and the same oracle grid of
-500 settings. Its docstring has the full protocol.
+`metrics.py`. The script follows TCPDBench's protocol, which its docstring
+describes.
 
 ```bash
 python benchmarks/tcpd.py                 # default settings, about 15 s
@@ -190,7 +178,7 @@ score, from [`results/2026-09-23-tcpd.json`](results/2026-09-23-tcpd.json).
 | TCPDBench BOCPD (R package `ocp`), default | 0.696 | 0.636 |
 | this library, online, MAP segmentation (`viterbi_changepoints`), default | 0.694 | 0.637 |
 | this library, online, filtered MAP run length (`get_map_changepoints`), default | 0.571 | 0.566 |
-| this library, offline (`StudentT`, `const_prior(1/(n+1))`), default | **0.739** | **0.664** |
+| this library, offline (`StudentT`, `partial(bcpd.const_prior, p=1/(n+1))`), default | **0.739** | **0.664** |
 | the same, probability read by `offline_changepoint_marginals` ([`results/2026-12-18-tcpd.json`](results/2026-12-18-tcpd.json)) | **0.739** | **0.664** |
 | TCPDBench BOCPD, oracle (best of 500 settings per series) | 0.890 | 0.789 |
 | this library, online, MAP segmentation, oracle | 0.887 | 0.791 |
@@ -207,7 +195,6 @@ default rows mean for a user. Three points concern the benchmark itself:
   evaluation data itself. They are an upper bound, not an achievable score.
 - The offline detector is scored twice, from the changepoint table
   (`exp(Pcp).sum(0)`) and from `offline_changepoint_marginals`. On the 31
-  series, with `MultivariateT` for `run_log`, the probabilities differ by at
-  most 3.2e-12, and the changepoints, F1, and cover are the same. The pass took
-  4.6 s by the table and 2.2 s by the marginals, in one run on an Intel
-  i5-5257U. The table costs least on such short series, 15 to 816 points.
+  series, the probabilities differ by at most 3.2e-12, and the changepoints, F1,
+  and cover are the same. In one run on an Intel i5-5257U, the table took 4.6 s
+  and the marginals 2.2 s.

@@ -8,8 +8,8 @@
 //! other layout is copied once. A series has the shape `(n, dims)`, one
 //! observation per row, and a likelihood is a tuple of its name and its
 //! prior parameters (see [`Model`] and [`SegmentModel`]). The Python package
-//! validates the input, so the checks here only keep a direct caller from
-//! undefined results.
+//! validates the data, and the constructors of [`bcpd`] check the values of
+//! the prior.
 //!
 //! The native loops release the GIL. The online ones take it back every
 //! [`CHUNK`] observations and the offline ones every [`ROWS`] rows, so that

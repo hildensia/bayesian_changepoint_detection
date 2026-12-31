@@ -15,15 +15,18 @@ can move the float32 results in their last digits.
 Three kinds of reference, by file name:
 
 - `math_*`: independent mathematics. `scipy` densities on posteriors
-  computed in closed form from each segment, and an enumeration of every
-  segmentation with closed-form marginal likelihoods. They share no code
-  and no recursion with either implementation.
+  computed in closed form from each segment, exact rational arithmetic, and
+  an enumeration of every segmentation with closed-form marginal
+  likelihoods. They share no code and no recursion with either
+  implementation.
 - `numpy_*`: `tests/_reference_bocpd.py`, the float64 NumPy recursion the
   Python suite uses, with and without a bound on the run length.
-- `torch_*`: the Torch detectors of this package (float32 state). They pin
-  the behavior of the Python backend. Each also carries a float64 NumPy
-  recursion on the same series (`f64.*` keys), to tell which side an
-  observed difference comes from.
+- `torch_*`: the Torch detectors of this package. They pin the behavior of
+  the Python backend. Each also carries a reference that tells which side an
+  observed difference comes from: a float64 NumPy recursion on the same
+  series (`f64.*` keys) for the online detectors, whose state is float32,
+  and segment log likelihoods from exact sums (`exact.*` keys) for
+  `torch_offline_jumps`, which is float64.
 
 A fixture is a text file of lines `key value value ...`. A column of the
 run-length matrix `R` is stored under `col.<t>` (the posterior after `t`
@@ -498,7 +501,7 @@ def scalar_fixtures():
     rng = np.random.default_rng(11)
     levels = np.concatenate([rng.normal(0.3, 0.8, 6), rng.normal(4.0, 0.8, 6)])
     counts = np.concatenate([rng.poisson(2.0, 6), rng.poisson(9.0, 6)]).astype(float)
-    # At these rates the two lgamma terms of the predictive are near 4e5.
+    # At these rates the two lgamma terms of the predictive are near 5e5.
     large_counts = rng.poisson(5e4, 12).astype(float)
     # Counts on both sides of 16, where the crate changes its formula.
     middle_counts = np.array([15, 16, 17, 0, 18, 16, 1, 17, 14, 16, 30, 15.0])
@@ -571,7 +574,7 @@ def mv_prior_entries(prior):
 def mv_log_predictive(x, segment, prior):
     """`ln p(x | segment)` from `scipy.stats.multivariate_t`, on the
     Normal-Wishart posterior of the whole segment in closed form (Murphy
-    2007, equations 252 to 255 and 258), with no recursion over its
+    2007, equations 251 to 254 and 258), with no recursion over its
     observations."""
     dof, kappa, mu, scale_inv = prior
     n, dims = len(segment), len(mu)

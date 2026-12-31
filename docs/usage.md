@@ -1,7 +1,6 @@
 # Usage
 
-Run the examples on this page in order. Later ones reuse names from earlier
-ones. They import the library as `bcpd`.
+Run the examples on this page in order. Later ones reuse names from earlier ones.
 
 ## Online detection
 
@@ -29,8 +28,7 @@ R, map_run_lengths = bcpd.online_changepoint_detection(data, hazard, likelihood)
 `R[r, t]` is the probability that the run length is `r` after `t` observations.
 `map_run_lengths` holds the most probable run length after each point.
 
-Create a new likelihood object for every run. It accumulates state, so you
-cannot use it twice.
+Create a new likelihood object for every run, because it accumulates state.
 
 ### Read changepoints from `R`
 
@@ -51,22 +49,20 @@ _, starts = bcpd.viterbi_changepoints(data, hazard, likelihood)
 print(starts)  # tensor([ 50, 100])
 ```
 
-Of these three, use `viterbi_changepoints` for a finished series.
-`get_map_changepoints` reports what was known as the data arrived, so it
-[scores lower on real series](performance.md#accuracy-on-real-series). The offline
-detector scores best.
+For a finished series, the [offline detector](#offline-detection) scores best on
+[real series](performance.md#accuracy-on-real-series), then `viterbi_changepoints`.
+`get_map_changepoints` reports what was known as the data arrived, and scores lower.
 
 !!! warning "Do not threshold `R[0, :]`"
 
-    With a constant hazard, `R[0, t]` equals the hazard at every step, whatever
-    the data say. The evidence for a change at `t` appears later, at run length
-    `k` in column `t + k`. `changepoint_probabilities` reads it from there.
+    With a constant hazard, `R[0, t]` equals the hazard, whatever the data say.
+    The evidence for a change at `t` appears later, at run length `k` in column
+    `t + k`. `changepoint_probabilities` reads it from there.
 
 ## Streaming
 
-`online_changepoint_detection` needs the whole series and stores a
-`(T + 1) x (T + 1)` matrix. For a stream, use `OnlineChangepointDetector`. It
-takes one observation at a time and keeps only the current probabilities.
+For a stream, use `OnlineChangepointDetector`. It takes one observation at a time
+and keeps only the current probabilities, not the whole matrix `R`.
 
 ```python
 likelihood = bcpd.online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
@@ -92,11 +88,11 @@ returns the most probable run length after each.
 
 Both online detectors can run in a compiled extension module instead of
 PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
-neither backend falls back to the other. The two offline functions take the same
-argument, and [Offline detection](#on-the-rust-backend) describes it.
+neither backend falls back to the other. The offline functions take
+[the same argument](#on-the-rust-backend).
 
-The module is part of the package after 1.3.1, and no release has it yet.
-Until one does, [install from source](installation.md#install-from-source).
+The first release with the module is 1.4.0. Until it is on PyPI,
+[install from source](installation.md#install-from-source).
 
 ```python
 def prior():
@@ -114,42 +110,26 @@ map_run_lengths = detector.update_many(data)  # or detector.update(x), as above
 
 The results are CPU tensors with the types and shapes of the PyTorch ones, so
 `get_map_changepoints` and `changepoint_probabilities` accept them. The extension
-supports `functools.partial(constant_hazard, lam)` with
-`online_likelihoods.StudentT`, `online_likelihoods.NormalKnownVariance`,
-`online_likelihoods.Poisson`, or `online_likelihoods.MultivariateT`. Anything
-else raises `ValueError`.
+supports `partial(bcpd.constant_hazard, lam)` with
+`bcpd.online_likelihoods.StudentT`, `bcpd.online_likelihoods.NormalKnownVariance`,
+`bcpd.online_likelihoods.Poisson`, or `bcpd.online_likelihoods.MultivariateT`.
+Anything else raises `ValueError`.
 
-On a 2-core Intel laptop with one thread, the Rust backend took 1/5 to 1/21 of
-the time of PyTorch, depending on the likelihood and the series length.
-[Performance](performance.md#rust-backend-against-torch) has the table.
+On a 2-core Intel laptop with one thread, the Rust backend took
+[1/5 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
+depending on the likelihood and the series length.
 
-The backends differ in these ways:
+The backends differ in these ways. The
+[API reference](api/detectors.md#bayesian_changepoint_detection.bayesian_models.online_changepoint_detection)
+has the full list of priors that Rust rejects.
 
-- Probabilities differ by float32 rounding, which grows with the run length. The
-  largest difference is 9.5e-6 on a benchmark series of 1,000 points and 7.2e-5
-  on one of 5,000. There, Rust is within 2.3e-5 of a float64 recursion, and
-  PyTorch is within 7.2e-5.
-- Rust rejects a prior with `alpha`, `beta`, or `kappa` that is not positive and
-  finite, or with a `mu` that is not finite. PyTorch does not check the prior. It
-  raises `ValueError` at the first observation whose densities are not finite.
-- For `MultivariateT`, Rust also rejects `dof0` at or below `dims - 1` and a
-  `scale_inv0` that is not positive definite, with `ValueError`. PyTorch adds
-  jitter to such a matrix and runs, or raises `LinAlgError` at the first
-  observation. Rust updates a Cholesky factor per run length, so it adds no
-  jitter and raises no `LinAlgError` later in the series. PyTorch factors the
-  matrix at every step and can do both.
-- For `NormalKnownVariance` and `Poisson`, Rust rejects a parameter that is not
-  finite. For `NormalKnownVariance` it also rejects a `variance` or a
-  `prior_variance` whose reciprocal is outside float32, such as `1e-60` or
-  `1e60`. The classes reject only a parameter that is not positive.
-- For `Poisson`, Rust computes the density in float64 and rounds the result.
-  PyTorch computes it in float32, where two `lgamma` terms cancel. On a stream
-  of counts with `max_run_length=300`, Rust is within 1.6e-5 of a float64
-  recursion and PyTorch within 2.1e-4. The backends differ by up to 8.2e-4 on a
-  benchmark series of 5,000 counts.
-- For `Poisson`, the error for a value that is not a count names its position.
-  PyTorch rounds the value to float32 before it checks, so it accepts
-  `16777216.5`, and Rust rejects it.
+- Probabilities differ by float32 rounding: by up to 7.2e-5 with `StudentT` on a
+  benchmark series of 5,000 points, and by up to 8.2e-4 with `Poisson` on one of
+  5,000 counts. For both, Rust is closer to a float64 recursion than PyTorch.
+- Rust raises `ValueError` for an invalid prior before the first observation.
+  PyTorch may run with one, or fail during the series.
+- `Poisson` on Rust rejects a value such as `16777216.5`. PyTorch rounds it to
+  float32 before it checks that it is a count, and accepts it.
 - With `MultivariateT` and `max_run_length`, Rust allocates the state of up to
   65,536 run lengths when you create the detector, and raises `MemoryError` if
   it does not fit. At 100 dimensions that is 1.3 GB.
@@ -159,14 +139,11 @@ The backends differ in these ways:
   You cannot pickle or deep-copy it. While one thread updates it, any use from
   another thread raises `RuntimeError`.
 
-Both backends run the recursion on logarithms, so an outlier whose densities are
-below the float32 range keeps a correct posterior. Up to 1.3.1, PyTorch multiplied
-probabilities and returned zeros or a wrong posterior there. Both backends raise
-`ValueError` when no run length keeps a positive probability. There are two
-causes. One is an observation whose squared distance to the mean, divided by
-`beta`, overflows float32 for every run length. With `beta=0.1` that distance is
-about 1e19, and a smaller `beta` lowers it. The other is `lam=inf` once the
-stream is longer than `max_run_length`.
+Both backends raise `ValueError` when no run length keeps a positive probability.
+There are two causes. One is an observation whose squared distance to the mean,
+divided by `beta`, overflows float32 for every run length. With `beta=0.1` that
+distance is about 1e19, and a smaller `beta` lowers it. The other is `lam=inf`
+once the stream is longer than `max_run_length`.
 
 ## Offline detection
 
@@ -188,11 +165,9 @@ intermediate tables, which the [API reference](api/detectors.md) describes.
 ### Only the probability at each position
 
 If `probs` is all you need, `offline_changepoint_marginals` returns its log
-directly. It is the same posterior, computed without the tables `P` and
-`log_probs`. It needs about a tenth of the [memory](devices.md#memory). Above
-8,192 points, its memory is proportional to `T`, not to `T²`. Its
-[time](performance.md#offline-probability-at-each-position-only) no longer
-depends on how many changes the data hold.
+directly. It is the same posterior, in
+[less time](performance.md#offline-probability-at-each-position-only) and about a
+tenth of the [memory](devices.md#memory).
 
 ```python
 likelihood = bcpd.offline_likelihoods.StudentT()
@@ -201,9 +176,6 @@ log_marginals = bcpd.offline_changepoint_marginals(data, prior, likelihood)
 print(torch.where(log_marginals.exp() > 0.5)[0])  # tensor([49, 99])
 print(torch.allclose(log_marginals.exp(), probs, atol=1e-9))  # True
 ```
-
-Use `offline_changepoint_detection` when you need `Q`, `P`, or the position of
-changepoint number `j`.
 
 ### On the Rust backend
 
@@ -223,26 +195,14 @@ print(torch.allclose(log_marginals_rust, log_marginals, atol=1e-9))  # True
 ```
 
 The results are float64 CPU tensors with the shapes of the PyTorch ones. The
-extension supports every class of `offline_likelihoods`, on data of shape `[T]`
-or `[T, D]`, with any prior function, which the library calls once per segment
-length. A subclass of a likelihood or a device other than the CPU raises
+extension supports every class of `bcpd.offline_likelihoods`, on data of shape
+`[T]` or `[T, D]`, with any prior function, which the library calls once per
+segment length. A subclass of a likelihood or a device other than the CPU raises
 `ValueError`.
 
-On a 2-core Intel laptop with one thread, the Rust backend took 1/7 of the time
-of PyTorch for the tables of 1,000 points and 1/5 for 2,000 points. For the
-marginals, it took 1/6 and 1/4. The
-[measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md)
-say how. With `MultivariateT` on 5 dimensions and 1,000 points it took 1/10 of
-the time for the tables and 1/7 for the marginals
-([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md)).
-With `NormalKnownVariance` on 1,000 points it took 1/6 of the time for the
-tables and 1/7 for the marginals, and with `Poisson` 1/5 and 1/4
-([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md)).
-On 5 dimensions and 1,000 points, it took 1/5 of the time for the tables
-and 1/3 for the marginals with `IndependentFeaturesLikelihood`, and
-1/7 and 1/4 with `FullCovarianceLikelihood`. With `StudentT`
-on 5 dimensions it took 1/5 and 1/3
-([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md)).
+On a 2-core Intel laptop with one thread, the Rust backend took
+[1/2 to 1/14 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
+depending on the function, the likelihood, and the series length.
 
 The backends differ in these ways:
 
@@ -262,11 +222,8 @@ The backends differ in these ways:
   `-inf`, which reads as a probability of 0.
 - With `MultivariateT`, the two differences above are 1.4e-11, on 1,000 points
   of 5 dimensions, and 1.9e-8. Only PyTorch takes prefix sums for this model.
-- With `MultivariateT`, PyTorch takes the scatter matrix of a segment as a
-  difference of prefix sums. When rounding makes that difference indefinite,
-  PyTorch replaces it with the nearest positive semi-definite matrix. Rust adds
-  one term of rank one per observation, so its matrix stays positive definite.
-  On three series with a regime at 1e8 next to one at 0, the segment log
+- With `MultivariateT`, Rust is more accurate on data that mix very different
+  levels. On three series with a regime at 1e8 next to one at 0, the segment log
   likelihoods of PyTorch are off by 30 to 51 nats against exact arithmetic, and
   those of Rust by at most 3.9e-8, which is 4.4e-11 of their value.
 - For `MultivariateT`, Rust also rejects a `dof0` at or below `dims - 1` and a
@@ -311,7 +268,6 @@ The backends differ in these ways:
   fit, where PyTorch raises `RuntimeError` for a table that does not fit.
 - Rust raises `ValueError` for a finite `truncate` and for data that require a
   gradient. It does not move an MPS request to the CPU.
-- Rust reads the likelihood and caches no statistics on it.
 - `offline_changepoint_marginals` on Rust needs memory proportional to `T` at
   every length.
 
@@ -340,8 +296,7 @@ because the changepoints come from the same data.
 
 ## Multivariate data
 
-Pass a `[T, d]` tensor, with one row per observation, and a multivariate
-likelihood.
+Pass a `[T, d]` tensor and a multivariate likelihood.
 
 ```python
 dims = 3

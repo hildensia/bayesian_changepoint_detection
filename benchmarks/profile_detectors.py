@@ -29,7 +29,7 @@ import numpy as np
 import torch
 from torch.profiler import ProfilerActivity, profile
 
-import bayesian_changepoint_detection as bcd
+import bayesian_changepoint_detection as bcpd
 from bayesian_changepoint_detection import online_likelihoods as onl
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -108,8 +108,8 @@ def fit_steps(run_lengths, nanoseconds):
 
 def _detector(max_run_length, hazard=None):
     """The detector of the streaming benchmark."""
-    return bcd.OnlineChangepointDetector(
-        hazard or partial(bcd.constant_hazard, STREAMING_SEGMENT),
+    return bcpd.OnlineChangepointDetector(
+        hazard or partial(bcpd.constant_hazard, STREAMING_SEGMENT),
         onl.StudentT(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0),
         max_run_length=max_run_length,
     )
@@ -124,11 +124,11 @@ def _step_times(workload, n_obs, max_run_length):
 
     def hazard(run_lengths):  # called once per observation
         clock.append((run_lengths.numel(), time.perf_counter_ns()))
-        return bcd.constant_hazard(segment or n_obs / 4, run_lengths)
+        return bcpd.constant_hazard(segment or n_obs / 4, run_lengths)
 
     if workload == "online":
         likelihood = onl.StudentT(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0)
-        bcd.online_changepoint_detection(x, hazard, likelihood)
+        bcpd.online_changepoint_detection(x, hazard, likelihood)
     else:
         detector = _detector(max_run_length, hazard)
         for value in x:

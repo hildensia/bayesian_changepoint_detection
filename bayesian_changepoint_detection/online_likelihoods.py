@@ -49,7 +49,7 @@ class BaseLikelihood(ABC):
         """
         Keep the posterior parameters of run lengths ``0 .. n-1`` only.
 
-        Used by ``OnlineChangepointDetector(max_run_length=...)`` to bound
+        Used by ``bcpd.OnlineChangepointDetector(max_run_length=...)`` to bound
         memory on an unbounded stream: after pruning, ``pdf`` returns ``n``
         densities.
 
@@ -308,7 +308,7 @@ class MultivariateT(BaseLikelihood):
     ----------
     scale_inv : torch.Tensor
         The state actually maintained: ``T = W^{-1}`` for every run length,
-        shape ``[t, dims, dims]`` (Murphy 2007, eq. 255). The update is the
+        shape ``[t, dims, dims]`` (Murphy 2007, eq. 254). The update is the
         rank-one sum ``T + kappa/(kappa+1) (x-mu)(x-mu)^T``; the predictive
         uses a Cholesky factor of ``T``. No matrix is inverted per step.
     scale : torch.Tensor
@@ -507,7 +507,7 @@ class MultivariateT(BaseLikelihood):
         kappa_new = self.kappa + 1
         dof_new = self.dof + 1
 
-        # T_n = T + kappa/(kappa+1) (x-mu)(x-mu)^T  (Murphy 2007, eq. 255):
+        # T_n = T + kappa/(kappa+1) (x-mu)(x-mu)^T  (Murphy 2007, eq. 254):
         # a rank-one update of the inverse Wishart scale, no inversion.
         # The outer product is a broadcast multiply rather than torch.bmm:
         # torch 2.14+ routes bmm on this [t, d, 1] x [t, 1, d] shape to a

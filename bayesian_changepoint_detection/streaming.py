@@ -50,7 +50,7 @@ class OnlineChangepointDetector:
     ----------
     hazard_function : callable
         Maps a tensor of run lengths to hazard probabilities, e.g.
-        ``partial(constant_hazard, 250)``.
+        ``partial(bcpd.constant_hazard, 250)``.
     likelihood_model : online_likelihoods.BaseLikelihood
         A fresh likelihood from ``online_likelihoods``. The Torch backend
         updates it in place, so do not share it with another detector or with
@@ -63,20 +63,19 @@ class OnlineChangepointDetector:
         instead of growing with the stream. The result is exact for the
         first ``max_run_length`` observations; after that it is the posterior
         given that no run length exceeded ``max_run_length``, which is a good
-        approximation when segments are shorter than that. Default None: exact, and memory grows by one
-        entry per observation.
+        approximation when segments are shorter than that. Default None:
+        exact, and memory grows by one entry per observation.
     device : str, torch.device, or None, optional
         Device for the computation; defaults to the likelihood's device.
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default), or ``"rust"`` (experimental) for the extension
-        module ``_native``. ``"rust"`` supports the same
-        models as ``online_changepoint_detection(..., backend="rust")``, and
-        the Notes there list how the two backends differ. The detector then
-        reads the hazard and the prior once, when it is created, so an
-        invalid ``lam`` raises there and not at the first update. It cannot
-        be pickled or deep-copied. While one thread is in ``update`` or
-        ``update_many``, any use of the detector from another thread raises
-        ``RuntimeError``.
+        module ``_native``. ``"rust"`` supports the same models as in
+        ``online_changepoint_detection``, and the Notes there list how the
+        two backends differ. The detector then reads the hazard and the prior
+        once, when it is created, so an invalid ``lam`` raises there and not
+        at the first update. It cannot be pickled or deep-copied. While one
+        thread is in ``update`` or ``update_many``, any use of the detector
+        from another thread raises ``RuntimeError``.
 
     Examples
     --------
@@ -180,8 +179,8 @@ class OnlineChangepointDetector:
 
         That is ``P(run length = lag)``: the segment containing the latest
         observation began at data index ``t - lag``. This is entry
-        ``t - lag`` of ``changepoint_probabilities(R, lag)``, available as soon
-        as observation ``t - 1`` has been processed. As with that function,
+        ``t - lag`` of ``bcpd.changepoint_probabilities(R, lag)``, available as
+        soon as observation ``t - 1`` has been processed. As with that function,
         ``lag = 0`` is uninformative under a constant hazard; use ``lag >= 1``.
 
         Raises

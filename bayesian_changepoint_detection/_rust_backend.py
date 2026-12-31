@@ -4,9 +4,10 @@ The Rust backend of the detectors (experimental).
 ``backend="rust"`` runs a recursion in ``_native``, the extension module of
 this package, built from ``libbcpd/python``. The extension takes numbers, not
 callables, and knows the models listed here. ``parse_model`` (online) and
-``parse_offline_model`` (offline) are the only places that turn the arguments
-of a detector into those numbers, and they reject everything that has no
-counterpart in Rust.
+``parse_offline_model`` (offline) turn the likelihood, and online the hazard,
+into those numbers, and reject what has no counterpart in Rust.
+``bayesian_models`` evaluates the prior function and rejects a finite
+``truncate``.
 """
 
 import functools
@@ -31,7 +32,7 @@ BACKENDS = ("torch", "rust")
 
 
 class RustModel(NamedTuple):
-    """The model the extension runs: ``constant_hazard(lam)`` and a
+    """The model the extension runs: ``lam`` of the constant hazard and a
     likelihood, as the tuple of its name in the extension and its prior
     parameters. An observation has ``dims`` values."""
 
@@ -254,7 +255,7 @@ def _read_offline_model(
 
 
 def _constant_hazard_lam(hazard_function: Callable) -> float:
-    """``lam`` of ``partial(constant_hazard, lam)``.
+    """``lam`` of ``partial(bcpd.constant_hazard, lam)``.
 
     Only a partial can be read this way. Evaluating an arbitrary callable at
     some run lengths would not show that it is constant at the others. A
