@@ -236,7 +236,7 @@ fn center<T: Real>(x: &[f64], shift: &[f64], centered: &mut [T]) {
 /// The lower Cholesky factor of the symmetric matrix whose lower triangle
 /// is in `matrix`, `dims` by `dims` in row-major order. `None` if a pivot is
 /// not positive and finite. The upper triangle of the result is 0.
-fn cholesky(matrix: &[f64], dims: usize) -> Option<Vec<f64>> {
+pub(crate) fn cholesky(matrix: &[f64], dims: usize) -> Option<Vec<f64>> {
     let mut factor = vec![0.0; dims * dims];
     for row in 0..dims {
         for column in 0..=row {
@@ -269,7 +269,7 @@ fn cholesky(matrix: &[f64], dims: usize) -> Option<Vec<f64>> {
 /// `sqrt(L_kk^2 + v_k^2)`, which is at least `L_kk`, and a rotation loses
 /// no digits however large `v` is. Where the squares overflow or underflow
 /// `T`, the root is taken with scaling, as `drotg` does.
-fn update_factor<T: Real>(source: &[T], target: &mut [T], vector: &mut [T]) -> T {
+pub(crate) fn update_factor<T: Real>(source: &[T], target: &mut [T], vector: &mut [T]) -> T {
     // The product of the diagonal, with its logarithm taken before the
     // product can leave the range of `f64`.
     let mut product = 1.0_f64;

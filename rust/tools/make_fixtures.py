@@ -37,7 +37,9 @@ and `scale_inv` the inverse scale matrix by rows.
 The fixtures of the Normal model with known variance and of the Poisson
 model have `normal` and `poisson` in their name.
 
-The fixtures of the offline recursions have `offline` in their name. A row
+The fixtures of the offline recursions have `offline` in their name, and
+those of the offline multivariate model `offline_mv`, with the scale matrix
+`Psi0` under `scale_inv`. A row
 of segment log likelihoods is stored under `loglik.<a>` (the segments
 `data[a:b]` for `b = a + 1 .. n`), the log prior mass of the segment lengths
 `1 .. n` under `log_prior`, and a row of the changepoint table under
@@ -898,6 +900,79 @@ def offline_torch_fixtures():
     write("torch_offline_jumps", entries)
 
 
+def offline_multivariate_fixtures():
+    # Segment marginal likelihoods by the chain rule of
+    # `scipy.stats.multivariate_t` one-step predictives, each on the
+    # posterior of the observations before it in closed form.
+    def chain_rule(x, prior):
+        return {
+            (a, b): sum(mv_log_predictive(x[i], x[a:i], prior) for i in range(a, b))
+            for a in range(len(x))
+            for b in range(a + 1, len(x) + 1)
+        }
+
+    x = mv_two_regimes(dims=3, length=10, seed=31)
+    write(
+        "math_offline_mv_segments",
+        {
+            **mv_prior_entries(MV_ODD_PRIOR),
+            "data": x.ravel(),
+            **loglik_entries(len(x), chain_rule(x, MV_ODD_PRIOR)),
+        },
+    )
+
+    def exact_rows(data, prior, starts):
+        entries = {**mv_prior_entries(prior), "data": data.ravel(), "starts": starts}
+        for a in starts:
+            entries[f"loglik.{a}"] = [
+                mv_exact_log_marginal(data[a:b], prior)
+                for b in range(a + 1, len(data) + 1)
+            ]
+        return entries
+
+    # The same marginals from exact rational sufficient statistics, on the
+    # series, offsets and starts of tests/test_offline_large_offsets.py.
+    generator = torch.Generator().manual_seed(1)
+    base = torch.randn((60, 2), generator=generator, dtype=torch.float64).numpy()
+    for offset in (1e4, 1e6, 1e8, 1e10):
+        for label, mu in (("zero", 0.0), ("data", offset)):
+            entries = exact_rows(
+                base + offset, mv_default_prior(2, mu=[mu, mu]), [0, 10, 55]
+            )
+            name = f"math_offline_mv_exact_{offset:.0e}_{label}".replace("+", "")
+            write(name, entries)
+
+    # A regime at 1e8 next to one at 0. A scatter matrix taken as a
+    # difference of prefix sums is indefinite to rounding here.
+    rng = np.random.default_rng(32)
+    for label, noise in (("constant", 0.0), ("quiet", 1e-3), ("noisy", 1.0)):
+        data = noise * rng.standard_normal((40, 2))
+        data[20:] += 1e8
+        entries = exact_rows(data, mv_default_prior(2), [0, 15, 20, 39])
+        write(f"math_offline_mv_exact_regimes_{label}", entries)
+
+    # The whole posterior by enumeration of all segmentations of 9 points
+    # around a change, with scipy chain-rule likelihoods.
+    x = x[6:15, :2]
+    n = len(x)
+    prior = tuple(
+        part if np.ndim(part) == 0 else part[(slice(2),) * np.ndim(part)]
+        for part in MV_ODD_PRIOR
+    )
+    chain = chain_rule(x, prior)
+    for prior_name, make_mass in MASSES.items():
+        mass = make_mass(n)
+        table, evidence = brute_force_table(n, chain, mass)
+        entries = {
+            **mv_prior_entries(prior),
+            "data": x.ravel(),
+            "log_prior": log_prior_entries(mass, n),
+            "log_evidence": math.log(evidence),
+        }
+        entries.update({f"pcp.{j}": row for j, row in enumerate(table)})
+        write(f"math_offline_mv_enumeration_{prior_name}", entries)
+
+
 def main():
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for stale in FIXTURES.glob("*.txt"):
@@ -909,6 +984,7 @@ def main():
     multivariate_fixtures()
     offline_math_fixtures()
     offline_torch_fixtures()
+    offline_multivariate_fixtures()
     files = sorted(FIXTURES.glob("*.txt"))
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} fixtures, {total / 1024:.0f} KiB, to {FIXTURES}")

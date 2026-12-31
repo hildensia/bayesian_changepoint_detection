@@ -5,10 +5,11 @@
 //! The state of the online detector is `f32`, as in the Torch backend, and
 //! the offline recursions are `f64`. Series and results cross the boundary
 //! as NumPy arrays. A C-contiguous float64 series is read in place, and any
-//! other layout is copied once. The online functions take a series of shape
-//! `(n, dims)`, one observation per row, and the likelihood as a tuple of
-//! its name and its prior parameters (see [`Model`]). The Python package validates the input, so
-//! the checks here only keep a direct caller from undefined results.
+//! other layout is copied once. A series has the shape `(n, dims)`, one
+//! observation per row, and a likelihood is a tuple of its name and its
+//! prior parameters (see [`Model`] and [`SegmentModel`]). The Python package
+//! validates the input, so the checks here only keep a direct caller from
+//! undefined results.
 //!
 //! The native loops release the GIL. The online ones take it back every
 //! [`CHUNK`] observations and the offline ones every [`ROWS`] rows, so that
@@ -21,7 +22,7 @@ use std::borrow::Cow;
 
 use bcp_core::{
     ConstantHazard, Error, LengthPrior, Likelihood, MultivariateT, NormalKnownVariance, Poisson,
-    ProductSettings, Rejection, SegmentStudentT, StudentT,
+    ProductSettings, Rejection, SegmentLikelihood, SegmentMultivariateT, SegmentStudentT, StudentT,
 };
 use numpy::{
     PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyReadwriteArray1, PyReadwriteArray2,
@@ -166,22 +167,25 @@ fn new_detector(
     Detector::new(hazard, likelihood, max_run_length).map_err(value_error)
 }
 
-/// The rows of `data` in row-major order, with the check that each holds
-/// one observation of `detector`.
-fn rows<'a>(data: &'a PyReadonlyArray2<'_, f64>, detector: &Detector) -> PyResult<Cow<'a, [f64]>> {
-    let dims = detector.likelihood().dims();
-    if data.shape()[1] != dims {
-        return Err(PyValueError::new_err(format!(
-            "data must have shape (n, {dims}), got {:?}",
-            data.shape()
-        )));
-    }
+/// The rows of `data` in row-major order.
+fn rows<'a>(data: &'a PyReadonlyArray2<'_, f64>) -> Cow<'a, [f64]> {
     // `as_slice` takes a Fortran-ordered array too, whose rows are not
     // contiguous.
-    Ok(match data.as_slice() {
+    match data.as_slice() {
         Ok(slice) if data.is_c_contiguous() => Cow::Borrowed(slice),
         _ => Cow::Owned(data.as_array().iter().copied().collect()),
-    })
+    }
+}
+
+/// Rejects `data` unless each of its rows holds `dims` values.
+fn check_dims(data: &PyReadonlyArray2<'_, f64>, dims: usize) -> PyResult<()> {
+    if data.shape()[1] == dims {
+        return Ok(());
+    }
+    Err(PyValueError::new_err(format!(
+        "data must have shape (n, {dims}), got {:?}",
+        data.shape()
+    )))
 }
 
 fn contiguous<'a>(data: &'a PyReadonlyArray1<'_, f64>) -> Cow<'a, [f64]> {
@@ -250,7 +254,8 @@ fn online_changepoint_detection<'py>(
     likelihood: &Bound<'py, PyTuple>,
 ) -> PyResult<Bound<'py, PyArray1<i64>>> {
     let mut detector = new_detector(lam, likelihood, None)?;
-    let data = rows(&data, &detector)?;
+    check_dims(&data, detector.likelihood().dims())?;
+    let data = rows(&data);
     let observations = data.len() / detector.likelihood().dims();
     let side = observations + 1;
     if out.shape() != [side, side] || !out.is_c_contiguous() {
@@ -295,39 +300,80 @@ fn offline<T: Send>(
     }
 }
 
-fn offline_model(
-    data: &[f64],
-    log_prior: &PyReadonlyArray1<'_, f64>,
-    prior: [f64; 4],
-) -> PyResult<(SegmentStudentT, LengthPrior)> {
-    let [alpha, beta, kappa, mu] = prior;
-    let likelihood = SegmentStudentT::new(data, alpha, beta, kappa, mu).map_err(value_error)?;
-    let lengths = LengthPrior::from_log_mass(&contiguous(log_prior)).map_err(value_error)?;
-    Ok((likelihood, lengths))
+/// The offline likelihoods of the extension, each on its series.
+///
+/// Python names one as a tuple: `("student_t", alpha, beta, kappa, mu)` for a
+/// series of shape `(n, 1)`, or `("multivariate_t", dof, kappa, mu, psi)` for
+/// one of shape `(n, dims)`, where `mu` holds `dims` floats and `psi` the
+/// `dims * dims` entries of the scale matrix by rows.
+enum SegmentModel {
+    StudentT(SegmentStudentT),
+    MultivariateT(SegmentMultivariateT),
+}
+
+impl SegmentModel {
+    fn parse(likelihood: &Bound<'_, PyTuple>, data: &PyReadonlyArray2<'_, f64>) -> PyResult<Self> {
+        let name: String = likelihood.get_item(0)?.extract()?;
+        let parameters = likelihood.get_slice(1, likelihood.len());
+        match name.as_str() {
+            "student_t" => {
+                let (alpha, beta, kappa, mu) = parameters.extract()?;
+                check_dims(data, 1)?;
+                SegmentStudentT::new(&rows(data), alpha, beta, kappa, mu).map(Self::StudentT)
+            }
+            "multivariate_t" => {
+                let (dof, kappa, mu, psi): (f64, f64, Vec<f64>, Vec<f64>) = parameters.extract()?;
+                check_dims(data, mu.len())?;
+                SegmentMultivariateT::new(&rows(data), dof, kappa, &mu, &psi)
+                    .map(Self::MultivariateT)
+            }
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown likelihood {name:?}"
+                )))
+            }
+        }
+        .map_err(value_error)
+    }
+}
+
+impl SegmentLikelihood for SegmentModel {
+    fn observations(&self) -> usize {
+        match self {
+            Self::StudentT(model) => model.observations(),
+            Self::MultivariateT(model) => model.observations(),
+        }
+    }
+
+    fn log_marginals(&self, start: usize, out: &mut [f64]) {
+        match self {
+            Self::StudentT(model) => model.log_marginals(start, out),
+            Self::MultivariateT(model) => model.log_marginals(start, out),
+        }
+    }
+}
+
+fn length_prior(log_prior: &PyReadonlyArray1<'_, f64>) -> PyResult<LengthPrior> {
+    LengthPrior::from_log_mass(&contiguous(log_prior)).map_err(value_error)
 }
 
 /// Fills the tables of the offline detector for a series.
 ///
-/// `data` holds `n` float64 observations and `log_prior` the log prior mass
-/// of the segment lengths `1, 2, ...`, at least `n - 1` of them. `q`, `p`
-/// and `pcp` are C-contiguous float64 arrays of shapes `(n,)`, `(n, n)` and
-/// `(n - 1, n - 1)`, and every entry of them is overwritten.
+/// `data` holds `n` float64 observations, one per row, and `log_prior` the
+/// log prior mass of the segment lengths `1, 2, ...`, at least `n - 1` of
+/// them. `q`, `p` and `pcp` are C-contiguous float64 arrays of shapes `(n,)`,
+/// `(n, n)` and `(n - 1, n - 1)`, and every entry of them is overwritten.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 fn offline_changepoint_detection<'py>(
     py: Python<'py>,
-    data: PyReadonlyArray1<'py, f64>,
+    data: PyReadonlyArray2<'py, f64>,
     log_prior: PyReadonlyArray1<'py, f64>,
     mut q: PyReadwriteArray1<'py, f64>,
     mut p: PyReadwriteArray2<'py, f64>,
     mut pcp: PyReadwriteArray2<'py, f64>,
-    alpha: f64,
-    beta: f64,
-    kappa: f64,
-    mu: f64,
+    likelihood: &Bound<'py, PyTuple>,
 ) -> PyResult<()> {
-    let data = contiguous(&data);
-    let n = data.len();
+    let n = data.shape()[0];
     let side = n.saturating_sub(1);
     let shapes = q.shape() == [n] && p.shape() == [n, n] && pcp.shape() == [side, side];
     // `as_slice_mut` takes a Fortran-ordered array too, and the rows would
@@ -340,7 +386,8 @@ fn offline_changepoint_detection<'py>(
             pcp.shape()
         )));
     }
-    let (likelihood, lengths) = offline_model(&data, &log_prior, [alpha, beta, kappa, mu])?;
+    let likelihood = SegmentModel::parse(likelihood, &data)?;
+    let lengths = length_prior(&log_prior)?;
     let (q, p, pcp) = (q.as_slice_mut()?, p.as_slice_mut()?, pcp.as_slice_mut()?);
     offline(py, |interrupt| {
         bcp_core::offline_changepoint_detection_into(
@@ -361,15 +408,12 @@ fn offline_changepoint_detection<'py>(
 #[pyfunction]
 fn offline_changepoint_marginals<'py>(
     py: Python<'py>,
-    data: PyReadonlyArray1<'py, f64>,
+    data: PyReadonlyArray2<'py, f64>,
     log_prior: PyReadonlyArray1<'py, f64>,
-    alpha: f64,
-    beta: f64,
-    kappa: f64,
-    mu: f64,
+    likelihood: &Bound<'py, PyTuple>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let data = contiguous(&data);
-    let (likelihood, lengths) = offline_model(&data, &log_prior, [alpha, beta, kappa, mu])?;
+    let likelihood = SegmentModel::parse(likelihood, &data)?;
+    let lengths = length_prior(&log_prior)?;
     let marginals = offline(py, |interrupt| {
         bcp_core::offline_changepoint_marginals_with(&likelihood, &lengths, interrupt)
     })?;
@@ -448,7 +492,8 @@ impl OnlineDetector {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<i64>>> {
-        let data = rows(&data, &self.0)?;
+        check_dims(&data, self.0.likelihood().dims())?;
+        let data = rows(&data);
         let map_run_lengths = feed(py, &mut self.0, &data, |_, _| ())?;
         Ok(PyArray1::from_vec(py, map_run_lengths))
     }

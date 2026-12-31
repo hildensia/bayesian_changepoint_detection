@@ -8,6 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `backend="rust"` on `offline_changepoint_detection` and
+  `offline_changepoint_marginals` accepts `offline_likelihoods.MultivariateT`
+  (experimental). `bcp-core` gains `SegmentMultivariateT`, the Normal-Wishart
+  marginal likelihood of Murphy (2007), eq. 266, which Xuan and Murphy (2007)
+  use for segments. A row of segments keeps the Cholesky factor of the scale
+  matrix and adds one term of rank one per observation, so the model takes no
+  prefix sums and its scatter matrix cannot come out indefinite. Its tests
+  compare it with `scipy`, with exact rational arithmetic at offsets up to
+  1e10, with an enumeration of all segmentations and with Torch. Torch results
+  do not change. "On the Rust backend" in `docs/usage.md` lists the
+  differences, and
+  `benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md`
+  has the timings.
+- `benchmarks/rust_backend.py` times the workloads `offline_mv` and
+  `marginals_mv`, on 5 dimensions.
 - `backend="rust"` on both online detectors accepts
   `online_likelihoods.NormalKnownVariance` and `online_likelihoods.Poisson`
   (experimental). `bcp-core` gains `NormalKnownVariance`, the Normal-Normal

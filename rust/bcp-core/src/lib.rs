@@ -37,7 +37,10 @@
 //!   `data[a..=t]` as one segment, from a [`SegmentLikelihood`]. It fills
 //!   one row at a time, all segments with the same start. For
 //!   [`SegmentStudentT`] the state is two prefix sums of the centered data
-//!   and a table of constants by segment length.
+//!   and a table of constants by segment length. For
+//!   [`SegmentMultivariateT`], whose series holds `dims` values per
+//!   observation, it is the centered data, the Cholesky factor of the prior
+//!   scale matrix, and the same table.
 //! - **Length prior.** `ln g(l)` per segment length, a [`LengthPrior`].
 //! - **Output.** [`offline_changepoint_detection`] returns
 //!   [`OfflineTables`]: `Q` with one entry per observation, and the matrices
@@ -86,6 +89,7 @@ mod offline;
 mod poisson;
 mod real;
 mod segment;
+mod segment_multivariate_t;
 mod student_t;
 mod transition;
 
@@ -104,5 +108,6 @@ pub use offline::{
 pub use poisson::Poisson;
 pub use real::Real;
 pub use segment::{SegmentLikelihood, SegmentStudentT};
+pub use segment_multivariate_t::SegmentMultivariateT;
 pub use student_t::StudentT;
 pub use transition::ProductSettings;

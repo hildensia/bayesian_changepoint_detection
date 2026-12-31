@@ -43,6 +43,8 @@ Offline workloads (the same series, float64 throughout, the default
 - ``offline``: ``offline_changepoint_detection``, the tables ``Q``, ``P`` and
   ``Pcp``.
 - ``marginals``: ``offline_changepoint_marginals``.
+- ``offline_mv`` and ``marginals_mv``: the same two with
+  ``make_data(n, dims=5)`` and the default ``offline_likelihoods.MultivariateT``.
 """
 
 import argparse
@@ -108,11 +110,15 @@ CASES = [
     ("marginals", 1000, ("torch", "rust")),
     ("marginals", 2000, ("torch", "rust")),
     ("marginals", 4000, ("torch", "rust")),
+    ("offline_mv", 500, ("torch", "rust")),
+    ("offline_mv", 1000, ("torch", "rust")),
+    ("marginals_mv", 500, ("torch", "rust")),
+    ("marginals_mv", 1000, ("torch", "rust")),
 ]
 WORKLOADS = tuple(dict.fromkeys(workload for workload, _, _ in CASES))
-OFFLINE = ("offline", "marginals")
 SEGMENT = 250
 MAX_RUN_LENGTH = 1000
+OFFLINE = ("offline", "marginals")
 DIMS = 5  # of the workloads whose name ends in `_mv`
 ONE_THREAD = dict.fromkeys(
     ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"), "1"
@@ -200,20 +206,20 @@ def _online_v04(data):
     )
 
 
-def _offline(backend, data):
+def _offline(backend, data, likelihood=offline_likelihoods.StudentT):
     return bayesian_models.offline_changepoint_detection(
         data,
         partial(priors.const_prior, p=1.0 / (len(data) + 1)),
-        offline_likelihoods.StudentT(device="cpu"),
+        likelihood(device="cpu"),
         backend=backend,
     )
 
 
-def _marginals(backend, data):
+def _marginals(backend, data, likelihood=offline_likelihoods.StudentT):
     return bayesian_models.offline_changepoint_marginals(
         data,
         partial(priors.const_prior, p=1.0 / (len(data) + 1)),
-        offline_likelihoods.StudentT(device="cpu"),
+        likelihood(device="cpu"),
         backend=backend,
     )
 
@@ -227,10 +233,11 @@ def _runner(side, workload, clock):
     likelihood, _ = MODELS[suffix]
     if workload == "online":
         return partial(_online, side, likelihood=likelihood)
-    if workload == "offline":
-        return partial(_offline, side)
-    if workload == "marginals":
-        return partial(_marginals, side)
+    if workload in OFFLINE:
+        run = _offline if workload == "offline" else _marginals
+        if suffix == "_mv":
+            return partial(run, side, likelihood=offline_likelihoods.MultivariateT)
+        return partial(run, side)
 
     def update(data):
         detector = _detector(side, likelihood=likelihood)
@@ -530,18 +537,22 @@ def _log_difference(expected, actual):
     return (actual[finite] - expected[finite]).abs().max().item()
 
 
-def offline_agreement():
+def offline_agreement(suffix, dims, likelihood, lengths):
     """The largest difference of a log value between the backends on the
     benchmark series, over every entry of each table."""
-    for n_obs in (500, 1000, 2000, 4000):
-        data = torch.as_tensor(make_data(n_obs)[0])
-        expected, actual = _marginals("torch", data), _marginals("rust", data)
+    for n_obs in lengths:
+        data = torch.as_tensor(make_data(n_obs, dims=dims)[0])
+        expected, actual = (
+            _marginals(side, data, likelihood) for side in ("torch", "rust")
+        )
         same = offline_starts(expected.exp().numpy()) == offline_starts(
             actual.exp().numpy()
         )
         line = f"marginals {_log_difference(expected, actual):.1e}"
         if n_obs <= 2000:
-            tables, rust = _offline("torch", data), _offline("rust", data)
+            tables, rust = (
+                _offline(side, data, likelihood) for side in ("torch", "rust")
+            )
             Q, P, Pcp = (_log_difference(e, a) for e, a in zip(tables, rust))
             finite = rust[2][torch.isfinite(rust[2])]
             same &= _detections("offline", tables) == _detections("offline", rust)
@@ -550,18 +561,21 @@ def offline_agreement():
                 f"Pcp {Pcp:.1e} over {finite.numel()} finite entries, "
                 f"{int((finite < -745).sum())} of them below exp(-745)"
             )
-        print(f"offline {n_obs}: {line}, same detections {same}")
+        print(f"offline{suffix} {n_obs}: {line}, same detections {same}")
 
 
 def agreement(args):
     """The largest difference of a probability between the backends on the
     benchmark series, over every entry of ``R`` and every update."""
     torch.set_num_threads(1)
-    if set(args.workloads) & set(OFFLINE):
-        offline_agreement()
-    chosen = {_split(w)[1] for w in args.workloads if w not in OFFLINE}
+    chosen = {_split(workload) for workload in args.workloads}
+    if {("offline", ""), ("marginals", "")} & chosen:
+        offline_agreement("", 1, offline_likelihoods.StudentT, (500, 1000, 2000, 4000))
+    if {("offline", "_mv"), ("marginals", "_mv")} & chosen:
+        offline_agreement("_mv", DIMS, offline_likelihoods.MultivariateT, (500, 1000))
+    online = {suffix for workload, suffix in chosen if workload not in OFFLINE}
     for suffix, (likelihood, series) in MODELS.items():
-        if suffix not in chosen:
+        if suffix not in online:
             continue
         stream = 10_000 if suffix else 50_000
         for n_obs in (1000, 5000):
@@ -594,9 +608,9 @@ def _timed(f):
 def offline_breakdown(show):
     """The layers of the offline functions on Rust. The kernel is the call
     of the extension with the prior already a table."""
-    prior = (1.0, 1.0, 1.0, 0.0)
+    prior = ("student_t", 1.0, 1.0, 1.0, 0.0)
     for n_obs in (1000, 2000):
-        x = make_data(n_obs)[0]
+        x = make_data(n_obs)[0][:, None]
         data = torch.as_tensor(x)
         prior_function = partial(priors.const_prior, p=1.0 / (n_obs + 1))
         log_prior = np.array([prior_function(k) for k in range(1, n_obs)])
@@ -608,14 +622,14 @@ def offline_breakdown(show):
             1e3,
             {
                 "marginals: kernel": lambda x=x, g=log_prior: (
-                    native.offline_changepoint_marginals(x, g, *prior)
+                    native.offline_changepoint_marginals(x, g, prior)
                 ),
                 "marginals: the public function": lambda data=data: _marginals(
                     "rust", data
                 ),
                 "table: kernel, memory already mapped": (
                     lambda x=x, g=log_prior, Q=Q, P=P, Pcp=Pcp: (
-                        native.offline_changepoint_detection(x, g, Q, P, Pcp, *prior)
+                        native.offline_changepoint_detection(x, g, Q, P, Pcp, prior)
                     )
                 ),
                 "table: the public function": lambda data=data: _offline("rust", data),
@@ -624,6 +638,56 @@ def offline_breakdown(show):
                 ),
             },
         )
+
+
+def offline_multivariate_breakdown(show):
+    """The marginals with the multivariate model by dimension, and the
+    layers of the two functions at ``DIMS`` dimensions. A series of ``n``
+    points has ``n (n + 1) / 2`` segments, and the marginals take the
+    likelihood of each twice."""
+    n_obs = 1000
+    segments = n_obs * (n_obs + 1)
+    prior_function = partial(priors.const_prior, p=1.0 / (n_obs + 1))
+    log_prior = np.array([prior_function(k) for k in range(1, n_obs)])
+
+    def kernel(dims):
+        x = make_data(n_obs, dims=dims)[0].reshape(n_obs, dims)
+        likelihood = bcd._rust_backend.parse_offline_model(
+            offline_likelihoods.MultivariateT(device="cpu"), torch.device("cpu")
+        )(torch.as_tensor(x))
+        return lambda: native.offline_changepoint_marginals(x, log_prior, likelihood)
+
+    student_t = ("student_t", 1.0, 1.0, 1.0, 0.0)
+    x = make_data(n_obs)[0][:, None]
+    print(f"marginals_mv {n_obs}, kernel per evaluation of a segment")
+    show(
+        "ns",
+        1e9 / segments,
+        {
+            "StudentT": lambda: native.offline_changepoint_marginals(
+                x, log_prior, student_t
+            ),
+            **{
+                f"MultivariateT, {dims} dimensions": kernel(dims)
+                for dims in (1, 2, 5, 10, 20)
+            },
+        },
+    )
+    data = torch.as_tensor(make_data(n_obs, dims=DIMS)[0])
+    print(f"offline_mv and marginals_mv {n_obs}, {DIMS} dimensions")
+    show(
+        "ms",
+        1e3,
+        {
+            "marginals: kernel": kernel(DIMS),
+            "marginals: the public function": lambda: _marginals(
+                "rust", data, offline_likelihoods.MultivariateT
+            ),
+            "table: the public function": lambda: _offline(
+                "rust", data, offline_likelihoods.MultivariateT
+            ),
+        },
+    )
 
 
 def multivariate_breakdown(show):
@@ -732,8 +796,10 @@ def breakdown(args):
         for name, values in times.items():
             print(f"  {name:<44} {_spread(values, scale)} {unit}")
 
-    if set(args.workloads) & set(OFFLINE):
+    if {"offline", "marginals"} & set(args.workloads):
         offline_breakdown(show)
+    if {"offline_mv", "marginals_mv"} & set(args.workloads):
+        offline_multivariate_breakdown(show)
     if "online_mv" in args.workloads:
         multivariate_breakdown(show)
     if {"online_normal", "online_poisson"} & set(args.workloads):

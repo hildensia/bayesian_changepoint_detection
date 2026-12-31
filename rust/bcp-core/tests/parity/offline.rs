@@ -2,27 +2,39 @@
 //!
 //! The `math_offline_*` fixtures are independent mathematics: chain-rule
 //! `scipy` densities, exact rational sufficient statistics, and an
-//! enumeration of all segmentations. `torch_offline_jumps` pins agreement
-//! with the Torch backend.
+//! enumeration of all segmentations. Those with `mv` in their name are for
+//! the multivariate model. `torch_offline_jumps` pins agreement with the
+//! Torch backend.
 
 use bcp_core::{
     offline_changepoint_detection, offline_changepoint_detection_into,
     offline_changepoint_marginals, offline_changepoint_marginals_with, Error, LengthPrior,
-    OfflineTables, ProductSettings, SegmentLikelihood, SegmentStudentT,
+    OfflineTables, ProductSettings, SegmentLikelihood, SegmentMultivariateT, SegmentStudentT,
 };
 
 use crate::fixture::{check, Fixture};
 
-/// Segment log marginals against the chain rule of `scipy.stats.t`.
-/// Measured: 2.8e-14.
+/// Segment log marginals against the chain rule of `scipy.stats.t`, or of
+/// `scipy.stats.multivariate_t` for the multivariate model. Measured:
+/// 2.8e-14 and 4.3e-14.
 const SEGMENTS: f64 = 1e-11;
 /// Segment log marginals against exact sums at offsets up to 1e10, relative
 /// to the size of the value: the bound of
-/// `tests/test_offline_large_offsets.py`. Measured: 3.0e-15.
+/// `tests/test_offline_large_offsets.py`. Measured: 3.0e-15, and 5.1e-15
+/// for the multivariate model.
 const EXACT_RELATIVE: f64 = 1e-12;
 /// Probabilities and log evidence against the enumeration, with the
-/// Student-t likelihood. Measured: 3.6e-15.
+/// Student-t likelihood. Measured: 3.6e-15, and 7.1e-15 with the
+/// multivariate one.
 const ENUMERATION: f64 = 1e-12;
+/// Segment log marginals of the multivariate model against exact sums on a
+/// regime at 1e8 next to one at 0, relative to the size of the value. A
+/// segment across the two has a scatter of 1e16 in one direction and of the
+/// noise in the other. Measured: 9.1e-11.
+const MV_REGIMES_RELATIVE: f64 = 1e-9;
+/// The multivariate model in one dimension against `SegmentStudentT`.
+/// Measured: 2.1e-14.
+const MV_ONE_DIMENSION: f64 = 1e-11;
 /// Probabilities against the enumeration on tabulated likelihoods, relative
 /// to the probability. Measured: 2.5e-14.
 const TABLE_RELATIVE: f64 = 1e-10;
@@ -121,7 +133,7 @@ fn detect<L: SegmentLikelihood>(
 /// The largest absolute difference between a row of the model and the row
 /// stored under `<key>.<start>`, divided by `scale(expected)`.
 fn row_error(
-    model: &SegmentStudentT,
+    model: &impl SegmentLikelihood,
     fixture: &Fixture,
     key: &str,
     start: usize,
@@ -211,21 +223,135 @@ fn marginal_error(log_marginals: &[f64], expected: &[f64], scale: impl Fn(f64) -
         .fold(0.0, f64::max)
 }
 
+/// The largest difference between the posterior of `model` and the
+/// enumeration stored in `fixture`: the table, the log evidence, and the
+/// marginals from both functions.
+fn enumeration_error(fixture: &Fixture, model: &impl SegmentLikelihood) -> f64 {
+    let prior = length_prior(fixture);
+    let tables: OfflineTables = offline_changepoint_detection(model, &prior).unwrap();
+    let side = tables.observations() - 1;
+    let expected = expected_marginals(fixture, side);
+    let marginals = offline_changepoint_marginals(model, &prior).unwrap();
+    table_error(fixture, tables.log_changepoint(), |_| 1.0)
+        .max((tables.log_evidence()[0] - fixture.scalar("log_evidence")).abs())
+        .max(marginal_error(&marginals, &expected, |_| 1.0))
+        .max(marginal_error(&tables.log_marginals(), &expected, |_| 1.0))
+}
+
 #[test]
 fn student_t_posterior_matches_the_enumeration() {
     for name in ["const", "geometric", "negative_binomial"] {
         let fixture = Fixture::load(&format!("math_offline_enumeration_{name}"));
-        let (model, prior) = (student_t(&fixture), length_prior(&fixture));
-        let tables: OfflineTables = offline_changepoint_detection(&model, &prior).unwrap();
-        let side = tables.observations() - 1;
-        let expected = expected_marginals(&fixture, side);
-        let marginals = offline_changepoint_marginals(&model, &prior).unwrap();
-        let worst = table_error(&fixture, tables.log_changepoint(), |_| 1.0)
-            .max((tables.log_evidence()[0] - fixture.scalar("log_evidence")).abs())
-            .max(marginal_error(&marginals, &expected, |_| 1.0))
-            .max(marginal_error(&tables.log_marginals(), &expected, |_| 1.0));
+        let worst = enumeration_error(&fixture, &student_t(&fixture));
         check(&format!("enumeration, {name} prior"), worst, ENUMERATION);
     }
+}
+
+/// The model of a `math_offline_mv_*` fixture, whose `scale_inv` is the
+/// scale matrix `Psi`.
+fn multivariate_t(fixture: &Fixture) -> SegmentMultivariateT {
+    SegmentMultivariateT::new(
+        fixture.values("data"),
+        fixture.scalar("dof"),
+        fixture.scalar("kappa"),
+        fixture.values("mu"),
+        fixture.values("scale_inv"),
+    )
+    .expect("a valid model")
+}
+
+#[test]
+fn multivariate_segment_marginals_match_the_scipy_chain_rule() {
+    let fixture = Fixture::load("math_offline_mv_segments");
+    let model = multivariate_t(&fixture);
+    assert_eq!(model.dims(), 3);
+    let worst = (0..model.observations())
+        .map(|a| row_error(&model, &fixture, "loglik", a, |_| 1.0))
+        .fold(0.0, f64::max);
+    check(
+        "multivariate segment marginals against scipy",
+        worst,
+        SEGMENTS,
+    );
+}
+
+/// The largest error of the rows `starts` of a fixture, relative to the
+/// size of the value.
+fn exact_relative_error(name: &str) -> f64 {
+    let fixture = Fixture::load(name);
+    let model = multivariate_t(&fixture);
+    fixture
+        .indices("starts")
+        .into_iter()
+        .map(|start| row_error(&model, &fixture, "loglik", start, |e| e.abs().max(1.0)))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn multivariate_segment_marginals_match_exact_sums_far_from_zero() {
+    let mut worst = 0.0_f64;
+    for offset in ["1e04", "1e06", "1e08", "1e10"] {
+        for prior_mean in ["zero", "data"] {
+            let name = format!("math_offline_mv_exact_{offset}_{prior_mean}");
+            worst = worst.max(exact_relative_error(&name));
+        }
+    }
+    check(
+        "multivariate segment marginals against exact sums, relative",
+        worst,
+        EXACT_RELATIVE,
+    );
+}
+
+#[test]
+fn multivariate_segment_marginals_match_exact_sums_across_regimes() {
+    for noise in ["constant", "quiet", "noisy"] {
+        let worst = exact_relative_error(&format!("math_offline_mv_exact_regimes_{noise}"));
+        check(
+            &format!("multivariate segment marginals, {noise} regimes, relative"),
+            worst,
+            MV_REGIMES_RELATIVE,
+        );
+    }
+}
+
+#[test]
+fn multivariate_t_posterior_matches_the_enumeration() {
+    for name in ["const", "geometric", "negative_binomial"] {
+        let fixture = Fixture::load(&format!("math_offline_mv_enumeration_{name}"));
+        let worst = enumeration_error(&fixture, &multivariate_t(&fixture));
+        check(
+            &format!("multivariate enumeration, {name} prior"),
+            worst,
+            ENUMERATION,
+        );
+    }
+}
+
+#[test]
+fn one_dimension_is_the_univariate_model() {
+    // A Wishart prior in one dimension is a Gamma prior with shape `dof / 2`
+    // and rate `Psi / 2`.
+    let fixture = Fixture::load("math_offline_segments");
+    let data = fixture.values("data");
+    let [alpha, beta, kappa, mu] = ["alpha", "beta", "kappa", "mu"].map(|k| fixture.scalar(k));
+    let univariate = student_t(&fixture);
+    let model = SegmentMultivariateT::new(data, 2.0 * alpha, kappa, &[mu], &[2.0 * beta]).unwrap();
+    let mut worst = 0.0_f64;
+    for start in 0..data.len() {
+        let mut expected = vec![0.0; data.len() - start];
+        let mut row = expected.clone();
+        univariate.log_marginals(start, &mut expected);
+        model.log_marginals(start, &mut row);
+        for (a, e) in row.iter().zip(&expected) {
+            worst = worst.max((a - e).abs());
+        }
+    }
+    check(
+        "one dimension against SegmentStudentT",
+        worst,
+        MV_ONE_DIMENSION,
+    );
 }
 
 fn tabulated_fixtures() -> Vec<Fixture> {
@@ -524,5 +650,60 @@ fn invalid_input_is_rejected() {
     assert_eq!(
         offline_changepoint_marginals_with(&model, &prior, &mut || true),
         Err(Error::Interrupted)
+    );
+}
+
+#[test]
+fn the_multivariate_model_rejects_invalid_input() {
+    let data = [0.1, 0.4, -0.3, 2.0, 1.5, -0.7];
+    let (mu, psi) = ([0.0, 0.0], [3.0, 0.5, 0.5, 2.0]);
+    let new = |data: &[f64], dof: f64, kappa: f64, mu: &[f64], psi: &[f64]| {
+        SegmentMultivariateT::new(data, dof, kappa, mu, psi).map(|model| model.observations())
+    };
+    assert_eq!(new(&data, 3.0, 1.0, &mu, &psi), Ok(3));
+    // The lower triangle is the matrix.
+    assert_eq!(new(&data, 3.0, 1.0, &mu, &[3.0, f64::NAN, 0.5, 2.0]), Ok(3));
+
+    for (name, dof, kappa, mu) in [
+        ("dof", 1.0, 1.0, mu),
+        ("dof", f64::INFINITY, 1.0, mu),
+        ("dof", 1e307, 1.0, mu),
+        ("kappa", 3.0, 0.0, mu),
+        ("kappa", 3.0, f64::NAN, mu),
+        ("mu", 3.0, 1.0, [0.0, f64::INFINITY]),
+        // The square of the distance to the data overflows.
+        ("mu", 3.0, 1.0, [0.0, 1e200]),
+    ] {
+        let error = new(&data, dof, kappa, &mu, &psi).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidPrior { name: n, .. } if n == name),
+            "{name}: {error:?}"
+        );
+    }
+    for indefinite in [[1.0, 2.0, 2.0, 1.0], [0.0, 0.0, 0.0, 1.0]] {
+        assert_eq!(
+            new(&data, 3.0, 1.0, &mu, &indefinite),
+            Err(Error::NotPositiveDefinite { name: "psi" })
+        );
+    }
+    for (name, expected, data, mu, psi) in [
+        ("mu", 1, &data[..], &[][..], &[][..]),
+        ("psi", 4, &data[..], &mu[..], &psi[..3]),
+        ("data", 6, &data[..5], &mu[..], &psi[..]),
+    ] {
+        let error = new(data, 3.0, 1.0, mu, psi).unwrap_err();
+        assert!(
+            matches!(error, Error::BufferLength { name: n, expected: e, .. } if n == name && e == expected),
+            "{name}: {error:?}"
+        );
+    }
+    assert_eq!(new(&[], 3.0, 1.0, &mu, &psi), Err(Error::EmptyData));
+    assert_eq!(
+        new(&[0.0, 0.0, 0.0, f64::NAN], 3.0, 1.0, &mu, &psi),
+        Err(Error::NonFiniteObservation { index: 1 })
+    );
+    assert_eq!(
+        new(&[1e200, 0.0, -1e200, 0.0], 3.0, 1.0, &mu, &psi),
+        Err(Error::ScatterOverflow)
     );
 }
