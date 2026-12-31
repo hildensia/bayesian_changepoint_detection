@@ -293,8 +293,8 @@ classes in these ways:
   classes take several dimensions and sum their log marginals. `PerDimension`
   does the same with one model per dimension, and the extension always wraps
   the three models in it. It takes one prior for every dimension, and the
-  Python package rejects a prior parameter that is a tensor of several
-  values, which the Python classes broadcast. An error that names an
+  Python package rejects an `mu0` that is a tensor of several values, which
+  the Python classes broadcast. An error that names an
   observation is that of the first such observation over all the dimensions.
 - `SegmentNormalKnownVariance::new` rejects a `variance` or a `prior_variance`
   that is infinite, a `prior_variance` whose product with the number of

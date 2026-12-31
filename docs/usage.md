@@ -292,8 +292,8 @@ The backends differ in these ways:
   60-digit arithmetic, and those of PyTorch within 3.0e-9.
 - `StudentT`, `NormalKnownVariance`, and `Poisson` sum the log marginals of the
   dimensions of `[T, D]` data on both backends, with one prior for every
-  dimension. Rust rejects a prior parameter that is a tensor of `D` values, which
-  PyTorch broadcasts. For `Poisson`, the limit of 2^53 holds for the counts of
+  dimension. Rust rejects an `mu0` that is a tensor of `D` values, which PyTorch
+  broadcasts. For `Poisson`, the limit of 2^53 holds for the counts of
   each dimension.
 - With `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`, the first
   two differences are 6.9e-11, on 1,000 points of 5 dimensions, and 7.1e-7.
@@ -302,7 +302,7 @@ The backends differ in these ways:
   segment. On the series with level shifts, the segment log likelihoods of Rust
   are within 3.9e-14 of exact arithmetic and those of PyTorch within 2.9e-7. On
   three series with a regime at 1e8 next to one at 0, those of Rust are within
-  4.5e-13 and those of PyTorch are off by 19 to 130 nats.
+  4.5e-13, and those of PyTorch are off by 19 to 130 nats on the two with noise.
 - For these two models, Rust rejects a series whose squares overflow float64.
   PyTorch returns `-inf` for every segment.
 - Rust rejects data of shape `[T, 0]`. In PyTorch, the three models that sum over

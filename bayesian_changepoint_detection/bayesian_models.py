@@ -533,8 +533,8 @@ def offline_changepoint_detection(
       arithmetic, and those of Torch within 3.0e-9.
     - ``StudentT``, ``NormalKnownVariance`` and ``Poisson`` sum the log
       marginals of the dimensions of ``[T, D]`` data, as in Torch, with one
-      prior for every dimension. A prior parameter that is a tensor of
-      ``D`` values raises ``ValueError``, where Torch broadcasts it. For
+      prior for every dimension. An ``mu0`` that is a tensor of ``D``
+      values raises ``ValueError``, where Torch broadcasts it. For
       ``Poisson`` the limit of 2^53 holds for the counts of each dimension.
     - For ``IndependentFeaturesLikelihood`` and
       ``FullCovarianceLikelihood``, the scatter of a segment is a sum of
@@ -543,7 +543,8 @@ def offline_changepoint_detection(
       deviations, the segment log likelihoods of Rust stay within 3.9e-14
       nats of exact arithmetic and those of Torch within 2.9e-7. With a
       regime at 1e8 next to one at 0, those of Rust stay within 4.5e-13
-      nats and those of Torch are off by 19 to 130 nats.
+      nats, and those of Torch are off by 19 to 130 nats when the regimes
+      have noise.
     - For these two, a series whose squares overflow float64 raises
       ``ValueError``. Torch returns ``-inf`` for every segment.
     - Data of shape ``[T, 0]`` raise ``ValueError``. In Torch the three

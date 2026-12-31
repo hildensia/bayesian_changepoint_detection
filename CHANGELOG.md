@@ -20,8 +20,8 @@ All notable changes to this project are documented here. The format follows
   chain rule of `scipy` predictives, with exact rational arithmetic at offsets
   up to 1e10, with an enumeration of all segmentations and with Torch. Rust
   takes the scatter of a segment relative to its first observation: next to
-  a regime at 1e8 its segment log likelihoods stay within 4.5e-13 nats of
-  exact arithmetic, where those of Torch are off by 19 to 130 nats. Torch
+  a noisy regime at 1e8 its segment log likelihoods stay within 4.5e-13 nats
+  of exact arithmetic, where those of Torch are off by 19 to 130 nats. Torch
   results do not change. "On the Rust backend" in `docs/usage.md` lists the
   differences, and
   `benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md`

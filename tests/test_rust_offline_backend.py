@@ -486,6 +486,19 @@ def test_the_legacy_truncation_is_rejected():
         table(torch.zeros(5), PRIORS["const"](5), student_t(), truncate=-20.0)
 
 
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("make_likelihood", [student_t, normal_known_variance])
+def test_a_prior_mean_per_dimension_is_rejected(make_likelihood):
+    # Torch broadcasts it. The extension takes one prior for every dimension.
+    data = torch.tensor(make_data(30, dims=3)[0])
+    likelihood = make_likelihood(mu0=torch.zeros(3))
+    prior = PRIORS["const"](30)
+    assert torch.isfinite(offline_changepoint_marginals(data, prior, likelihood)).all()
+    with pytest.raises(ValueError, match="only one element tensors"):
+        marginals(data, prior, likelihood)
+
+
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
 @pytest.mark.parametrize("make_likelihood", LIKELIHOODS)
