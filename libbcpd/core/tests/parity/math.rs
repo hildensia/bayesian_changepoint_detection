@@ -116,4 +116,17 @@ fn posterior_matches_the_enumeration_of_all_segmentations() {
         enumeration_error::<f32, _>(name, Harmonic),
         ENUMERATION_F32,
     );
+    // The same hazard as a table of its values, one per observation.
+    let observations = Fixture::load(name).values("data").len();
+    let table: Vec<f64> = (0..observations).map(|r| Harmonic.probability(r)).collect();
+    check(
+        "table of hazards f64",
+        enumeration_error::<f64, _>(name, table.as_slice()),
+        ENUMERATION_F64,
+    );
+    check(
+        "table of hazards f32",
+        enumeration_error::<f32, _>(name, table),
+        ENUMERATION_F32,
+    );
 }

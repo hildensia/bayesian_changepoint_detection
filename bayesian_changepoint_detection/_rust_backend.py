@@ -5,7 +5,9 @@ The Rust backend of the detectors (experimental).
 this package, built from ``libbcpd/python``. The extension takes numbers, not
 callables, and knows the models listed here. ``parse_model`` (online) and
 ``parse_offline_model`` (offline) turn the likelihood, and online the hazard,
-into those numbers, and reject what has no counterpart in Rust.
+into those numbers, and reject what has no counterpart in Rust. A hazard that
+is not ``partial(constant_hazard, lam)`` stays a callable, and
+``_hazard_table`` evaluates it over the run lengths that the recursion reads.
 ``bayesian_models`` evaluates the prior function and rejects a finite
 ``truncate``.
 """
@@ -31,12 +33,18 @@ except ImportError as error:
 BACKENDS = ("torch", "rust")
 
 
-class RustModel(NamedTuple):
-    """The model the extension runs: ``lam`` of the constant hazard and a
-    likelihood, as the tuple of its name in the extension and its prior
-    parameters. An observation has ``dims`` values."""
+# Run lengths in the first table of hazards of a streaming detector. The
+# table doubles when the stream reaches its end.
+_HAZARD_BLOCK = 1024
 
-    lam: float
+
+class RustModel(NamedTuple):
+    """The model the extension runs: a hazard and a likelihood, as the tuple
+    of its name in the extension and its prior parameters. ``hazard`` is the
+    float ``lam`` of ``constant_hazard(lam)``, or any other hazard function
+    as the caller passed it. An observation has ``dims`` values."""
+
+    hazard: Union[float, Callable]
     likelihood: tuple
     dims: int
 
@@ -183,9 +191,9 @@ def parse_model(
 ) -> RustModel:
     """The arguments of a detector as a ``RustModel``.
 
-    Raises ``ValueError`` for a hazard, a likelihood or a device that the
-    extension does not support, and for a likelihood that has seen data. The
-    extension checks the values of the numbers.
+    Raises ``ValueError`` for a likelihood or a device that the extension
+    does not support, and for a likelihood that has seen data. The extension
+    checks the values of the numbers.
     """
     if device.type != "cpu":
         raise ValueError(f'backend="rust" runs on the CPU only, got device {device}')
@@ -204,7 +212,7 @@ def parse_model(
             f"{kind.__name__} for each run"
         )
     likelihood, dims = _ONLINE_LIKELIHOODS[kind](likelihood_model)
-    return RustModel(_constant_hazard_lam(hazard_function), likelihood, dims)
+    return RustModel(_read_hazard(hazard_function), likelihood, dims)
 
 
 def _has_seen_observations(likelihood_model: online_likelihoods.BaseLikelihood) -> bool:
@@ -243,12 +251,14 @@ def parse_offline_model(
     return functools.partial(_OFFLINE_LIKELIHOODS[kind], likelihood_model)
 
 
-def _constant_hazard_lam(hazard_function: Callable) -> float:
-    """``lam`` of ``partial(bcpd.constant_hazard, lam)``.
+def _read_hazard(hazard_function: Callable) -> Union[float, Callable]:
+    """``lam`` of ``partial(bcpd.constant_hazard, lam)``, or ``hazard_function``
+    itself.
 
-    Only a partial can be read this way. Evaluating an arbitrary callable at
-    some run lengths would not show that it is constant at the others. A
-    subclass of ``partial`` can compute anything, so it is rejected too.
+    Only that partial can be read as a number. Evaluating another callable at
+    some run lengths would not show that it is constant at the others, and a
+    subclass of ``partial`` can compute anything. ``_hazard_table`` evaluates
+    those.
     """
     if (
         type(hazard_function) is functools.partial
@@ -258,10 +268,29 @@ def _constant_hazard_lam(hazard_function: Callable) -> float:
         # a partial that cannot take a run length or has an invalid `lam`.
         hazard_function(torch.zeros(1))
         return float(hazard_function.args[0])
-    raise ValueError(
-        'backend="rust" supports one hazard, functools.partial(constant_hazard, '
-        f"lam), got {hazard_function!r}"
-    )
+    return hazard_function
+
+
+def _hazard_table(hazard_function: Callable, start: int, stop: int):
+    """The hazard at the run lengths ``start .. stop - 1``, as a float64
+    NumPy vector of the float32 values that the Torch recursion would use.
+
+    The call is the one of the Torch recursion before observation
+    ``stop - 1``, on every run length from 0. Torch calls the function again
+    before each observation, so the two backends agree only for a function
+    whose value at a run length depends on nothing else.
+    """
+    run_lengths = torch.arange(stop, dtype=torch.float32)
+    # as_tensor also accepts a Python float or a NumPy array, as in Torch.
+    hazard = torch.as_tensor(
+        hazard_function(run_lengths), dtype=torch.float32, device="cpu"
+    ).detach()
+    if hazard.dim() > 1 or hazard.numel() not in (1, stop):
+        raise ValueError(
+            "the hazard function must return one probability per run length, "
+            f"got shape {list(hazard.shape)} for {stop} run lengths"
+        )
+    return hazard.expand(stop)[start:].to(torch.float64).contiguous().numpy()
 
 
 def _load_extension():
@@ -306,8 +335,12 @@ def online_changepoint_detection(
     # Torch allocates R, so a series too long for memory raises the same
     # error on both backends. The extension writes every entry.
     R = torch.empty(side, side, dtype=torch.float32, device="cpu")
+    hazard = model.hazard
+    if not isinstance(hazard, float):
+        # Observation t starts from the run lengths 0 .. t.
+        hazard = _hazard_table(hazard, 0, len(series))
     map_run_lengths = extension.online_changepoint_detection(
-        series, R.numpy(), model.lam, model.likelihood
+        series, R.numpy(), hazard, model.likelihood
     )
     return R, torch.from_numpy(map_run_lengths)
 
@@ -361,7 +394,14 @@ def offline_changepoint_marginals(
 
 class RustDetector:
     """The recursion and its state in the extension, for
-    ``OnlineChangepointDetector``."""
+    ``OnlineChangepointDetector``.
+
+    The extension holds a hazard that is not constant as a table. The table
+    starts with ``_HAZARD_BLOCK`` run lengths and at least doubles when an
+    update would read past its end, so a stream of ``n`` observations calls
+    the hazard function about ``log2(n / _HAZARD_BLOCK)`` times. With
+    ``max_run_length`` it stops at ``max_run_length + 1`` values.
+    """
 
     def __init__(self, model: RustModel, max_run_length: Optional[int]):
         if max_run_length is not None:
@@ -369,9 +409,32 @@ class RustDetector:
             # no stream reaches this bound.
             max_run_length = min(max_run_length, sys.maxsize)
         self._dims = model.dims
+        # The run lengths that the posterior can hold, and the table covers.
+        self._limit = None if max_run_length is None else max_run_length + 1
+        self._covered = 0
+        hazard = model.hazard
+        self._hazard_function = None if isinstance(hazard, float) else hazard
+        if self._hazard_function is not None:
+            self._covered = self._bounded(_HAZARD_BLOCK)
+            hazard = _hazard_table(self._hazard_function, 0, self._covered)
         self._detector = _load_extension().OnlineDetector(
-            model.lam, model.likelihood, max_run_length
+            hazard, model.likelihood, max_run_length
         )
+
+    def _bounded(self, run_lengths: int) -> int:
+        return run_lengths if self._limit is None else min(run_lengths, self._limit)
+
+    def _cover(self, observations: int) -> None:
+        """Extends the table of hazards for that many more observations."""
+        # An update from t observations starts from the run lengths 0 .. t.
+        needed = self._bounded(self._detector.t + observations)
+        if needed <= self._covered:
+            return
+        stop = self._bounded(max(needed, 2 * self._covered))
+        self._detector.extend_hazard(
+            _hazard_table(self._hazard_function, self._covered, stop)
+        )
+        self._covered = stop
 
     @property
     def t(self) -> int:
@@ -393,7 +456,12 @@ class RustDetector:
                 x = x.item()
             else:
                 x = x.to(torch.float64).numpy(force=True)
+        if self._hazard_function is not None:
+            self._cover(1)
         return torch.from_numpy(self._detector.update(x))
 
     def update_many(self, data: torch.Tensor) -> torch.Tensor:
-        return torch.from_numpy(self._detector.update_many(_rows(data, self._dims)))
+        rows = _rows(data, self._dims)
+        if self._hazard_function is not None:
+            self._cover(len(rows))
+        return torch.from_numpy(self._detector.update_many(rows))

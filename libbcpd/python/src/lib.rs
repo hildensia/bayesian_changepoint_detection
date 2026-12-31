@@ -21,8 +21,8 @@
 use std::borrow::Cow;
 
 use bcpd::{
-    ConstantHazard, Error, LengthPrior, Likelihood, MultivariateT, NormalKnownVariance, Poisson,
-    ProductSettings, Rejection, SegmentLikelihood, SegmentMultivariateT,
+    ConstantHazard, Error, Hazard, LengthPrior, Likelihood, MultivariateT, NormalKnownVariance,
+    Poisson, ProductSettings, Rejection, SegmentLikelihood, SegmentMultivariateT,
     SegmentNormalKnownVariance, SegmentPoisson, SegmentStudentT, StudentT,
 };
 use numpy::{
@@ -33,7 +33,49 @@ use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
-type Detector = bcpd::OnlineDetector<f32, ConstantHazard, Model>;
+type Detector = bcpd::OnlineDetector<f32, Rate, Model>;
+
+/// The hazard of the extension: `constant_hazard(lam)` as the float `lam`,
+/// or any other hazard as a float64 vector of its value at the run lengths
+/// `0, 1, ...`.
+#[derive(FromPyObject)]
+enum RateArgument<'py> {
+    // First, because an array of one value also converts to a float.
+    Table(PyReadonlyArray1<'py, f64>),
+    Lam(f64),
+}
+
+enum Rate {
+    Constant(ConstantHazard),
+    Table(Vec<f64>),
+}
+
+impl Rate {
+    fn parse(hazard: &RateArgument<'_>) -> PyResult<Self> {
+        match hazard {
+            RateArgument::Lam(lam) => ConstantHazard::new(*lam)
+                .map(Self::Constant)
+                .map_err(value_error),
+            RateArgument::Table(table) => Ok(Self::Table(contiguous(table).into_owned())),
+        }
+    }
+}
+
+impl Hazard for Rate {
+    fn probability(&self, run_length: usize) -> f64 {
+        match self {
+            Self::Constant(hazard) => hazard.probability(run_length),
+            Self::Table(table) => table.probability(run_length),
+        }
+    }
+
+    fn run_lengths(&self) -> Option<usize> {
+        match self {
+            Self::Constant(hazard) => hazard.run_lengths(),
+            Self::Table(table) => table.run_lengths(),
+        }
+    }
+}
 
 /// The online likelihoods of the extension. An observation is a row of
 /// [`dims`](Model::dims) values, also for a univariate model.
@@ -159,11 +201,11 @@ fn value_error(error: Error) -> PyErr {
 }
 
 fn new_detector(
-    lam: f64,
+    hazard: &RateArgument<'_>,
     likelihood: &Bound<'_, PyTuple>,
     max_run_length: Option<usize>,
 ) -> PyResult<Detector> {
-    let hazard = ConstantHazard::new(lam).map_err(value_error)?;
+    let hazard = Rate::parse(hazard)?;
     let likelihood = Model::parse(likelihood)?;
     Detector::new(hazard, likelihood, max_run_length).map_err(value_error)
 }
@@ -244,17 +286,18 @@ fn transpose_lower_triangle(matrix: &mut [f32], side: usize) {
 /// `data` holds `n` float64 observations, one per row. `out` is a
 /// C-contiguous float32 array of shape `(n + 1, n + 1)`, and every entry of
 /// it is overwritten: `out[r, t]` is `P(run length = r | the first t
-/// observations)`. Returns the MAP run length after `0, 1, ..., n`
+/// observations)`. `hazard` is `lam` or a table of at least `n` values (see
+/// [`RateArgument`]). Returns the MAP run length after `0, 1, ..., n`
 /// observations, as int64.
 #[pyfunction]
 fn online_changepoint_detection<'py>(
     py: Python<'py>,
     data: PyReadonlyArray2<'py, f64>,
     mut out: PyReadwriteArray2<'py, f32>,
-    lam: f64,
+    hazard: RateArgument<'py>,
     likelihood: &Bound<'py, PyTuple>,
 ) -> PyResult<Bound<'py, PyArray1<i64>>> {
-    let mut detector = new_detector(lam, likelihood, None)?;
+    let mut detector = new_detector(&hazard, likelihood, None)?;
     check_dims(&data, detector.likelihood().dims())?;
     let data = rows(&data);
     let observations = data.len() / detector.likelihood().dims();
@@ -450,21 +493,37 @@ enum Observation<'py> {
 
 /// The detector fed one observation, or one batch, at a time.
 ///
-/// With `max_run_length = k` it keeps run lengths `0..=k` only. Any use from
-/// a second thread during an update raises `RuntimeError`.
+/// With `max_run_length = k` it keeps run lengths `0..=k` only. `hazard` is
+/// `lam` or a table (see [`RateArgument`]). An update from `t` observations
+/// reads the table at the run lengths up to `t`, or up to `k` with a bound,
+/// and `extend_hazard` adds values to it. Any use from a second thread
+/// during an update raises `RuntimeError`.
 #[pyclass(module = "bayesian_changepoint_detection._native")]
 struct OnlineDetector(Detector);
 
 #[pymethods]
 impl OnlineDetector {
     #[new]
-    #[pyo3(signature = (lam, likelihood, max_run_length=None))]
+    #[pyo3(signature = (hazard, likelihood, max_run_length=None))]
     fn new(
-        lam: f64,
+        hazard: RateArgument<'_>,
         likelihood: &Bound<'_, PyTuple>,
         max_run_length: Option<usize>,
     ) -> PyResult<Self> {
-        new_detector(lam, likelihood, max_run_length).map(Self)
+        new_detector(&hazard, likelihood, max_run_length).map(Self)
+    }
+
+    /// Appends the hazard at the next run lengths to the table.
+    fn extend_hazard(&mut self, values: PyReadonlyArray1<'_, f64>) -> PyResult<()> {
+        match self.0.hazard_mut() {
+            Rate::Table(table) => {
+                table.extend_from_slice(&contiguous(&values));
+                Ok(())
+            }
+            Rate::Constant(_) => Err(PyValueError::new_err(
+                "the hazard of this detector is constant and takes no table",
+            )),
+        }
     }
 
     /// The number of observations processed so far.

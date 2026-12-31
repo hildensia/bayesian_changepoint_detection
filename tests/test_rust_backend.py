@@ -29,7 +29,6 @@ from bayesian_changepoint_detection import (
     changepoint_probabilities,
     constant_hazard,
     get_map_changepoints,
-    negative_binomial_hazard,
     offline_likelihoods,
     online_changepoint_detection,
     online_likelihoods,
@@ -241,13 +240,6 @@ def test_underflow_gives_one_changepoint_in_the_batch_detector():
 # --- models and arguments that the extension does not support ----------------
 
 
-class CustomPartial(partial):
-    """A subclass may compute anything, as a likelihood subclass may."""
-
-    def __call__(self, r):
-        return torch.clamp((r + 1) / 100, max=0.5)
-
-
 class CustomStudentT(online_likelihoods.StudentT):
     """A subclass may compute anything, so it is not a ``StudentT`` here."""
 
@@ -259,17 +251,6 @@ def used_likelihood():
 
 
 UNSUPPORTED = {
-    "lambda": (lambda r: constant_hazard(50, r), None, "constant_hazard, lam"),
-    "negative-binomial": (
-        partial(negative_binomial_hazard, 3, 0.02),
-        None,
-        "constant_hazard, lam",
-    ),
-    "partial-subclass": (
-        CustomPartial(constant_hazard, 50),
-        None,
-        "constant_hazard, lam",
-    ),
     "subclass": (
         None,
         CustomStudentT,
