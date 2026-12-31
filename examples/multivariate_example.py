@@ -11,7 +11,6 @@ from functools import partial
 import matplotlib.pyplot as plt
 import torch
 
-# Import the refactored modules
 import bayesian_changepoint_detection as bcpd
 
 
@@ -26,7 +25,7 @@ def correlation_change_example():
         f"Using device: {device} (the default; device='auto' would pick {bcpd.get_device('auto')})"
     )
 
-    # Generate Xiang & Murphy's motivating example
+    # Generate Xuan & Murphy's motivating example
     print("Generating correlation change example...")
     partition, data = bcpd.generate_data.generate_correlation_change_example(
         min_length=100, max_length=150, seed=42, device=device
@@ -163,7 +162,7 @@ def general_multivariate_example():
     try:
         fig, axes = plt.subplots(2, 1, figsize=(12, 8))
 
-        # Plot first two dimensions of multivariate data
+        # Plot the data
         data_np = data.cpu().numpy()
         for i in range(min(4, data.shape[1])):
             axes[0].plot(

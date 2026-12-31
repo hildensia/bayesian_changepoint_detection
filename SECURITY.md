@@ -45,7 +45,8 @@ the issue is made public once the fix is on `master`. If no fix has been merged
 ## Scope
 
 This is a numerical library: it takes tensors or arrays in, runs Bayesian
-changepoint detection with PyTorch, and returns tensors. It has no network
+changepoint detection with PyTorch, and returns tensors. With `backend="rust"`
+the recursion runs in a compiled Rust extension. The library has no network
 code, does not read files on its own, and does not execute code from its
 inputs.
 

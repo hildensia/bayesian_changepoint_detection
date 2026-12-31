@@ -192,7 +192,7 @@ def generate_correlation_change_example(
     device: Optional[Union[str, torch.device]] = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
-    Generate the motivating example from Xiang & Murphy (2007).
+    Generate the motivating example from Xuan & Murphy (2007).
 
     Creates a 2D time series with three segments that have the same mean
     but different correlation structures, demonstrating changepoints that
@@ -235,7 +235,7 @@ def generate_correlation_change_example(
 
     References
     ----------
-    Xiang, X., & Murphy, K. (2007). Modeling changing dependency structure
+    Xuan, X., & Murphy, K. (2007). Modeling changing dependency structure
     in multivariate time series. ICML, 1055-1062.
     """
     device = get_device(device)

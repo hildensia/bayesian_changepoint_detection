@@ -50,27 +50,26 @@ class OnlineChangepointDetector:
     ----------
     hazard_function : callable
         Maps a tensor of run lengths to hazard probabilities, e.g.
-        ``partial(bcpd.constant_hazard, 250)``.
+        ``partial(constant_hazard, 250)``.
     likelihood_model : online_likelihoods.BaseLikelihood
-        A fresh online likelihood (``StudentT``, ``MultivariateT``). It is
-        updated in place and owned by the detector from now on; do not share
-        it with another detector or with ``online_changepoint_detection``.
+        A fresh likelihood from ``online_likelihoods``. The Torch backend
+        updates it in place, so do not share it with another detector or with
+        ``online_changepoint_detection``. The Rust backend only reads it.
     max_run_length : int or None, optional
         If given, keep run lengths ``0 .. max_run_length`` only: after each
         update, longer run lengths are dropped and the posterior is
         renormalized, and the likelihood's parameters for them are pruned.
         Memory and time per observation are then O(``max_run_length``)
-        instead of growing with the stream. The result is exact while fewer
-        than ``max_run_length`` observations have been seen; after that it is
-        the posterior conditioned on the current segment being at most
-        ``max_run_length`` long, which is a good approximation when segments
-        are shorter than that. Default None: exact, and memory grows by one
+        instead of growing with the stream. The result is exact for the
+        first ``max_run_length`` observations; after that it is the posterior
+        given that no run length exceeded ``max_run_length``, which is a good
+        approximation when segments are shorter than that. Default None: exact, and memory grows by one
         entry per observation.
     device : str, torch.device, or None, optional
         Device for the computation; defaults to the likelihood's device.
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default), or ``"rust"`` (experimental) for the extension
-        module ``bayesian_changepoint_rust``. ``"rust"`` supports the same
+        module ``_native``. ``"rust"`` supports the same
         models as ``online_changepoint_detection(..., backend="rust")``, and
         the Notes there list how the two backends differ. The detector then
         reads the hazard and the prior once, when it is created, so an
@@ -165,8 +164,8 @@ class OnlineChangepointDetector:
         ``P(run length = r | observations so far)`` for ``r = 0, 1, ...``.
 
         A copy, of length ``t + 1`` (or ``max_run_length + 1`` once the bound
-        is reached). Equal to ``R[:len, t]`` of ``online_changepoint_detection``
-        on the same data.
+        is reached). Without a bound, equal to ``R[:t + 1, t]`` of
+        ``online_changepoint_detection`` on the same data.
         """
         return self._state.posterior.clone()
 

@@ -2,7 +2,7 @@
 """
 Basic usage example for PyTorch-based Bayesian changepoint detection.
 
-This example demonstrates the basic functionality of the refactored library
+This example demonstrates the basic functionality of the library
 using both online and offline changepoint detection methods.
 """
 
@@ -11,7 +11,6 @@ from functools import partial
 import matplotlib.pyplot as plt
 import torch
 
-# Import the refactored modules
 import bayesian_changepoint_detection as bcpd
 
 

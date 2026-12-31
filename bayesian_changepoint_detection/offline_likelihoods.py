@@ -7,7 +7,7 @@ using PyTorch for efficient computation and GPU acceleration.
 All likelihoods expose two evaluation entry points:
 
 - ``pdf(data, t, s)``: log marginal likelihood of the segment ``data[t:s]``
-  (``s`` exclusive). Kept for backward compatibility.
+  (``s`` exclusive). Every likelihood must define it.
 - ``pdf_rows(data, t)``: log marginal likelihoods of ``data[t:s]`` for every
   ``s`` in ``t+1 .. n`` in a single vectorized pass. The dynamic programming
   driver uses this method; it is the reason offline detection runs in seconds
@@ -328,8 +328,8 @@ class StudentT(_CumsumLikelihood):
         mu0: float = 0.0,
     ):
         # ``device`` and ``cache_enabled`` keep their historical positions so
-        # ``StudentT("cpu")`` still works; the prior hyperparameters are new
-        # and keyword-only.
+        # ``StudentT("cpu")`` still works; the prior hyperparameters are
+        # keyword-only.
         super().__init__(device, cache_enabled)
         self.alpha0 = alpha0
         self.beta0 = beta0

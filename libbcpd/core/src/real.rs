@@ -13,8 +13,9 @@ mod sealed {
 ///
 /// The trait is sealed. Observations and prior parameters are always `f64`;
 /// `Real` is the precision of the run-length posterior and of the
-/// per-run-length statistics. `f32` matches the Torch backend, whose online
-/// state is float32 by design. `f64` matches the NumPy references.
+/// per-run-length statistics (`Poisson` keeps its statistics in `f64`).
+/// `f32` matches the Torch backend, whose online state is float32 by
+/// design. `f64` matches the NumPy references.
 pub trait Real:
     sealed::Sealed
     + Copy

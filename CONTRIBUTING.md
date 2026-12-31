@@ -6,6 +6,10 @@ wrong, such as the two unrelated `StudentT` classes and the index conventions.
 
 ## Development setup
 
+Install a [Rust toolchain](https://rustup.rs), 1.85 or later. The editable
+install compiles the module `bayesian_changepoint_detection/_native` from
+`libbcpd/` with optimization. Run it again after you change Rust code.
+
 ```bash
 git clone https://github.com/hildensia/bayesian_changepoint_detection.git
 cd bayesian_changepoint_detection
@@ -21,6 +25,9 @@ Before you push, run what CI runs:
 ruff check . && ruff format .
 pytest
 ```
+
+For a change under `libbcpd/`, also run
+[the checks of the Rust crates](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/libbcpd/README.md#run-the-checks).
 
 CI also runs the scripts and notebooks in `examples/`, builds the documentation
 site, and installs the built wheel in a clean environment. It tests Python 3.9 to
@@ -62,8 +69,9 @@ Other rules for tests:
   on an accelerator.
 - Mark a test that needs a GPU with `@pytest.mark.gpu`, and make it skip when
   there is none.
-- Register a new marker in `pyproject.toml`, or collection fails. A typo in a `-m` expression raises no
-  error and selects nothing, so check the collected count.
+- Register a new marker in `pyproject.toml`, or collection fails. A typo in a
+  `-m` expression raises no error and selects nothing, so check the collected
+  count.
 
 CI fails when coverage drops below 94% of statements. If your PR raises coverage,
 raise the floor in `.github/workflows/ci.yml`. Never lower it to make a PR pass.
@@ -75,9 +83,9 @@ page. The README is a short front page that links to the site, so put new materi
 in `docs/`.
 
 The home and citing pages include sections of `README.md`. HTML comments such as
-`--8<-- [start:intro]` mark those sections. Keep
-the markers when you edit the README. The API pages come from the docstrings. The
-test suite runs the Python blocks in `README.md` and `docs/*.md`.
+`--8<-- [start:intro]` mark those sections. Keep the markers when you edit the
+README. The API pages come from the docstrings. The test suite runs the Python
+blocks in `README.md` and `docs/*.md`.
 
 ```bash
 pip install -e ".[docs]"
@@ -108,7 +116,8 @@ maintainers and their agents. Never push to `master` directly, and never
 force-push to it. To undo something, open a PR that reverts it.
 
 1. Branch from the current `master` with `git switch -c <type>/<short-name>`. The
-   types are `fix`, `feat`, `docs`, `chore`, and `perf`.
+   types are `fix`, `feat`, `docs`, `perf`, `refactor`, `build`, `ci`, and
+   `chore`.
 2. Commit in small steps and push the branch to your fork.
 3. Open a PR against `hildensia/bayesian_changepoint_detection:master`. Say what
    changes, why, and how you verified it. Include the numbers for a numerical
@@ -123,7 +132,15 @@ PyPI credentials, and review settings need the repository owner.
 
 ## Releasing
 
-1. Bump `version` in `pyproject.toml`, the only place the version lives.
+The `CD` workflow stops at its first step for now, so steps 6 and 7 upload
+nothing. It does not build the compiled wheel of each platform yet, and it must
+before the next release.
+
+1. Bump `version` under `[workspace.package]` in `libbcpd/Cargo.toml`, the only
+   place the version lives, and run `cargo check` in `libbcpd/` so that
+   `Cargo.lock` follows. The crates and the Python distribution share it. Write
+   a pre-release as Cargo does, such as `1.4.0-rc.1`. Maturin converts it to
+   `1.4.0rc1`.
 2. Move the `[Unreleased]` section of `CHANGELOG.md` under a new
    `[X.Y.Z] — YYYY-MM-DD` heading.
 3. Update `version` and `date-released` in `CITATION.cff`, and the version in
@@ -143,7 +160,7 @@ PyPI credentials, and review settings need the repository owner.
     ```
 
 The release starts the `CD` workflow. It builds the sdist and the wheel, runs
-`twine check --strict`, and stops if the version in `pyproject.toml` does not
+`twine check --strict`, and stops if the version of the wheel does not
 match the tag. Then it uploads to PyPI with Trusted Publishing, which needs no
 stored token, and attaches both files to the GitHub release.
 

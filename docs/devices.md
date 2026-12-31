@@ -37,6 +37,8 @@ print(bcpd.get_map_changepoints(R).cpu())
   detector moves the data, the likelihood, and the output of the hazard there.
 - The offline detector needs float64, which MPS does not have. If you select
   MPS, it warns and runs on the CPU.
+- `backend="rust"` runs on the CPU only. It raises `ValueError` for another
+  device.
 - If CUDA fails with "no kernel image is available", install
   [the wheel for your card](installation.md#use-a-cuda-gpu).
 
@@ -68,8 +70,9 @@ The [full tables](https://github.com/hildensia/bayesian_changepoint_detection/bl
 have every size and the protocol.
 
 The GPU and the CPU both date from 2017. A newer GPU would probably win at
-shorter lengths, but we have not measured one. If you have timings from other hardware, open an issue with the GPU, the
-PyTorch version, the series length, and the dimension.
+shorter lengths, but we have not measured one. If you have timings from other
+hardware, open an issue with the GPU, the PyTorch version, the series length,
+and the dimension.
 
 On that CPU, the online detector was faster with one thread than with twelve at
 nearly every size. Try `torch.set_num_threads(1)`.

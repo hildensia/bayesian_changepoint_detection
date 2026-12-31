@@ -1,6 +1,6 @@
-//! Python bindings of [`bcpd`]: the extension module
-//! `bayesian_changepoint_rust`, which the Python package
-//! `bayesian_changepoint_detection` runs under `backend="rust"`.
+//! Python bindings of [`bcpd`]: the extension module `_native` of the Python
+//! package `bayesian_changepoint_detection`, which runs it under
+//! `backend="rust"`.
 //!
 //! The state of the online detector is `f32`, as in the Torch backend, and
 //! the offline recursions are `f64`. Series and results cross the boundary
@@ -452,7 +452,7 @@ enum Observation<'py> {
 ///
 /// With `max_run_length = k` it keeps run lengths `0..=k` only. Any use from
 /// a second thread during an update raises `RuntimeError`.
-#[pyclass(module = "bayesian_changepoint_rust")]
+#[pyclass(module = "bayesian_changepoint_detection._native")]
 struct OnlineDetector(Detector);
 
 #[pymethods]
@@ -521,7 +521,7 @@ impl OnlineDetector {
 
 /// The Rust backend of `bayesian_changepoint_detection` (experimental).
 #[pymodule]
-fn bayesian_changepoint_rust(module: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(online_changepoint_detection, module)?)?;
     module.add_function(wrap_pyfunction!(offline_changepoint_detection, module)?)?;
     module.add_function(wrap_pyfunction!(offline_changepoint_marginals, module)?)?;

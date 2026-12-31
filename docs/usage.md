@@ -95,15 +95,8 @@ PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
 neither backend falls back to the other. The two offline functions take the same
 argument, and [Offline detection](#on-the-rust-backend) describes it.
 
-The extension is not on PyPI. Build it from a checkout of the repository, with
-[Rust](https://rustup.rs) 1.85 or later, and install the library from the same
-checkout:
-
-```bash
-git clone https://github.com/hildensia/bayesian_changepoint_detection.git
-cd bayesian_changepoint_detection
-pip install -e . ./libbcpd/python
-```
+The module is part of the package after 1.3.1, and no release has it yet.
+Until one does, [install from source](installation.md#install-from-source).
 
 ```python
 def prior():
@@ -121,21 +114,14 @@ map_run_lengths = detector.update_many(data)  # or detector.update(x), as above
 
 The results are CPU tensors with the types and shapes of the PyTorch ones, so
 `get_map_changepoints` and `changepoint_probabilities` accept them. The extension
-supports `functools.partial(bcpd.constant_hazard, lam)` with
+supports `functools.partial(constant_hazard, lam)` with
 `online_likelihoods.StudentT`, `online_likelihoods.NormalKnownVariance`,
 `online_likelihoods.Poisson`, or `online_likelihoods.MultivariateT`. Anything
 else raises `ValueError`.
 
-On a 2-core Intel laptop with one thread, the Rust backend took 1/15 of the time
-of PyTorch on 1,000 points, 1/5 on 5,000 points, and 1/10 per observation of a
-stream with `max_run_length=1000`. The
-[measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend.md)
-say how. With `MultivariateT` on 5 dimensions it took 1/11 of the time on 1,000
-points and 1/8 per observation of the stream
-([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md)).
-With `NormalKnownVariance` it took 1/21 of the time on 1,000 points and 1/13 per
-observation of the stream, and with `Poisson` 1/16 and 1/10
-([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md)).
+On a 2-core Intel laptop with one thread, the Rust backend took 1/5 to 1/21 of
+the time of PyTorch, depending on the likelihood and the series length.
+[Performance](performance.md#rust-backend-against-torch) has the table.
 
 The backends differ in these ways:
 
@@ -221,8 +207,8 @@ changepoint number `j`.
 
 ### On the Rust backend
 
-Both offline functions take `backend="rust"` (experimental). Build the extension
-as [Rust backend](#rust-backend-experimental) says.
+Both offline functions take `backend="rust"` (experimental).
+[Rust backend](#rust-backend-experimental) says which install has it.
 
 ```python
 likelihood = bcpd.offline_likelihoods.StudentT()
@@ -301,7 +287,7 @@ The backends differ in these ways:
   `alpha0 = 1e6`, the segment log likelihoods of Rust are within 9.5e-13 of
   60-digit arithmetic, and those of PyTorch within 3.0e-9.
 - Rust raises `MemoryError` when its transition matrix of `4 n^2` bytes does not
-  fit, where Torch raises `RuntimeError` for a table that does not fit.
+  fit, where PyTorch raises `RuntimeError` for a table that does not fit.
 - Rust raises `ValueError` for a finite `truncate` and for data that require a
   gradient. It does not move an MPS request to the CPU.
 - Rust reads the likelihood and caches no statistics on it.

@@ -10,7 +10,8 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
 try:
-    # Single source of truth is the "version" field in pyproject.toml. The
+    # Single source of truth is the workspace version in libbcpd/Cargo.toml,
+    # which Maturin writes to the metadata of the distribution. The
     # argument is the *distribution* name, renamed from "bayescd" in 1.1.0;
     # the fallback keeps an older install readable.
     __version__ = _version("bayesian-changepoint")

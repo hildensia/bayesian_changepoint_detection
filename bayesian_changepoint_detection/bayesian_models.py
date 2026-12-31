@@ -379,9 +379,9 @@ def offline_changepoint_detection(
         Log prior probability mass of a segment length: ``prior_function(l)``
         returns ``log P(length = l)`` for ``l = 1 .. T`` (Fearnhead's ``g``).
         Use ``const_prior``, ``geometric_prior`` or ``negative_binomial_prior``
-        with ``functools.partial``. The mass on lengths ``1 .. T - 1`` must be
-        below 1 (always true for a proper distribution; for ``const_prior``
-        this means ``p * (T - 1) < 1``).
+        with ``functools.partial``. The mass on lengths ``1 .. T - 1`` must not
+        exceed 1 (always true for a proper distribution; for ``const_prior``
+        this means ``p * (T - 1) <= 1``).
     likelihood_model : OfflineLikelihood
         Likelihood model for computing segment probabilities.
     truncate : float, optional
@@ -402,7 +402,7 @@ def offline_changepoint_detection(
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
-        ``bayesian_changepoint_rust``, on the CPU, for
+        ``_native``, on the CPU, for
         ``offline_likelihoods.StudentT``, ``NormalKnownVariance`` or
         ``Poisson`` on univariate data, or
         ``offline_likelihoods.MultivariateT``, with any ``prior_function``.
@@ -715,7 +715,7 @@ def offline_changepoint_marginals(
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the two passes on Torch tensors.
         ``"rust"`` (experimental) runs them in the extension module
-        ``bayesian_changepoint_rust``, under the conditions and with the
+        ``_native``, under the conditions and with the
         differences that ``offline_changepoint_detection`` lists. See Notes.
 
     Returns
@@ -916,7 +916,7 @@ def online_changepoint_detection(
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
-        ``bayesian_changepoint_rust``, on the CPU, for
+        ``_native``, on the CPU, for
         ``partial(bcpd.constant_hazard, lam)`` with the ``StudentT``,
         ``NormalKnownVariance``, ``Poisson`` or ``MultivariateT`` of
         ``online_likelihoods``. See Notes.
@@ -985,8 +985,8 @@ def online_changepoint_detection(
     evidence for a changepoint at position ``tau`` accumulates in the
     following columns as mass at run length ``k`` in column ``tau + k``.
     Versions 1.0.x returned the un-normalized ``R[0, t]`` under the name
-    ``changepoint_probs``; that quantity could not detect changepoints. This
-    version restores the pre-1.0 return value (the MAP run length) and adds
+    ``changepoint_probs``; that quantity could not detect changepoints. Version
+    1.1.0 restored the pre-1.0 return value (the MAP run length) and added
     ``changepoint_probabilities`` for the lagged probability.
 
     **What differs with** ``backend="rust"``. The return values have the same
@@ -1128,8 +1128,8 @@ def get_map_changepoints(
     After ``t`` observations the MAP run length ``r_t = argmax R[:, t]`` says
     the current segment began at data index ``t - r_t``. Whenever that implied
     start moves forward (the MAP run length drops), a changepoint is
-    reported at the new start. This is the classic BOCPD decision rule and is
-    what the pre-1.0 versions of this library exposed as ``maxes``.
+    reported at the new start. This is the classic BOCPD decision rule.
+    Versions before 1.0 returned the MAP run lengths as ``maxes``.
 
     Parameters
     ----------

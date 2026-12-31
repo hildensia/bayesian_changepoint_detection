@@ -34,7 +34,7 @@ licenses. Protocol, following TCPDBench:
   500 settings), keeping the best F1 and the best cover per series
   separately, as TCPDBench does;
 - ``offline, default``: ``offline_likelihoods.StudentT()`` and
-  ``const_prior(1 / (n + 1))``; changepoints are the peaks of the runs where
+  ``const_prior(p=1 / (n + 1))``; changepoints are the peaks of the runs where
   the marginal changepoint probability exceeds 0.5 (not part of TCPDBench,
   which has no Fearnhead-style offline method). The probability is read
   twice, from the changepoint table (``exp(Pcp).sum(0)`` of

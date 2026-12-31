@@ -78,10 +78,8 @@ All notable changes to this project are documented here. The format follows
   `OnlineChangepointDetector` (experimental): the recursion runs in a
   compiled extension module, for `partial(constant_hazard, lam)` with the
   univariate `online_likelihoods.StudentT`, on the CPU. The default stays
-  `backend="torch"`. The extension is a separate distribution that you build
-  from `libbcpd/python`, and it is not published. The dependencies of this
-  package do not change. "Rust backend" in `docs/usage.md` says how to build
-  it and how the backends differ.
+  `backend="torch"`. "Rust backend" in `docs/usage.md` says how the backends
+  differ, and "Changed" below says how the extension is packaged.
 - `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` (experimental, keyword-only, default
   `"torch"`): the recursions of Fearnhead (2006) run in the extension module,
@@ -130,10 +128,24 @@ All notable changes to this project are documented here. The format follows
 - The Cargo workspace of the Rust core moved from `rust/` to `libbcpd/`. The
   crate `bcp-core` is now `bcpd` in `libbcpd/core`, and `bcp-py` is
   `bcpd-python` in `libbcpd/python`. Rust code that depends on the core
-  imports `bcpd` where it imported `bcp_core`. Build the extension with
-  `pip install ./libbcpd/python`. The extension module
-  `bayesian_changepoint_rust`, its distribution `bayesian-changepoint-rust`
-  and the Python API do not change.
+  imports `bcpd` where it imported `bcp_core`. The Python API does not
+  change.
+- The build backend is Maturin, and the distribution `bayesian-changepoint`
+  contains the compiled module of `backend="rust"`, as
+  `bayesian_changepoint_detection._native`. Up to 1.3.1 a checkout built it
+  as a second distribution, `bayesian-changepoint-rust`, which is gone.
+  A wheel is `abi3` for CPython 3.9 and later, one per platform, and no longer
+  pure Python. An install from the sdist or from a checkout needs a Rust
+  toolchain, 1.85 or later. Torch stays required and stays the default
+  backend, and results do not change.
+- `numpy>=1.21` is a dependency. `backend="rust"` needs it, and the second
+  distribution used to declare it.
+- The version lives in `libbcpd/Cargo.toml` under `[workspace.package]`. The
+  crates `bcpd` and `bcpd-python` take the version of the Python
+  distribution, 1.3.1, where they had 0.1.0.
+- A source tree that was never built has no `_native`. `backend="rust"` then
+  raises an `ImportError` that says to run `pip install -e .`, and the Torch
+  backend works.
 - `online_changepoint_detection` and `OnlineChangepointDetector` run the
   recursion of Adams & MacKay (2007) on float32 log probabilities. Up to
   1.3.1 they multiplied float32 probabilities, and a predictive density

@@ -1,4 +1,5 @@
-//! With `max_run_length` set, `OnlineDetector::update` allocates nothing.
+//! With `max_run_length` set, `OnlineDetector::update` allocates nothing,
+//! up to 16 dimensions.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

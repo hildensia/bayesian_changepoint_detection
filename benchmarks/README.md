@@ -72,8 +72,8 @@ details.
   and observations per second. The first 1,000 observations are cheaper,
   because `max_run_length` is not reached yet.
 - **Memory.** The JSON has the increase of the peak resident set size
-  (`ru_maxrss`) over its value after the first warm-up. It includes allocator slack,
-  so it is a coarse guide.
+  (`ru_maxrss`) over its value after the first warm-up. It includes allocator
+  slack, so it is a coarse guide.
 - **Detection quality.** Every timed call is scored against the true segment
   starts with the F1 of van den Burg and Williams (2020), at a margin of 5
   observations. Offline detections are the peaks of runs where the marginal

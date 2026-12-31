@@ -2,7 +2,7 @@
 Benchmark offline changepoint detection on CPU.
 
 Reproduces the scenario from GitHub issue #47 (1000 data points), plus
-smaller sizes, and reports wall-clock seconds per phase.
+smaller sizes, and reports wall-clock seconds for each.
 
 Run:  python examples/benchmark_offline.py
 """

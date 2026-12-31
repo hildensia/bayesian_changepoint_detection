@@ -44,18 +44,29 @@ pip install -e ".[dev]"
 pytest
 ```
 
+The build backend is Maturin. The install needs a Rust toolchain, 1.85 or
+later, and compiles `libbcpd/python` into the extension module
+`bayesian_changepoint_detection/_native`, with optimization. Run it again
+after a change to Rust code. The version of the distribution and of the
+crates is `[workspace.package] version` in `libbcpd/Cargo.toml`.
+
 CI lints with ruff (`ruff check` and `ruff format --check`, config in
 `pyproject.toml`); run both before pushing, or `pre-commit install` once.
 Tests must pass without a GPU.
 
-CI runs the Python suite without the Rust extension on Linux x86-64. The
-Rust jobs build the extension as one `abi3` wheel per platform (Linux
-x86-64, Linux ARM64, macOS ARM64, Windows x86-64), run `cargo test` for
-`bcpd` on each, and run the Python tests with the wheel: the whole
-suite on Linux x86-64, the tests that reach the extension on the other
-three. `rust-msrv` builds with the `rust-version` of `libbcpd/Cargo.toml`. The
+The `test` job of CI runs the Python suite on an editable install, on Linux
+x86-64. `wheels` builds the distribution as one `abi3` wheel per platform
+(Linux x86-64, Linux ARM64, macOS ARM64, Windows x86-64) and runs
+`cargo test` for `bcpd` on each. `test-wheel` runs the Python tests against
+the installed wheel: the whole suite on Linux x86-64, the tests that reach
+the extension on the other three. `build` builds the sdist and a wheel from
+it. `rust-msrv` builds with the `rust-version` of `libbcpd/Cargo.toml`. The
 wheels are workflow artifacts, and no job publishes them. The table is in
 "What CI checks" of `libbcpd/README.md`.
+
+The tests of `backend="rust"` skip themselves when the package has no
+`_native`, which happens only in a checkout that was never built. Every CI
+job that runs them first fails if the module does not load.
 
 Every test is marked `math` (checked against an independent computation
 of the same quantity: scipy, an exhaustive enumeration, a closed form from
@@ -74,10 +85,9 @@ Two things that surprise people:
   `"auto"` opts into an accelerator), and both detectors follow the
   likelihood's device. Still pass `device="cpu"` explicitly in tests unless
   the test is specifically about device handling.
-- Tests that need a GPU should carry `@pytest.mark.gpu` and skip themselves
-  when none is present. Most do; `test_device_consistency` in
-  `tests/test_integration.py` skips without the marker. Do not make a test
-  depend on an accelerator being present without a skip.
+- Tests that need a GPU carry `@pytest.mark.gpu` and skip themselves when
+  none is present. Do not make a test depend on an accelerator being present
+  without a skip.
 
 ## Layout
 
@@ -88,7 +98,7 @@ Two things that surprise people:
 | `bayesian_changepoint_detection/streaming.py` | `OnlineChangepointDetector`, the online recursion one observation at a time |
 | `bayesian_changepoint_detection/offline_likelihoods.py` | Segment likelihoods for the offline algorithm |
 | `bayesian_changepoint_detection/online_likelihoods.py` | Predictive likelihoods for the online algorithm |
-| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"`, online and offline: maps the hazard or the prior and the likelihood to numbers, and calls the optional extension module |
+| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"`, online and offline: maps the hazard or the prior and the likelihood to numbers, and calls the extension module `_native` |
 | `bayesian_changepoint_detection/priors.py` | Segment-length priors (offline) |
 | `bayesian_changepoint_detection/hazard_functions.py` | Hazard functions (online) |
 | `bayesian_changepoint_detection/device.py` | Device selection and tensor coercion |
@@ -96,7 +106,7 @@ Two things that surprise people:
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`), protocols in its README; `backend="rust"` against Torch (`rust_backend.py`), protocol in its docstring; results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
-| `libbcpd/` | Cargo workspace: `bcpd`, an experimental Rust core of the online detector and of the offline recursions, and `bcpd-python`, its Python bindings, the optional extension behind `backend="rust"`. Build, checks, fixtures and differences from Torch in `libbcpd/README.md` |
+| `libbcpd/` | Cargo workspace: `bcpd`, an experimental Rust core of the online detector and of the offline recursions, and `bcpd-python`, its Python bindings, which the root `pyproject.toml` builds into the extension module `_native` behind `backend="rust"`. Checks, fixtures and differences from Torch in `libbcpd/README.md` |
 | `docs/`, `mkdocs.yml` | Documentation site. Each topic lives on one page here, and `README.md` stays a short front page that links to it. `docs/index.md` and `docs/citing.md` include the README's `intro`, `features`, `quickstart` and `citation` sections through `<!-- --8<-- [start:name] -->` markers, so keep those markers intact |
 
 ## Things that are easy to get wrong

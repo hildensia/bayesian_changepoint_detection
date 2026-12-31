@@ -6,7 +6,7 @@ use crate::logspace::{log_add_exp, log_sum_exp};
 
 const NEG_INF: f64 = f64::NEG_INFINITY;
 
-/// `ln 2` in two parts. The high part has 32 trailing zero bits, so its
+/// `ln 2` in two parts. The high part has 32 significant bits, so its
 /// product with an exponent of `f64` is exact.
 const LN2_HIGH: f64 = 6.931_471_803_691_238e-1;
 const LN2_LOW: f64 = 1.908_214_929_270_587_7e-10;

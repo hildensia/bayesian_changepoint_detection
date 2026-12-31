@@ -14,8 +14,8 @@ the observations in a segment are independent draws from one distribution.
 | Vectors with independent dimensions | `IndependentFeaturesLikelihood` | no | yes |
 | Vectors with zero mean, covariance changes | `FullCovarianceLikelihood` | no | yes |
 
-The online and offline classes share names but are different classes. Import them
-through their module, as in `online_likelihoods.StudentT`.
+The online and offline classes share names but are different classes. Name them
+with their module, as in `online_likelihoods.StudentT`.
 
 Offline, `NormalKnownVariance` and `Poisson` also accept vectors and treat the
 dimensions as independent. `FullCovarianceLikelihood` misreads a change in mean

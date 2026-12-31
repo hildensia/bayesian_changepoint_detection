@@ -1,7 +1,7 @@
 # Rust core
 
 `libbcpd/` is a Cargo workspace with two crates. Both are experimental, and
-neither is published.
+neither is published on crates.io.
 
 - `bcpd` computes Bayesian changepoint detection. The online recursion
   (Adams and MacKay 2007) has the semantics of the Python detectors
@@ -11,8 +11,8 @@ neither is published.
   (Fearnhead 2006) have the semantics of `offline_changepoint_detection` and
   `offline_changepoint_marginals`, with the same four likelihoods.
 - `bcpd-python` wraps `bcpd` for Python, with PyO3 and rust-numpy. Maturin
-  builds it into the extension module `bayesian_changepoint_rust`, which the
-  Python package loads when a caller passes `backend="rust"`.
+  builds it into `bayesian_changepoint_detection._native`, the extension
+  module that the Python package runs when a caller passes `backend="rust"`.
 
 `bcpd` has no Python, PyO3 or NumPy dependency, so another Rust project
 can depend on it directly. Its one dependency is `libm`, for the log-gamma
@@ -20,28 +20,33 @@ function that `std` does not have.
 
 ## Build the Python extension
 
+The extension is part of the distribution `bayesian-changepoint`. The root
+`pyproject.toml` names Maturin as the build backend, this crate as
+`manifest-path` and `bayesian_changepoint_detection._native` as `module-name`.
 Install a [Rust toolchain](https://rustup.rs), 1.85 or later. Then run this
-command from the repository root, in the Python environment that has
-`bayesian-changepoint`:
+command from the repository root:
 
 ```bash
-pip install ./libbcpd/python
+pip install -e .
 ```
 
-`pip` downloads Maturin and builds with optimization. If you call Maturin
-yourself, pass `--release`, because `maturin develop` builds without
-optimization by default. `bayesian_changepoint_rust.BUILD_PROFILE` says which
+`pip` downloads Maturin, builds with optimization and puts the module in
+`bayesian_changepoint_detection/`. If you call Maturin yourself, pass
+`--release`, because `maturin develop` builds without optimization by
+default. `bayesian_changepoint_detection._native.BUILD_PROFILE` says which
 build you have.
+
+The workspace version in `Cargo.toml` is also the version of the Python
+distribution.
 
 The module uses the stable ABI of CPython (`abi3`), so one build loads on
 CPython 3.9 and later. A free-threaded CPython cannot load it. [What CI checks](#what-ci-checks)
 lists the platforms where the build is tested.
 
-Run the Python suite after a change to either crate. The tests of the Rust
-backend skip themselves when the extension is not installed:
+Build again and run the Python suite after a change to either crate:
 
 ```bash
-pip install ./libbcpd/python && pytest
+pip install -e . && pytest
 ```
 
 The section "Rust backend" of [`docs/usage.md`](../docs/usage.md) describes
@@ -50,8 +55,8 @@ its results differ from those of Torch.
 
 ## The extension module
 
-The module has three functions and one class. The Python package is their
-only intended caller, and it must come from the same checkout.
+The module has three functions and one class. The Python package that holds
+it is their only intended caller.
 
 - `online_changepoint_detection(data, out, lam, likelihood)` writes the
   run-length matrix to `out` and returns the MAP run lengths. `data` has one
@@ -94,15 +99,12 @@ long call. Do not write to the input array from another thread during a call.
   `libbcpd` and the crate is `bcpd`, because Cargo prefixes the library
   artifact of a crate with `lib`: a crate named `libbcpd` would build
   `liblibbcpd.rlib`.
-- The distribution `bayesian-changepoint-rust` and the module
-  `bayesian_changepoint_rust` have the same name, so `pip list` and a
-  traceback point at each other. The prefix is the name of the main
-  distribution, and the suffix is the value of `backend`. Those two names are
-  provisional until a release decides them. A short name such as `bcp` could
-  be confused with the R package `bcp`, which implements another algorithm.
-
-The classifier `Private :: Do Not Upload` in `python/pyproject.toml` makes
-PyPI reject an upload by mistake.
+- The extension module is `_native`, inside the Python package. The
+  underscore marks it as private. Up to 1.3.1 the checkout built it as a
+  second distribution, `bayesian-changepoint-rust`, with the module
+  `bayesian_changepoint_rust`.
+- A short name such as `bcp` could be confused with the R package `bcp`,
+  which implements another algorithm.
 
 ## Use the Rust crate
 
@@ -441,9 +443,11 @@ Every pull request runs these jobs of `.github/workflows/ci.yml`.
 | --- | --- | --- |
 | `rust` | Linux x86-64 | `cargo fmt`, `cargo clippy` and `cargo test` on stable Rust |
 | `rust-msrv` | Linux x86-64 | `cargo test -p bcpd` and `cargo check -p bcpd-python` on the `rust-version` of `Cargo.toml` |
-| `rust-wheels` | Linux x86-64, Linux ARM64, macOS ARM64, Windows x86-64 | `cargo test -p bcpd`, a release wheel, and one run of that wheel on Python 3.9 in an environment with nothing but NumPy |
-| `rust-backend` | Linux x86-64 | The whole Python suite with the wheel, on Python 3.9 and on 3.13 |
-| `rust-backend` | Linux ARM64, macOS ARM64, Windows x86-64 | `pytest -k "rust or docs_code_blocks"` with the wheel, on Python 3.13 |
+| `test` | Linux x86-64 | The whole Python suite on an editable install, on Python 3.9 to 3.13 |
+| `wheels` | Linux x86-64, Linux ARM64, macOS ARM64, Windows x86-64 | `cargo test -p bcpd`, a release wheel of the distribution, and one run of both backends from that wheel on Python 3.9, outside the checkout |
+| `test-wheel` | Linux x86-64 | The whole Python suite against the installed wheel, on Python 3.9 and on 3.13 |
+| `test-wheel` | Linux ARM64, macOS ARM64, Windows x86-64 | `pytest -k "rust or docs_code_blocks"` against the installed wheel, on Python 3.13 |
+| `build` | Linux x86-64 | The sdist, `cargo test -p bcpd` from the unpacked sdist, a wheel built from the sdist, and one run of both backends from that wheel |
 
 That `-k` expression selects the modules `tests/test_rust_*.py`, the `rust`
 case of every test that takes the `backend` fixture, and the code blocks of the
@@ -457,8 +461,8 @@ Windows runs less than the other platforms:
   because they need POSIX timers. No test checks that Ctrl-C interrupts a
   native call on Windows.
 
-`rust-wheels` uploads one wheel per platform as the workflow artifact
-`rust-wheel-<platform>`. No job publishes a wheel. The Linux wheels are built
+`wheels` uploads one wheel per platform as the workflow artifact
+`wheel-<platform>`. No job publishes a wheel. The Linux wheels are built
 in the `manylinux2014` container, so they need glibc 2.17 or later.
 
 CI does not check macOS on Intel, Windows on ARM64, or Linux with musl.

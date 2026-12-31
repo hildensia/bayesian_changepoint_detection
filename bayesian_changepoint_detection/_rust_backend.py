@@ -1,8 +1,8 @@
 """
 The Rust backend of the detectors (experimental).
 
-``backend="rust"`` runs a recursion in ``bayesian_changepoint_rust``, an
-extension module built from ``libbcpd/python``. The extension takes numbers, not
+``backend="rust"`` runs a recursion in ``_native``, the extension module of
+this package, built from ``libbcpd/python``. The extension takes numbers, not
 callables, and knows the models listed here. ``parse_model`` (online) and
 ``parse_offline_model`` (offline) are the only places that turn the arguments
 of a detector into those numbers, and they reject everything that has no
@@ -10,7 +10,6 @@ counterpart in Rust.
 """
 
 import functools
-import importlib
 import sys
 from typing import Callable, NamedTuple, Optional, Union
 
@@ -19,8 +18,16 @@ import torch
 from . import offline_likelihoods, online_likelihoods
 from .hazard_functions import constant_hazard
 
+# Every wheel and every install from the sdist has the module. A checkout
+# that was never built does not, and the Torch backend must still work there.
+# `_load_extension` raises with the error as the cause.
+_native_error = None
+try:
+    from . import _native
+except ImportError as error:
+    _native, _native_error = None, error
+
 BACKENDS = ("torch", "rust")
-_EXTENSION = "bayesian_changepoint_rust"
 
 
 class RustModel(NamedTuple):
@@ -257,18 +264,14 @@ def _constant_hazard_lam(hazard_function: Callable) -> float:
 
 
 def _load_extension():
-    # Not at the top of the module: the extension is optional, and importing
-    # the package must work without it.
-    try:
-        return importlib.import_module(_EXTENSION)
-    except ModuleNotFoundError as error:
-        if error.name != _EXTENSION:
-            raise
+    if _native is None:
         raise ImportError(
-            f'backend="rust" needs the extension module {_EXTENSION}, which is '
-            "not installed and not on PyPI. Build it from a checkout of the "
-            "repository, with a Rust toolchain: pip install ./libbcpd/python"
-        ) from error
+            'backend="rust" needs the extension module '
+            f"{__package__}._native, which this copy of the package could not "
+            "import. An installed wheel has it. In a checkout of the "
+            "repository, build it with a Rust toolchain: pip install -e ."
+        ) from _native_error
+    return _native
 
 
 def _series(data: torch.Tensor):

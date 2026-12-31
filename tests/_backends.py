@@ -4,9 +4,9 @@ from importlib.util import find_spec
 
 import pytest
 
-RUST_INSTALLED = find_spec("bayesian_changepoint_rust") is not None
+RUST_INSTALLED = find_spec("bayesian_changepoint_detection._native") is not None
 
 needs_rust = pytest.mark.skipif(
     not RUST_INSTALLED,
-    reason="needs the extension module of the Rust backend (libbcpd/README.md)",
+    reason="needs the extension module, which `pip install -e .` builds",
 )

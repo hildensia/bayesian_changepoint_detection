@@ -43,8 +43,9 @@ impl LengthPrior {
     }
 
     /// `g(l) = p` for every length `l = 1..=lengths`: `const_prior` of the
-    /// Python package. Every segmentation with the same number of
-    /// changepoints then has the same prior probability.
+    /// Python package. The prior probability of a segmentation then depends
+    /// only on its number of changepoints and on the length of its last
+    /// segment.
     ///
     /// # Errors
     ///
