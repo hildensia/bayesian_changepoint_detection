@@ -110,10 +110,26 @@ map_run_lengths = detector.update_many(data)  # or detector.update(x), as above
 
 The results are CPU tensors with the types and shapes of the PyTorch ones, so
 `get_map_changepoints` and `changepoint_probabilities` accept them. The extension
-supports `partial(bcpd.constant_hazard, lam)` with
-`bcpd.online_likelihoods.StudentT`, `bcpd.online_likelihoods.NormalKnownVariance`,
-`bcpd.online_likelihoods.Poisson`, or `bcpd.online_likelihoods.MultivariateT`.
-Anything else raises `ValueError`.
+supports `bcpd.online_likelihoods.StudentT`,
+`bcpd.online_likelihoods.NormalKnownVariance`, `bcpd.online_likelihoods.Poisson`,
+and `bcpd.online_likelihoods.MultivariateT`. Any other likelihood raises
+`ValueError`.
+
+The hazard can be any function. Rust reads `partial(bcpd.constant_hazard, lam)`
+as the number `lam`. It calls any other hazard function in Python, on all the
+run lengths at once, and runs the recursion on the table of its values:
+
+- `online_changepoint_detection` calls the function once, on the run lengths
+  `0` to `T - 1`.
+- `OnlineChangepointDetector` calls it on the run lengths `0` to `1023` when you
+  create it. When the stream reaches the end of the table, it calls the function
+  again on at least twice as many run lengths, always from 0. With
+  `max_run_length` the table ends at that run length.
+
+PyTorch calls the function before every observation. The two backends agree for
+a function whose value at a run length depends on nothing else, such as
+`bcpd.negative_binomial_hazard`. A function that depends on the number of run
+lengths in the call, or on when it is called, gives other results on Rust.
 
 On a 2-core Intel laptop with one thread, the Rust backend took
 [1/5 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
@@ -135,9 +151,15 @@ has the full list of priors that Rust rejects.
   it does not fit. At 100 dimensions that is 1.3 GB.
 - Rust reads the likelihood and does not update it. The posterior parameters stay
   in the extension.
-- A streaming detector on Rust reads the hazard and the prior when you create it.
-  You cannot pickle or deep-copy it. While one thread updates it, any use from
-  another thread raises `RuntimeError`.
+- Rust raises `ValueError` for a hazard outside `[0, 1]` or NaN, and names the run
+  length. The batch function raises before it processes any observation, and the
+  streaming detector at the update that reads the value. PyTorch does not check
+  the hazard, and raises only when no run length keeps a finite probability.
+- Rust raises `ValueError` for a hazard function that returns neither one value
+  nor one value per run length.
+- A streaming detector on Rust reads the prior when you create it, and the hazard
+  as described above. You cannot pickle or deep-copy it. While one thread updates
+  it, any use from another thread raises `RuntimeError`.
 
 Both backends raise `ValueError` when no run length keeps a positive probability.
 There are two causes. One is an observation whose squared distance to the mean,

@@ -71,11 +71,17 @@ class OnlineChangepointDetector:
         ``"torch"`` (default), or ``"rust"`` (experimental) for the extension
         module ``_native``. ``"rust"`` supports the same models as in
         ``online_changepoint_detection``, and the Notes there list how the
-        two backends differ. The detector then reads the hazard and the prior
-        once, when it is created, so an invalid ``lam`` raises there and not
-        at the first update. It cannot be pickled or deep-copied. While one
-        thread is in ``update`` or ``update_many``, any use of the detector
-        from another thread raises ``RuntimeError``.
+        two backends differ. The detector then reads the prior and
+        ``partial(constant_hazard, lam)`` once, when it is created, so an
+        invalid ``lam`` raises there and not at the first update. It calls
+        any other hazard function on the run lengths ``0 .. 1023`` when it
+        is created, and again on at least twice as many, always from 0,
+        when the stream reaches the end of that table. With
+        ``max_run_length`` the table ends there. A value outside ``[0, 1]``
+        raises ``ValueError`` at the update that reads it. The detector
+        cannot be pickled or deep-copied. While one thread is in ``update``
+        or ``update_many``, any use of the detector from another thread
+        raises ``RuntimeError``.
 
     Examples
     --------
