@@ -119,6 +119,7 @@ Result files are in [`results/`](results/).
 | [`2026-12-29-intel-i5-5257u-profile.md`](results/2026-12-29-intel-i5-5257u-profile.md) | What limits each workload in that baseline |
 | [`2026-12-29-intel-i5-5257u-rust-backend.md`](results/2026-12-29-intel-i5-5257u-rust-backend.md), [`2026-12-29-intel-i5-5257u-rust-backend-offline.md`](results/2026-12-29-intel-i5-5257u-rust-backend-offline.md) | `backend="rust"` against `backend="torch"`, online and offline, with `rust_backend.py` |
 | [`2026-12-30-intel-i5-5257u-rust-backend-multivariate.md`](results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md) | The same for the online `MultivariateT` on 5 dimensions |
+| [`2026-12-30-intel-i5-5257u-rust-backend-scalar.md`](results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md) | The same for the online `NormalKnownVariance` and `Poisson` |
 | [`2026-11-05-titan-xp-cuda.md`](results/2026-11-05-titan-xp-cuda.md) | The CUDA table in [`docs/devices.md`](../docs/devices.md) |
 
 ## Profiling

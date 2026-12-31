@@ -141,11 +141,14 @@ stream with `max_run_length=1000`. The
 say how. With `MultivariateT` on 5 dimensions it took 1/11 of the time on 1,000
 points and 1/8 per observation of the stream
 ([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md)).
+With `NormalKnownVariance` it took 1/21 of the time on 1,000 points and 1/13 per
+observation of the stream, and with `Poisson` 1/16 and 1/10
+([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md)).
 
 The backends differ in these ways:
 
 - Probabilities differ by float32 rounding, which grows with the run length. The
-  largest difference is 1.2e-5 on a benchmark series of 1,000 points and 8.1e-5
+  largest difference is 9.5e-6 on a benchmark series of 1,000 points and 7.2e-5
   on one of 5,000. There, Rust is within 2.3e-5 of a float64 recursion, and
   PyTorch is within 7.2e-5.
 - Rust rejects a prior with `alpha`, `beta`, or `kappa` that is not positive and
@@ -164,7 +167,7 @@ The backends differ in these ways:
 - For `Poisson`, Rust computes the density in float64 and rounds the result.
   PyTorch computes it in float32, where two `lgamma` terms cancel. On a stream
   of counts with `max_run_length=300`, Rust is within 1.6e-5 of a float64
-  recursion and PyTorch within 2.1e-4. The backends differ by up to 8.5e-4 on a
+  recursion and PyTorch within 2.1e-4. The backends differ by up to 8.2e-4 on a
   benchmark series of 5,000 counts.
 - For `Poisson`, the error for a value that is not a count names its position.
   PyTorch rounds the value to float32 before it checks, so it accepts

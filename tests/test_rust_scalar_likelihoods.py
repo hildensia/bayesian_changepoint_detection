@@ -56,7 +56,7 @@ def poisson(*prior):
 #
 # The tolerance bounds the absolute difference of a posterior probability
 # between the backends. Measured for NormalKnownVariance: at most 5.2e-6. For
-# Poisson: 2.1e-4 on the benchmark series here (8.5e-4 on the one of 5,000
+# Poisson: 2.1e-4 on the benchmark series here (8.2e-4 on the one of 5,000
 # points, which `benchmarks/rust_backend.py agreement` measures), and 7.8e-4
 # with a bound on the counts of 150 to 400. Torch computes the Poisson density in float32, as a
 # difference of two lgamma terms that reach 1e5 there. Rust computes it in

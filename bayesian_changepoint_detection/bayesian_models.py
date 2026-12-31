@@ -955,8 +955,8 @@ def online_changepoint_detection(
 
     **What differs with** ``backend="rust"``. The return values have the same
     types, dtypes and shapes. Probabilities differ by float32 rounding, which
-    grows with the run length: by 1.2e-5 on a benchmark series of 1,000
-    points, and by 8.1e-5 on one of 5,000. Otherwise:
+    grows with the run length: by 9.5e-6 on a benchmark series of 1,000
+    points, and by 7.2e-5 on one of 5,000. Otherwise:
 
     - A prior with ``alpha``, ``beta`` or ``kappa`` that is not positive and
       finite, or with ``mu`` not finite, raises ``ValueError`` before any
@@ -973,7 +973,7 @@ def online_changepoint_detection(
       float32. The classes accept those.
     - The ``Poisson`` density is computed in float64 and then rounded. Torch
       computes it in float32, where two ``lgamma`` terms cancel, so the
-      backends differ by more: up to 8.5e-4 on a benchmark series of 5,000
+      backends differ by more: up to 8.2e-4 on a benchmark series of 5,000
       counts. A value
       that is not a count raises ``ValueError`` that names its position.
     - ``likelihood_model`` is read and not updated.
