@@ -103,6 +103,7 @@ Two things that surprise people:
 | `bayesian_changepoint_detection/hazard_functions.py` | Hazard functions (online) |
 | `bayesian_changepoint_detection/device.py` | Device selection and tensor coercion |
 | `bayesian_changepoint_detection/generate_data.py` | Synthetic series for tests and examples |
+| `bcpd/__init__.py` | `bcpd`, the second import name of the package since 1.4.0: a finder that resolves `bcpd.<submodule>` to the module of the long name. It holds no library code |
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`), protocols in its README; `backend="rust"` against Torch (`rust_backend.py`), protocol in its docstring; results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
@@ -121,7 +122,8 @@ incompatible. Always import them module-qualified
 `examples/` import the library as `import bayesian_changepoint_detection as
 bcpd` and keep likelihood classes module-qualified
 (`bcpd.offline_likelihoods.StudentT`). Runtime messages do not use the
-alias: a caller may not have defined it.
+alias: a caller may not have defined it. Examples do not write `import bcpd`
+before 2.0, because they must also run on 1.3.1, which has no such package.
 
 **The offline and online likelihood interfaces differ:**
 

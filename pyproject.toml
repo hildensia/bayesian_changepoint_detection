@@ -80,10 +80,12 @@ Issues = "https://github.com/hildensia/bayesian_changepoint_detection/issues"
 [tool.maturin]
 manifest-path = "libbcpd/python/Cargo.toml"
 module-name = "bayesian_changepoint_detection._native"
+# `bcpd` is a second import name of the package, new in 1.4.0.
+python-packages = ["bcpd"]
 # Build with the dependency versions of libbcpd/Cargo.lock.
 locked = true
-# The wheel holds only the package. The sdist adds the Cargo workspace, which
-# Maturin collects, and the test suite with the files that the tests read
+# The wheel holds only the package and `bcpd`. The sdist adds the Cargo
+# workspace, which Maturin collects, and the test suite with the files that the tests read
 # (README code blocks, docs pages, the benchmark modules, the fixtures of the
 # Rust crate).
 include = [
@@ -119,9 +121,11 @@ ignore = ["E501"]
 # Regression tests import after an importorskip / path setup on purpose.
 "tests/test_regression_vs_numpy.py" = ["E402"]
 "tests/test_studentt_exactness.py" = ["E402"]
+# The stubs of `bcpd` re-export a module of the package, whatever it holds.
+"bcpd/*.pyi" = ["F403"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["bayesian_changepoint_detection"]
+known-first-party = ["bayesian_changepoint_detection", "bcpd"]
 
 [tool.mypy]
 python_version = "3.9"
