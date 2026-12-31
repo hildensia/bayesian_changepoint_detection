@@ -3,7 +3,7 @@
 use crate::error::Error;
 
 /// `ln(2 pi)`.
-const LN_2PI: f64 = 1.837_877_066_409_345_3;
+pub(crate) const LN_2PI: f64 = 1.837_877_066_409_345_3;
 
 /// A model that gives the marginal likelihood of any segment of one series,
 /// with the parameters of the segment integrated out.
@@ -22,6 +22,39 @@ pub trait SegmentLikelihood {
     /// A value is finite or `-inf`, for a segment the model gives
     /// probability 0. It is never NaN or `+inf`.
     fn log_marginals(&self, start: usize, out: &mut [f64]);
+}
+
+/// The mean of `data`, and the prefix sums of `y` and of `y^2`, where `y` is
+/// the data minus that mean: entry `k` covers the first `k` observations.
+///
+/// The scatter of a segment is a difference of two entries. On centered
+/// data it is not lost to cancellation when the data are far from 0, which
+/// is why the Python classes center too (`_CumsumLikelihood._shift`).
+///
+/// # Errors
+///
+/// [`Error::EmptyData`], [`Error::NonFiniteObservation`], and
+/// [`Error::ScatterOverflow`] if the sum of the squares is not finite.
+pub(crate) fn centered_prefix_sums(data: &[f64]) -> Result<(f64, Vec<[f64; 2]>), Error> {
+    if data.is_empty() {
+        return Err(Error::EmptyData);
+    }
+    if let Some(index) = data.iter().position(|x| !x.is_finite()) {
+        return Err(Error::NonFiniteObservation { index });
+    }
+    let shift = data.iter().sum::<f64>() / data.len() as f64;
+    let mut prefix = Vec::with_capacity(data.len() + 1);
+    let mut sums = [0.0, 0.0];
+    prefix.push(sums);
+    for x in data {
+        let y = x - shift;
+        sums = [sums[0] + y, sums[1] + y * y];
+        prefix.push(sums);
+    }
+    if !sums[1].is_finite() {
+        return Err(Error::ScatterOverflow);
+    }
+    Ok((shift, prefix))
 }
 
 /// Normal data with unknown mean and precision under a Normal-Gamma prior:
@@ -85,25 +118,8 @@ impl SegmentStudentT {
                 value: mu,
             });
         }
-        if data.is_empty() {
-            return Err(Error::EmptyData);
-        }
-        if let Some(index) = data.iter().position(|x| !x.is_finite()) {
-            return Err(Error::NonFiniteObservation { index });
-        }
+        let (shift, prefix) = centered_prefix_sums(data)?;
         let n = data.len();
-        let shift = data.iter().sum::<f64>() / n as f64;
-        let mut prefix = Vec::with_capacity(n + 1);
-        let mut sums = [0.0, 0.0];
-        prefix.push(sums);
-        for x in data {
-            let y = x - shift;
-            sums = [sums[0] + y, sums[1] + y * y];
-            prefix.push(sums);
-        }
-        if !sums[1].is_finite() {
-            return Err(Error::ScatterOverflow);
-        }
         let fixed = alpha * beta.ln() - libm::lgamma(alpha) + 0.5 * kappa.ln();
         let by_length = (0..=n)
             .map(|m| {

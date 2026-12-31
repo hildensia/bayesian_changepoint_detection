@@ -172,7 +172,8 @@ probabilities and it did. Their Rust counterpart in `libbcpd/core`, behind
 there implements the trait
 `Likelihood`, and gets a variant of `Model` (`libbcpd/python/src/lib.rs`) and
 a row in `_ONLINE_LIKELIHOODS` (`_rust_backend.py`). It has the offline
-`StudentT` and `MultivariateT` too; a new offline likelihood there
+`StudentT`, `NormalKnownVariance` and `Poisson`, on univariate data, and
+`MultivariateT` too; a new offline likelihood there
 implements `SegmentLikelihood`, and gets a variant of `SegmentModel` and a
 row in `_OFFLINE_LIKELIHOODS`. The Rust
 offline recursions follow the Torch ones: log space, and the rows of `Pcp`
@@ -202,7 +203,9 @@ through `_logdet_plus_rank_one`. `tests/test_offline_large_offsets.py`
 checks every offline likelihood against exact rational arithmetic at
 offsets up to 1e10; a new offline likelihood belongs there too. The Rust
 offline backend is float64 as well, with the same centered prefix sums
-(`libbcpd/core/src/segment.rs`). Its `MultivariateT` takes no prefix sums:
+(`libbcpd/core/src/segment.rs`). Its `Poisson` takes the sums of the raw
+counts, as the Python class does, and rejects counts that sum to 2^53 or
+more, so the sums are exact. Its `MultivariateT` takes no prefix sums:
 a row holds the Cholesky factor of the scale matrix and adds one term of
 rank one per observation, relative to the first observation of the row
 (`libbcpd/core/src/segment_multivariate_t.rs`). The online

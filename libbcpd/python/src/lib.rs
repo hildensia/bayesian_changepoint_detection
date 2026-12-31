@@ -22,7 +22,8 @@ use std::borrow::Cow;
 
 use bcpd::{
     ConstantHazard, Error, LengthPrior, Likelihood, MultivariateT, NormalKnownVariance, Poisson,
-    ProductSettings, Rejection, SegmentLikelihood, SegmentMultivariateT, SegmentStudentT, StudentT,
+    ProductSettings, Rejection, SegmentLikelihood, SegmentMultivariateT,
+    SegmentNormalKnownVariance, SegmentPoisson, SegmentStudentT, StudentT,
 };
 use numpy::{
     PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyReadwriteArray1, PyReadwriteArray2,
@@ -302,12 +303,16 @@ fn offline<T: Send>(
 
 /// The offline likelihoods of the extension, each on its series.
 ///
-/// Python names one as a tuple: `("student_t", alpha, beta, kappa, mu)` for a
-/// series of shape `(n, 1)`, or `("multivariate_t", dof, kappa, mu, psi)` for
-/// one of shape `(n, dims)`, where `mu` holds `dims` floats and `psi` the
-/// `dims * dims` entries of the scale matrix by rows.
+/// Python names one as a tuple. For a series of shape `(n, 1)` it is
+/// `("student_t", alpha, beta, kappa, mu)`,
+/// `("normal_known_variance", variance, mu, prior_variance)` or
+/// `("poisson", alpha, beta)`. For one of shape `(n, dims)` it is
+/// `("multivariate_t", dof, kappa, mu, psi)`, where `mu` holds `dims` floats
+/// and `psi` the `dims * dims` entries of the scale matrix by rows.
 enum SegmentModel {
     StudentT(SegmentStudentT),
+    NormalKnownVariance(SegmentNormalKnownVariance),
+    Poisson(SegmentPoisson),
     MultivariateT(SegmentMultivariateT),
 }
 
@@ -320,6 +325,17 @@ impl SegmentModel {
                 let (alpha, beta, kappa, mu) = parameters.extract()?;
                 check_dims(data, 1)?;
                 SegmentStudentT::new(&rows(data), alpha, beta, kappa, mu).map(Self::StudentT)
+            }
+            "normal_known_variance" => {
+                let (variance, mu, prior_variance) = parameters.extract()?;
+                check_dims(data, 1)?;
+                SegmentNormalKnownVariance::new(&rows(data), variance, mu, prior_variance)
+                    .map(Self::NormalKnownVariance)
+            }
+            "poisson" => {
+                let (alpha, beta) = parameters.extract()?;
+                check_dims(data, 1)?;
+                SegmentPoisson::new(&rows(data), alpha, beta).map(Self::Poisson)
             }
             "multivariate_t" => {
                 let (dof, kappa, mu, psi): (f64, f64, Vec<f64>, Vec<f64>) = parameters.extract()?;
@@ -341,6 +357,8 @@ impl SegmentLikelihood for SegmentModel {
     fn observations(&self) -> usize {
         match self {
             Self::StudentT(model) => model.observations(),
+            Self::NormalKnownVariance(model) => model.observations(),
+            Self::Poisson(model) => model.observations(),
             Self::MultivariateT(model) => model.observations(),
         }
     }
@@ -348,6 +366,8 @@ impl SegmentLikelihood for SegmentModel {
     fn log_marginals(&self, start: usize, out: &mut [f64]) {
         match self {
             Self::StudentT(model) => model.log_marginals(start, out),
+            Self::NormalKnownVariance(model) => model.log_marginals(start, out),
+            Self::Poisson(model) => model.log_marginals(start, out),
             Self::MultivariateT(model) => model.log_marginals(start, out),
         }
     }

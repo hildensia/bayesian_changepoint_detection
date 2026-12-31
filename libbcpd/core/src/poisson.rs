@@ -77,7 +77,13 @@ const STIRLING_SHAPE: f64 = 1e3;
 /// - Otherwise the shape is below `1e3` and the count is above 16. The
 ///   difference of the two `lgamma` values is then more than a sixtieth of
 ///   the larger one, so it loses at most two digits.
-fn log_rising(shape: f64, count: f64) -> f64 {
+pub(crate) fn log_rising(shape: f64, count: f64) -> f64 {
+    log_rising_with(shape, count, || libm::lgamma(shape))
+}
+
+/// [`log_rising`] for a caller that has `lgamma(shape)`: the offline model
+/// takes the difference for one shape and many counts.
+pub(crate) fn log_rising_with(shape: f64, count: f64, lgamma_shape: impl FnOnce() -> f64) -> f64 {
     if count <= PRODUCT_COUNTS && shape < 1e18 {
         let mut product = 1.0;
         let mut factor = shape;
@@ -92,7 +98,7 @@ fn log_rising(shape: f64, count: f64) -> f64 {
             + count * (sum.ln() - 1.0)
             + (1.0 / sum - 1.0 / shape) / 12.0
     } else {
-        libm::lgamma(shape + count) - libm::lgamma(shape)
+        libm::lgamma(shape + count) - lgamma_shape()
     }
 }
 

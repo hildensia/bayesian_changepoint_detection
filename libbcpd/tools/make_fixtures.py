@@ -42,7 +42,9 @@ model have `normal` and `poisson` in their name.
 
 The fixtures of the offline recursions have `offline` in their name, and
 those of the offline multivariate model `offline_mv`, with the scale matrix
-`Psi0` under `scale_inv`. A row
+`Psi0` under `scale_inv`. Those of the offline Normal model with known
+variance and of the offline Poisson model have `offline_normal` and
+`offline_poisson`. A row
 of segment log likelihoods is stored under `loglik.<a>` (the segments
 `data[a:b]` for `b = a + 1 .. n`), the log prior mass of the segment lengths
 `1 .. n` under `log_prior`, and a row of the changepoint table under
@@ -976,6 +978,99 @@ def offline_multivariate_fixtures():
         write(f"math_offline_mv_enumeration_{prior_name}", entries)
 
 
+def offline_scalar_fixtures():
+    # Normal with known variance and Poisson. Segment marginal likelihoods by
+    # the chain rule of `scipy.stats.norm` and `scipy.stats.nbinom` one-step
+    # predictives, each on the posterior of the observations before it in
+    # closed form.
+    def chain_rule(x, prior, log_predictive):
+        return {
+            (a, b): sum(log_predictive(x[i], x[a:i], prior) for i in range(a, b))
+            for a in range(len(x))
+            for b in range(a + 1, len(x) + 1)
+        }
+
+    rng = np.random.default_rng(41)
+    levels = np.concatenate([rng.normal(0.3, 1.0, 14), rng.normal(4.0, 0.5, 14)])
+    # Counts of 0 and totals on both sides of 16, where the crate changes
+    # its formula for the difference of two lgamma values.
+    counts = np.concatenate([rng.poisson(0.7, 14), rng.poisson(9.0, 14)]).astype(float)
+    cases = {
+        "normal": (
+            levels,
+            NORMAL_ODD_PRIOR,
+            ("variance", "mu", "prior_variance"),
+            normal_log_predictive,
+        ),
+        "poisson": (
+            counts,
+            POISSON_ODD_PRIOR,
+            ("alpha", "beta"),
+            poisson_log_predictive,
+        ),
+    }
+    for model, (x, prior, names, log_predictive) in cases.items():
+        chain = chain_rule(x, prior, log_predictive)
+        entries = {**dict(zip(names, prior)), "data": x}
+        write(
+            f"math_offline_{model}_segments",
+            {**entries, **loglik_entries(len(x), chain)},
+        )
+
+        # The whole posterior by enumeration of all segmentations of 9
+        # points around the change, with the chain-rule likelihoods.
+        x = x[9:18]
+        n = len(x)
+        chain = chain_rule(x, prior, log_predictive)
+        for prior_name, make_mass in MASSES.items():
+            mass = make_mass(n)
+            table, evidence = brute_force_table(n, chain, mass)
+            entries = {
+                **dict(zip(names, prior)),
+                "data": x,
+                "log_prior": log_prior_entries(mass, n),
+                "log_evidence": math.log(evidence),
+            }
+            entries.update({f"pcp.{j}": row for j, row in enumerate(table)})
+            write(f"math_offline_{model}_enumeration_{prior_name}", entries)
+
+    def exact_rows(data, names, prior, exact):
+        entries = {**dict(zip(names, prior)), "data": data, "starts": [0, 10, 55]}
+        for a in entries["starts"]:
+            entries[f"loglik.{a}"] = [
+                exact(data[a:b], *prior) for b in range(a + 1, len(data) + 1)
+            ]
+        return entries
+
+    # The same marginals at the offsets of tests/test_offline_large_offsets.py
+    # and on its series. The Normal ones are from exact rational sufficient
+    # statistics, with the prior mean at 0 and at the data.
+    generator = torch.Generator().manual_seed(6)
+    base = torch.randn(60, generator=generator, dtype=torch.float64)
+    names = cases["normal"][2]
+    for offset in (1e4, 1e6, 1e8, 1e10):
+        data = (base + offset).tolist()
+        for label, mu in (("zero", 0.0), ("data", offset)):
+            entries = exact_rows(
+                data, names, (1.0, mu, 1.0), _exact_marginals.normal_known_variance
+            )
+            name = f"math_offline_normal_exact_{offset:.0e}_{label}".replace("+", "")
+            write(name, entries)
+
+    # The Poisson ones are from 60-digit arithmetic.
+    generator = torch.Generator().manual_seed(7)
+    base = torch.poisson(torch.full((60,), 5.0), generator=generator).double()
+    names = cases["poisson"][2]
+    for offset in (0.0, 1e4, 1e6, 1e8, 1e10):
+        data = (base + offset).tolist()
+        entries = exact_rows(data, names, (1.0, 0.1), _exact_marginals.poisson)
+        write(f"math_offline_poisson_exact_{offset:.0e}".replace("+", ""), entries)
+    # A prior shape of 1e6: lgamma(alpha + S) and lgamma(alpha) are near
+    # 1.3e7, and their difference is not.
+    entries = exact_rows(base.tolist(), names, (1e6, 2e5), _exact_marginals.poisson)
+    write("math_offline_poisson_exact_large_alpha", entries)
+
+
 def main():
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for stale in FIXTURES.glob("*.txt"):
@@ -988,6 +1083,7 @@ def main():
     offline_math_fixtures()
     offline_torch_fixtures()
     offline_multivariate_fixtures()
+    offline_scalar_fixtures()
     files = sorted(FIXTURES.glob("*.txt"))
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} fixtures, {total / 1024:.0f} KiB, to {FIXTURES}")

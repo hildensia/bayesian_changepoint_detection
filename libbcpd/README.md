@@ -9,7 +9,7 @@ neither is published on crates.io.
   likelihoods: a univariate and a multivariate Student-t, a Normal with known
   variance, and a Poisson. The offline recursions
   (Fearnhead 2006) have the semantics of `offline_changepoint_detection` and
-  `offline_changepoint_marginals`, with the two Student-t likelihoods.
+  `offline_changepoint_marginals`, with the same four likelihoods.
 - `bcpd-python` wraps `bcpd` for Python, with PyO3 and rust-numpy. Maturin
   builds it into `bayesian_changepoint_detection._native`, the extension
   module behind `backend="rust"`.
@@ -73,8 +73,11 @@ it is their only intended caller.
   marginal probability of a changepoint at each position.
 - The `likelihood` of the offline functions is the same kind of tuple, with
   the parameters of the offline classes:
-  `("student_t", alpha0, beta0, kappa0, mu0)`, or
-  `("multivariate_t", dof0, kappa0, mu0, Psi0)`.
+  `("student_t", alpha0, beta0, kappa0, mu0)`,
+  `("normal_known_variance", variance, mu0, prior_variance)`,
+  `("poisson", alpha0, beta0)`, or
+  `("multivariate_t", dof0, kappa0, mu0, Psi0)`. The first three take a
+  series with one value per observation.
 
 The online state is `f32`, as in Torch, and the offline functions are `f64`.
 The module reads a contiguous float64 array in place and copies any other
@@ -129,9 +132,11 @@ The state type is `f32` or `f64`. Observations and prior parameters are
 full reference, and the crate documentation names the data shapes.
 
 The offline functions take a `SegmentLikelihood` and a `LengthPrior`. The
-trait has two implementations: `SegmentStudentT`, and `SegmentMultivariateT`,
-whose constructor takes the observations one after the other with `dof`,
-`kappa`, `mu` and the scale matrix by rows.
+trait has four implementations. `SegmentStudentT`,
+`SegmentNormalKnownVariance` and `SegmentPoisson` take a univariate series and
+the prior parameters of their online counterparts, in the same order. The
+constructor of `SegmentMultivariateT` takes the observations one after the
+other with `dof`, `kappa`, `mu` and the scale matrix by rows.
 
 ```rust
 use bcpd::{offline_changepoint_detection, offline_changepoint_marginals, LengthPrior, SegmentStudentT};
@@ -166,9 +171,13 @@ The offline functions match in these ways:
 - The sum over segment ends is exact. There is no `truncate`.
 - The same entries are finite, including those below `exp(-745)`, and a suffix
   with zero evidence gives `-inf` and never NaN.
-- `SegmentStudentT` takes prefix sums on the data minus their mean, and
-  `SegmentMultivariateT` takes every observation minus the first one of its
-  row. So data near `1e10` keep their marginal likelihoods.
+- `SegmentStudentT` and `SegmentNormalKnownVariance` take prefix sums on the
+  data minus their mean, and `SegmentMultivariateT` takes every observation
+  minus the first one of its row. So data near `1e10` keep their marginal
+  likelihoods.
+- `SegmentPoisson` takes prefix sums of the raw counts and of the logarithms
+  of their factorials, as the Python class does, and the factorials are part
+  of the value.
 
 ## What differs from the Python detectors
 
@@ -252,6 +261,41 @@ The offline functions differ in these ways:
   distances to its mean overflow `f64`. `LengthPrior::from_log_mass` rejects
   NaN. Torch does not check these inputs: depending on the input it raises a
   math domain error or returns NaN, `inf` or `-inf`.
+
+`SegmentNormalKnownVariance` and `SegmentPoisson` differ from the Python
+classes in these ways:
+
+- Both take a univariate series. The Python classes take several dimensions
+  and sum their log marginals, and the Python package rejects such data for
+  `backend="rust"`, as it does for `StudentT`.
+- `SegmentNormalKnownVariance::new` rejects a `variance` or a `prior_variance`
+  that is infinite, a `prior_variance` whose product with the number of
+  observations is infinite, and a `mu` that is not finite. It also rejects a
+  series whose squared distances to its mean overflow `f64`. The Python class
+  accepts these inputs and returns NaN or `-inf` for the segments they
+  affect.
+- `SegmentPoisson::new` rejects an `alpha` or a `beta` that is infinite, and
+  an `alpha` so large that `alpha ln(1 + n / beta)` is infinite. The Python
+  class returns NaN for an infinite prior. From an `alpha0` of about 2.6e305
+  its `lgamma(alpha0)` raises `OverflowError`, where the crate returns finite
+  values.
+- `SegmentPoisson::new` rejects counts that sum to `2^53` or more with
+  `Error::CountOverflow`. From there an `f64` does not hold every integer, so
+  the count of a segment would not be exact. The Python class accepts them
+  and rounds the sums.
+- Both backends reject a value that is negative or has a fractional part. The
+  error of the crate, `Error::NotACount`, names its position.
+- `SegmentPoisson` takes `lgamma(alpha + S) - lgamma(alpha)` from the
+  `log_rising` of the online `Poisson`, and
+  `alpha ln(beta) - (alpha + S) ln(beta + m)` as
+  `-alpha ln(1 + m / beta) - S ln(beta + m)`. The Python class subtracts the
+  terms as written. With `alpha0 = 1e6` they are near `1.3e7`: over every
+  segment of a series of 60 counts the Python class is off by up to 3.0e-9
+  nats against 60-digit arithmetic, and the crate by 9.5e-13.
+- With counts near `1e10` the terms of the Poisson marginal are near `1e13`
+  on both backends. On the segments of `tests/test_offline_large_offsets.py`
+  the crate is within 3.3e-12 of the value, relative, and the Python class
+  within 4.8e-12.
 
 `SegmentMultivariateT` differs from the Python class in these ways:
 
@@ -350,6 +394,12 @@ The offline recursions are `f64` only:
 | Exact rational arithmetic, a regime at `1e8` next to one at 0, multivariate | independent math | 9.1e-11 relative |
 | Enumeration of all segmentations, multivariate Student-t, three priors | independent math | 7.1e-15 |
 | `SegmentStudentT` with the same prior, 1 dimension | one formula, two paths | 2.1e-14 |
+| Chain rule of `scipy.stats.norm` predictives, Normal with known variance | independent math | 2.8e-14 |
+| Exact rational sums at offsets up to `1e10`, Normal with known variance | independent math | 8.9e-16 relative |
+| Chain rule of `scipy.stats.nbinom` predictives, Poisson | independent math | 2.0e-13 |
+| 60-digit arithmetic, Poisson counts at offsets up to `1e10` | independent math | 4.0e-12 relative |
+| 60-digit arithmetic, Poisson with `alpha = 1e6` | independent math | 9.1e-13 |
+| Enumeration of all segmentations, Normal with known variance and Poisson, three priors | independent math | 1.1e-14 |
 | Enumeration on tabulated likelihoods, six sets of constants | independent math | 2.5e-14 relative |
 | Enumeration in log space, entries below `exp(-745)` | independent math | 4.5e-13 |
 | Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 5.6e-9 |
@@ -357,8 +407,8 @@ The offline recursions are `f64` only:
 On the series of the last row, the prefix sums of both backends lose digits.
 Against exact sums, the segment log likelihoods of both are off by up to 1.6e-8
 over a sample of the table (every 7th start, every 11th end).
-The multivariate tables are compared with Torch in the Python suite only
-(`tests/test_rust_offline_backend.py`).
+The tables of the other three models are compared with Torch in the Python
+suite only (`tests/test_rust_offline_backend.py`).
 
 The largest `f32` differences are on `torch_underflow` with the bound, where
 dropping the run lengths above it divides by a small retained mass. On the

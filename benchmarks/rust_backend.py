@@ -48,6 +48,10 @@ Offline workloads (the same series, float64 throughout, the default
 - ``marginals``: ``offline_changepoint_marginals``.
 - ``offline_mv`` and ``marginals_mv``: the same two with
   ``make_data(n, dims=5)`` and the default ``offline_likelihoods.MultivariateT``.
+- ``offline_normal`` and ``marginals_normal``: the same two with the default
+  ``offline_likelihoods.NormalKnownVariance``.
+- ``offline_poisson`` and ``marginals_poisson``: the same two with
+  ``workloads.make_counts`` and the default ``offline_likelihoods.Poisson``.
 """
 
 import argparse
@@ -117,6 +121,18 @@ CASES = [
     ("offline_mv", 1000, ("torch", "rust")),
     ("marginals_mv", 500, ("torch", "rust")),
     ("marginals_mv", 1000, ("torch", "rust")),
+    ("offline_normal", 500, ("torch", "rust")),
+    ("offline_normal", 1000, ("torch", "rust")),
+    ("offline_normal", 2000, ("torch", "rust")),
+    ("marginals_normal", 1000, ("torch", "rust")),
+    ("marginals_normal", 2000, ("torch", "rust")),
+    ("marginals_normal", 4000, ("torch", "rust")),
+    ("offline_poisson", 500, ("torch", "rust")),
+    ("offline_poisson", 1000, ("torch", "rust")),
+    ("offline_poisson", 2000, ("torch", "rust")),
+    ("marginals_poisson", 1000, ("torch", "rust")),
+    ("marginals_poisson", 2000, ("torch", "rust")),
+    ("marginals_poisson", 4000, ("torch", "rust")),
 ]
 WORKLOADS = tuple(dict.fromkeys(workload for workload, _, _ in CASES))
 SEGMENT = 250
@@ -172,6 +188,15 @@ MODELS = {
     "_mv": (_multivariate_t, partial(make_data, dims=DIMS)),
     "_normal": (_normal_known_variance, make_data),
     "_poisson": (_poisson, make_counts),
+}
+
+
+# Suffix of an offline workload -> its likelihood class.
+OFFLINE_MODELS = {
+    "": offline_likelihoods.StudentT,
+    "_mv": offline_likelihoods.MultivariateT,
+    "_normal": offline_likelihoods.NormalKnownVariance,
+    "_poisson": offline_likelihoods.Poisson,
 }
 
 
@@ -238,9 +263,7 @@ def _runner(side, workload, clock):
         return partial(_online, side, likelihood=likelihood)
     if workload in OFFLINE:
         run = _offline if workload == "offline" else _marginals
-        if suffix == "_mv":
-            return partial(run, side, likelihood=offline_likelihoods.MultivariateT)
-        return partial(run, side)
+        return partial(run, side, likelihood=OFFLINE_MODELS[suffix])
 
     def update(data):
         detector = _detector(side, likelihood=likelihood)
@@ -540,11 +563,12 @@ def _log_difference(expected, actual):
     return (actual[finite] - expected[finite]).abs().max().item()
 
 
-def offline_agreement(suffix, dims, likelihood, lengths):
+def offline_agreement(suffix, lengths):
     """The largest difference of a log value between the backends on the
     benchmark series, over every entry of each table."""
+    likelihood, series = OFFLINE_MODELS[suffix], MODELS[suffix][1]
     for n_obs in lengths:
-        data = torch.as_tensor(make_data(n_obs, dims=dims)[0])
+        data = torch.as_tensor(series(n_obs)[0])
         expected, actual = (
             _marginals(side, data, likelihood) for side in ("torch", "rust")
         )
@@ -572,10 +596,10 @@ def agreement(args):
     benchmark series, over every entry of ``R`` and every update."""
     torch.set_num_threads(1)
     chosen = {_split(workload) for workload in args.workloads}
-    if {("offline", ""), ("marginals", "")} & chosen:
-        offline_agreement("", 1, offline_likelihoods.StudentT, (500, 1000, 2000, 4000))
-    if {("offline", "_mv"), ("marginals", "_mv")} & chosen:
-        offline_agreement("_mv", DIMS, offline_likelihoods.MultivariateT, (500, 1000))
+    for suffix in OFFLINE_MODELS:
+        if {("offline", suffix), ("marginals", suffix)} & chosen:
+            lengths = (500, 1000) if suffix == "_mv" else (500, 1000, 2000, 4000)
+            offline_agreement(suffix, lengths)
     online = {suffix for workload, suffix in chosen if workload not in OFFLINE}
     for suffix, (likelihood, series) in MODELS.items():
         if suffix not in online:
@@ -693,6 +717,57 @@ def offline_multivariate_breakdown(show):
     )
 
 
+def offline_scalar_breakdown(show):
+    """The marginals with the three univariate models in the kernel, and the
+    layers of the two functions above it. A series of ``n`` points has
+    ``n (n + 1) / 2`` segments, and the marginals take the likelihood of each
+    twice."""
+    n_obs = 1000
+    segments = n_obs * (n_obs + 1)
+    prior_function = partial(priors.const_prior, p=1.0 / (n_obs + 1))
+    log_prior = np.array([prior_function(k) for k in range(1, n_obs)])
+    cases = {
+        "StudentT": ("", ("student_t", 1.0, 1.0, 1.0, 0.0)),
+        "NormalKnownVariance": ("_normal", ("normal_known_variance", 1.0, 0.0, 1.0)),
+        "Poisson": ("_poisson", ("poisson", 1.0, 1.0)),
+    }
+    kernels = {}
+    for name, (suffix, likelihood) in cases.items():
+        x = MODELS[suffix][1](n_obs)[0][:, None]
+        kernels[name] = lambda x=x, likelihood=likelihood: (
+            native.offline_changepoint_marginals(x, log_prior, likelihood)
+        )
+    # All zeros: no segment calls lgamma.
+    kernels["Poisson, counts all 0"] = lambda: native.offline_changepoint_marginals(
+        np.zeros((n_obs, 1)), log_prior, cases["Poisson"][1]
+    )
+    print(f"marginals {n_obs}, kernel per evaluation of a segment")
+    show("ns", 1e9 / segments, kernels)
+    for name, (suffix, _) in list(cases.items())[1:]:
+        data = torch.as_tensor(MODELS[suffix][1](n_obs)[0])
+        likelihood = OFFLINE_MODELS[suffix]
+        print(f"offline{suffix} and marginals{suffix} {n_obs}")
+        show(
+            "ms",
+            1e3,
+            {
+                "marginals: kernel": kernels[name],
+                "marginals: the public function, Rust": lambda d=data, f=likelihood: (
+                    _marginals("rust", d, f)
+                ),
+                "marginals: the public function, Torch": lambda d=data, f=likelihood: (
+                    _marginals("torch", d, f)
+                ),
+                "table: the public function, Rust": lambda d=data, f=likelihood: (
+                    _offline("rust", d, f)
+                ),
+                "table: the public function, Torch": lambda d=data, f=likelihood: (
+                    _offline("torch", d, f)
+                ),
+            },
+        )
+
+
 def multivariate_breakdown(show):
     """The kernel of the multivariate model by dimension, and the layers
     above it. A series of ``n`` points has ``n (n + 1) / 2`` pairs of an
@@ -805,6 +880,9 @@ def breakdown(args):
         offline_breakdown(show)
     if {"offline_mv", "marginals_mv"} & set(args.workloads):
         offline_multivariate_breakdown(show)
+    scalar = {"offline_normal", "marginals_normal", "offline_poisson"}
+    if (scalar | {"marginals_poisson"}) & set(args.workloads):
+        offline_scalar_breakdown(show)
     if "online_mv" in args.workloads:
         multivariate_breakdown(show)
     if {"online_normal", "online_poisson"} & set(args.workloads):
