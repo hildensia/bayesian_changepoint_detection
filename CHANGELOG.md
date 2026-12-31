@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` accepts `offline_likelihoods.MultivariateT`
-  (experimental). `bcp-core` gains `SegmentMultivariateT`, the Normal-Wishart
+  (experimental). `bcpd` gains `SegmentMultivariateT`, the Normal-Wishart
   marginal likelihood of Murphy (2007), eq. 266, which Xuan and Murphy (2007)
   use for segments. A row of segments keeps the Cholesky factor of the scale
   matrix and adds one term of rank one per observation, so the model takes no
@@ -25,7 +25,7 @@ All notable changes to this project are documented here. The format follows
   `marginals_mv`, on 5 dimensions.
 - `backend="rust"` on both online detectors accepts
   `online_likelihoods.NormalKnownVariance` and `online_likelihoods.Poisson`
-  (experimental). `bcp-core` gains `NormalKnownVariance`, the Normal-Normal
+  (experimental). `bcpd` gains `NormalKnownVariance`, the Normal-Normal
   model of Murphy (2007), eq. 20, 24 and 36, and `Poisson`, the Gamma-Poisson
   model with the negative-binomial predictive of Gelman et al. (2013),
   section 2.6. `Poisson` computes its density in float64, and a value that is
@@ -44,7 +44,7 @@ All notable changes to this project are documented here. The format follows
   `update_many` with the suffixes `_normal` and `_poisson`, and
   `benchmarks/workloads.py` gains `make_counts`.
 - `backend="rust"` on both online detectors accepts
-  `online_likelihoods.MultivariateT` (experimental). `bcp-core` gains
+  `online_likelihoods.MultivariateT` (experimental). `bcpd` gains
   `MultivariateT`, the Normal-Wishart model with the multivariate Student-t
   predictive of Murphy (2007), eq. 258. Each run length keeps the Cholesky
   factor of its inverse scale matrix and updates it with plane rotations. Its
@@ -61,7 +61,7 @@ All notable changes to this project are documented here. The format follows
   compiled extension module, for `partial(constant_hazard, lam)` with the
   univariate `online_likelihoods.StudentT`, on the CPU. The default stays
   `backend="torch"`. The extension is a separate distribution that you build
-  from `rust/bcp-py`, and it is not published. The dependencies of this
+  from `libbcpd/python`, and it is not published. The dependencies of this
   package do not change. "Rust backend" in `docs/usage.md` says how to build
   it and how the backends differ.
 - `backend="rust"` on `offline_changepoint_detection` and
@@ -75,7 +75,7 @@ All notable changes to this project are documented here. The format follows
   differences, and
   `benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md` has the
   timings.
-- `bcp-core` gains the offline recursions: `offline_changepoint_detection`,
+- `bcpd` gains the offline recursions: `offline_changepoint_detection`,
   `offline_changepoint_marginals`, the trait `SegmentLikelihood` with
   `SegmentStudentT`, and `LengthPrior`. Its tests compare them with `scipy`,
   with exact rational sums, with an enumeration of all segmentations and with
@@ -87,14 +87,14 @@ All notable changes to this project are documented here. The format follows
 - `benchmarks/rust_backend.py` times the two backends in alternating runs. Its
   first results are in
   `benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend.md`.
-- `rust/`: a Cargo workspace with the crate `bcp-core`, a Rust
+- `libbcpd/`: a Cargo workspace with the crate `bcpd`, a Rust
   implementation of the online detector (Adams & MacKay 2007) with the
   univariate Student-t likelihood, in `f32` or `f64`. It has the semantics
   of `online_changepoint_detection` and `OnlineChangepointDetector`
   (`max_run_length` included) and runs the recursion in log space. The
   crate is experimental and not published. Its tests compare it with `scipy`, with
   an enumeration of all segmentations, with the NumPy references and with
-  the Torch detectors (`rust/README.md`).
+  the Torch detectors (`libbcpd/README.md`).
 - `benchmarks/performance.py` records the import time, the streaming latency
   per observation (p50, p95, p99), the load during each run, and who chose the
   thread count. `--rerun` repeats the cases that other processes disturbed. The
@@ -105,6 +105,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The Cargo workspace of the Rust core moved from `rust/` to `libbcpd/`. The
+  crate `bcp-core` is now `bcpd` in `libbcpd/core`, and `bcp-py` is
+  `bcpd-python` in `libbcpd/python`. Rust code that depends on the core
+  imports `bcpd` where it imported `bcp_core`. Build the extension with
+  `pip install ./libbcpd/python`. The extension module
+  `bayesian_changepoint_rust`, its distribution `bayesian-changepoint-rust`
+  and the Python API do not change.
 - `online_changepoint_detection` and `OnlineChangepointDetector` run the
   recursion of Adams & MacKay (2007) on float32 log probabilities. Up to
   1.3.1 they multiplied float32 probabilities, and a predictive density

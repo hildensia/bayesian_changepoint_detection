@@ -2,7 +2,7 @@
 The Rust backend of the detectors (experimental).
 
 ``backend="rust"`` runs a recursion in ``bayesian_changepoint_rust``, an
-extension module built from ``rust/bcp-py``. The extension takes numbers, not
+extension module built from ``libbcpd/python``. The extension takes numbers, not
 callables, and knows the models listed here. ``parse_model`` (online) and
 ``parse_offline_model`` (offline) are the only places that turn the arguments
 of a detector into those numbers, and they reject everything that has no
@@ -241,7 +241,7 @@ def _load_extension():
         raise ImportError(
             f'backend="rust" needs the extension module {_EXTENSION}, which is '
             "not installed and not on PyPI. Build it from a checkout of the "
-            "repository, with a Rust toolchain: pip install ./rust/bcp-py"
+            "repository, with a Rust toolchain: pip install ./libbcpd/python"
         ) from error
 
 

@@ -51,11 +51,11 @@ Tests must pass without a GPU.
 CI runs the Python suite without the Rust extension on Linux x86-64. The
 Rust jobs build the extension as one `abi3` wheel per platform (Linux
 x86-64, Linux ARM64, macOS ARM64, Windows x86-64), run `cargo test` for
-`bcp-core` on each, and run the Python tests with the wheel: the whole
+`bcpd` on each, and run the Python tests with the wheel: the whole
 suite on Linux x86-64, the tests that reach the extension on the other
-three. `rust-msrv` builds with the `rust-version` of `rust/Cargo.toml`. The
+three. `rust-msrv` builds with the `rust-version` of `libbcpd/Cargo.toml`. The
 wheels are workflow artifacts, and no job publishes them. The table is in
-"What CI checks" of `rust/README.md`.
+"What CI checks" of `libbcpd/README.md`.
 
 Every test is marked `math` (checked against an independent computation
 of the same quantity: scipy, an exhaustive enumeration, a closed form from
@@ -96,7 +96,7 @@ Two things that surprise people:
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`), protocols in its README; `backend="rust"` against Torch (`rust_backend.py`), protocol in its docstring; results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
-| `rust/` | Cargo workspace: `bcp-core`, an experimental Rust core of the online detector and of the offline recursions, and `bcp-py`, its Python bindings, the optional extension behind `backend="rust"`. Build, checks, fixtures and differences from Torch in `rust/README.md` |
+| `libbcpd/` | Cargo workspace: `bcpd`, an experimental Rust core of the online detector and of the offline recursions, and `bcpd-python`, its Python bindings, the optional extension behind `backend="rust"`. Build, checks, fixtures and differences from Torch in `libbcpd/README.md` |
 | `docs/`, `mkdocs.yml` | Documentation site. Each topic lives on one page here, and `README.md` stays a short front page that links to it. `docs/index.md` and `docs/citing.md` include the README's `intro`, `features`, `quickstart` and `citation` sections through `<!-- --8<-- [start:name] -->` markers, so keep those markers intact |
 
 ## Things that are easy to get wrong
@@ -149,18 +149,18 @@ run-length posterior as float32 log probabilities too
 exponential in `R`. A predictive density below the float32 range of
 probabilities (about `exp(-103)`) must not zero a run length
 (`tests/test_online_underflow.py`); up to 1.3.1 the recursion multiplied
-probabilities and it did. Their Rust counterpart in `rust/bcp-core`, behind
+probabilities and it did. Their Rust counterpart in `libbcpd/core`, behind
 `backend="rust"`, is in log space as well. It has the online `StudentT`,
 `NormalKnownVariance`, `Poisson` and `MultivariateT`; a new online likelihood
 there implements the trait
-`Likelihood`, and gets a variant of `Model` (`rust/bcp-py/src/lib.rs`) and
+`Likelihood`, and gets a variant of `Model` (`libbcpd/python/src/lib.rs`) and
 a row in `_ONLINE_LIKELIHOODS` (`_rust_backend.py`). It has the offline
 `StudentT` and `MultivariateT` too; a new offline likelihood there
 implements `SegmentLikelihood`, and gets a variant of `SegmentModel` and a
 row in `_OFFLINE_LIKELIHOODS`. The Rust
 offline recursions follow the Torch ones: log space, and the rows of `Pcp`
 as products with the transition matrix at every length
-(`rust/bcp-core/src/transition.rs`). Each block of a row is scaled by a
+(`libbcpd/core/src/transition.rs`). Each block of a row is scaled by a
 power of two, and the same bound sends a column back to the log-space sum.
 The offline tests that take the `backend` fixture run on both backends, so
 a change to the offline mathematics has to hold in both.
@@ -185,10 +185,10 @@ through `_logdet_plus_rank_one`. `tests/test_offline_large_offsets.py`
 checks every offline likelihood against exact rational arithmetic at
 offsets up to 1e10; a new offline likelihood belongs there too. The Rust
 offline backend is float64 as well, with the same centered prefix sums
-(`rust/bcp-core/src/segment.rs`). Its `MultivariateT` takes no prefix sums:
+(`libbcpd/core/src/segment.rs`). Its `MultivariateT` takes no prefix sums:
 a row holds the Cholesky factor of the scale matrix and adds one term of
 rank one per observation, relative to the first observation of the row
-(`rust/bcp-core/src/segment_multivariate_t.rs`). The online
+(`libbcpd/core/src/segment_multivariate_t.rs`). The online
 state is float32 by design (it runs on MPS); the translation-equivariant
 online likelihoods keep means relative to the first observation (`_mu_c`,
 `_shift`, subtraction in float64 where the device has it) and expose the

@@ -1,0 +1,31 @@
+# torch_length_1: written by libbcpd/tools/make_fixtures.py, do not edit
+alpha 0.1
+beta 0.01
+kappa 1.0
+mu 0.0
+lam 100.0
+data 0.7
+max_run_length 1
+columns 0 1
+col.0 1
+col.1 0.00999999978 0.990000069
+map_run_lengths 0 1
+map_changepoints.0
+map_changepoints.5
+streaming_equals_batch 1
+streaming.columns 0 1
+streaming.col.0 1
+streaming.col.1 0.00999999978 0.990000069
+streaming.map_run_lengths 0 1
+bounded.columns 0 1
+bounded.col.0 1
+bounded.col.1 0.00999999978 0.990000069
+bounded.map_run_lengths 0 1
+f64.columns 0 1
+f64.col.0 1.0
+f64.col.1 0.01 0.99
+f64.map_run_lengths 0 1
+f64.bounded.columns 0 1
+f64.bounded.col.0 1.0
+f64.bounded.col.1 0.01 0.99
+f64.bounded.map_run_lengths 0 1

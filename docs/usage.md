@@ -112,7 +112,7 @@ checkout:
 ```bash
 git clone https://github.com/hildensia/bayesian_changepoint_detection.git
 cd bayesian_changepoint_detection
-pip install -e . ./rust/bcp-py
+pip install -e . ./libbcpd/python
 ```
 
 ```python

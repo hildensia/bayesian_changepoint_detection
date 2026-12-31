@@ -438,7 +438,7 @@ def test_a_missing_extension_says_how_to_build_it(run, monkeypatch):
     # None makes the import system raise ModuleNotFoundError for this name.
     monkeypatch.setitem(sys.modules, "bayesian_changepoint_rust", None)
     for likelihood in (student_t(), multivariate_t()):
-        with pytest.raises(ImportError, match=r"pip install \./rust/bcp-py"):
+        with pytest.raises(ImportError, match=r"pip install \./libbcpd/python"):
             run(torch.zeros(5), PRIORS["const"](5), likelihood)
     # The default backend does not need it.
     offline_changepoint_marginals(torch.zeros(5), PRIORS["const"](5), student_t())

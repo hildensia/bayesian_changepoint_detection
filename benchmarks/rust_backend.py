@@ -8,7 +8,7 @@ processes on the machine kept fewer than ``--other-cpu`` cores busy during
 each of its processes. Other rounds are repeated, and stay in the file under
 ``discarded``.
 
-Needs the extension module, built with optimization (``rust/README.md``), and
+Needs the extension module, built with optimization (``libbcpd/README.md``), and
 ``decorator`` for version 0.4. From the repository root::
 
     python benchmarks/rust_backend.py run --output benchmarks/results/<file>.json
@@ -384,7 +384,7 @@ def _wait_until_quiet(cores, seconds=5):
 
 def _environment():
     if native.BUILD_PROFILE != "release":
-        sys.exit("the extension was built without optimization (rust/README.md)")
+        sys.exit("the extension was built without optimization (libbcpd/README.md)")
     return {
         "date": datetime.datetime.now(datetime.timezone.utc).isoformat(
             timespec="seconds"

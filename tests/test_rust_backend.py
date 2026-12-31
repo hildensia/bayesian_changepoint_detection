@@ -5,7 +5,7 @@ The other online tests run once per backend through the ``backend`` fixture.
 This file holds what concerns the Rust backend alone. ``cargo test`` proves
 the kernel against scipy, an enumeration and NumPy references. Here the
 ``behavior`` tests compare the two backends, call by call, on the benchmark
-series and on the edge cases of ``rust/bcp-core/tests/fixtures``. The ``math``
+series and on the edge cases of ``libbcpd/core/tests/fixtures``. The ``math``
 tests compare with a float64 NumPy recursion on series whose densities
 leave the float32 range. ``tests/test_online_underflow.py`` does the same
 for the Torch backend.
@@ -39,7 +39,7 @@ from benchmarks.workloads import make_data
 from tests._backends import needs_rust
 from tests._reference_bocpd import reference_mv_bocpd
 
-FIXTURES = Path(__file__).parent.parent / "rust" / "bcp-core" / "tests" / "fixtures"
+FIXTURES = Path(__file__).parent.parent / "libbcpd" / "core" / "tests" / "fixtures"
 
 # Largest absolute difference of a posterior probability between the backends,
 # by dtype of the input. The state is float32 on both sides either way.
@@ -180,7 +180,7 @@ def test_streaming_agrees_with_torch(name, bounded, dtype):
 @pytest.mark.parametrize("bounded", [False, True], ids=["exact", "bounded"])
 def test_densities_below_the_float32_range_keep_the_posterior(bounded):
     # Data at 0 and then at 40 under a tight prior. The `f64.` columns are a
-    # float64 recursion written in NumPy (rust/tools/make_fixtures.py).
+    # float64 recursion written in NumPy (libbcpd/tools/make_fixtures.py).
     f = fixture("torch_underflow")
     data, lam, prior, bound = from_fixture("torch_underflow")
     detector = OnlineChangepointDetector(
@@ -392,7 +392,7 @@ def test_a_partial_that_torch_cannot_call_raises_what_torch_raises(
 def test_a_missing_extension_says_how_to_build_it(run, likelihood, monkeypatch):
     # None makes the import system raise ModuleNotFoundError for this name.
     monkeypatch.setitem(sys.modules, "bayesian_changepoint_rust", None)
-    with pytest.raises(ImportError, match=r"pip install \./rust/bcp-py"):
+    with pytest.raises(ImportError, match=r"pip install \./libbcpd/python"):
         run(hazard(50), likelihood(device="cpu"))
     # The default backend does not need it.
     online_changepoint_detection(
