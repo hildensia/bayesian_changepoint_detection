@@ -23,8 +23,7 @@ All notable changes to this project are documented here. The format follows
   and then on at least twice as many when the stream reaches the end of the
   table, up to `max_run_length`. Torch calls the function before every
   observation, so the backends agree for a function whose value at a run
-  length depends on nothing else, which excludes `negative_binomial_hazard`
-  with `p = 1` and `k >= 3`. Rust raises `ValueError` for a hazard
+  length depends on nothing else. Rust raises `ValueError` for a hazard
   outside `[0, 1]` or NaN, which Torch does not check. In `bcpd`, `[f64]`
   and `Vec<f64>` implement `Hazard`, the trait gains `run_lengths`, and the
   detector gains `hazard_mut` and `Error::HazardUndefined`. The tests
@@ -230,6 +229,19 @@ All notable changes to this project are documented here. The format follows
   `max_run_length`. The streaming detector stays as it was before the call.
   A detector that 1.3.1 pickled after such a column holds zeros and raises
   at every update: create a new one.
+
+### Fixed
+
+- `negative_binomial_hazard(k, p, r)` with `p = 1` and `k >= 3` depended on
+  the other run lengths of the call. With `p = 1` every segment has length
+  `k`, so the hazard is 0 at a run length below `k - 1` and 1 at `k - 1`. A
+  call whose largest run length was below `k - 2` returned 1 at every run
+  length: its table of segment lengths stopped before `k`, and the hazard
+  came out as `0 / 0`. The online detectors call the function on run length
+  0 alone before the first observation, so with such a hazard the Torch
+  backend ended a run at its first observations, where the Rust backend,
+  which calls the function once, did not. The table now reaches
+  length `k`. Results with `p < 1`, or with `k <= 2`, do not change.
 
 ## [1.3.1] — 2026-12-20
 

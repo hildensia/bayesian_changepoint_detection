@@ -91,7 +91,10 @@ def constant_hazard(
 def _negative_binomial_hazard_table(k: int, p: float, size: int) -> torch.Tensor:
     """Hazard for run lengths ``0 .. size-1`` (float64, CPU), cached."""
     if p == 1.0:
-        tail = 1
+        # Every length is k. The table must hold it: without it every pmf
+        # entry is 0, and the hazard of a run shorter than k - 1 comes out
+        # as 0/0 where it is 0.
+        tail = k
     else:
         # Beyond this many extra lengths the pmf tail is below 1e-18 of the
         # mass already counted (its terms shrink by (1 - p) per step).
@@ -137,7 +140,11 @@ def negative_binomial_hazard(
     geometric and the hazard is the constant ``p``, i.e.
     ``bcpd.constant_hazard(1 / p, r)``. With ``k > 1`` short segments are
     unlikely: ``H(r) = 0`` for ``r + 1 < k``, and the hazard rises toward
-    ``p`` as the run grows.
+    ``p`` as the run grows. With ``p = 1`` every segment has length ``k``:
+    ``H(r) = 0`` for ``r + 1 < k`` and ``H(k - 1) = 1``. A longer run has
+    probability 0 and its hazard is ``0 / 0``, for which the function
+    returns 1. The value at a run length does not depend on the other run
+    lengths of the call.
 
     Parameters
     ----------
