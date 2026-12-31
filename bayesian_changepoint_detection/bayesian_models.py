@@ -495,11 +495,12 @@ def offline_changepoint_detection(
       observations.
     - ``prior_function`` is called once per length, as in Torch. A value that
       is NaN raises ``ValueError``.
-    - A likelihood prior with ``alpha0``, ``beta0`` or ``kappa0`` that is not
-      positive and finite, or with ``mu0`` not finite, raises ``ValueError``.
-      So does a series whose squared distances to its mean overflow float64.
-      Torch checks none of these inputs: depending on the input it raises
-      a math domain error or returns NaN, ``inf`` or ``-inf``.
+    - For ``StudentT``, a prior with ``alpha0``, ``beta0`` or ``kappa0``
+      that is not positive and finite, or with ``mu0`` not finite, raises
+      ``ValueError``. So does a series whose squared distances to its mean
+      overflow float64. Torch checks none of these inputs: depending on the
+      input it raises a math domain error or returns NaN, ``inf`` or
+      ``-inf``.
     - For ``MultivariateT``, a ``dof0`` at or below ``dims - 1``, a
       ``kappa0`` that is not positive and finite, a ``mu0`` that is not
       finite and a ``Psi0`` that is not symmetric and positive definite
@@ -516,11 +517,16 @@ def offline_changepoint_detection(
     - For ``NormalKnownVariance``, a ``variance`` or a ``prior_variance``
       that is infinite, a ``prior_variance`` whose product with the number
       of observations is infinite, and a ``mu0`` that is not finite raise
-      ``ValueError``. Torch accepts them and returns NaN or ``-inf``.
+      ``ValueError``. Torch accepts them and returns NaN or ``-inf`` for
+      the segments they affect.
     - For ``Poisson``, an ``alpha0`` or a ``beta0`` that is infinite raises
-      ``ValueError``, and so do counts that sum to 2^53 or more, where
-      float64 does not hold every integer. Torch accepts both. The error
-      for a value that is not a count names its position.
+      ``ValueError``, and so does an ``alpha0`` so large that
+      ``alpha0 log(1 + T / beta0)`` is infinite. Torch returns NaN for an
+      infinite prior. From an ``alpha0`` of about 2.6e305 its ``lgamma(alpha0)``
+      raises ``OverflowError``, where Rust returns finite values.
+    - For ``Poisson``, counts that sum to 2^53 or more raise ``ValueError``,
+      because float64 does not hold every integer from there. Torch accepts
+      them. The error for a value that is not a count names its position.
     - For ``Poisson``, Rust takes ``lgamma(alpha0 + S) - lgamma(alpha0)``
       and ``alpha0 log(beta0) - (alpha0 + S) log(beta0 + n)`` without the
       cancellation of a large ``alpha0``. With ``alpha0 = 1e6`` the segment

@@ -288,10 +288,13 @@ classes in these ways:
   that is infinite, a `prior_variance` whose product with the number of
   observations is infinite, and a `mu` that is not finite. It also rejects a
   series whose squared distances to its mean overflow `f64`. The Python class
-  accepts these inputs and returns NaN or `-inf`.
+  accepts these inputs and returns NaN or `-inf` for the segments they
+  affect.
 - `SegmentPoisson::new` rejects an `alpha` or a `beta` that is infinite, and
   an `alpha` so large that `alpha ln(1 + n / beta)` is infinite. The Python
-  class accepts them and returns NaN.
+  class returns NaN for an infinite prior. From an `alpha0` of about 2.6e305
+  its `lgamma(alpha0)` raises `OverflowError`, where the crate returns finite
+  values.
 - `SegmentPoisson::new` rejects counts that sum to `2^53` or more with
   `Error::CountOverflow`. From there an `f64` does not hold every integer, so
   the count of a segment would not be exact. The Python class accepts them
