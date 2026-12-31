@@ -17,7 +17,11 @@ All notable changes to this project are documented here. The format follows
   not a count raises `ValueError` and leaves the detector unchanged. Their
   tests compare them with `scipy`, with an enumeration of all segmentations,
   with a float64 recursion at offsets up to 1e10 and with Torch. Torch
-  results do not change. "Rust backend" in `docs/usage.md` lists the
+  results do not change. The Rust detector now subtracts the largest log
+  density of an observation before it adds the hazard, so a prior far from
+  the data no longer hides the hazard in float32; the Rust probabilities of
+  `StudentT` and `MultivariateT` move by rounding, with the same MAP run
+  lengths on the benchmark series. "Rust backend" in `docs/usage.md` lists the
   differences, and
   `benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md` has
   the timings.
