@@ -11,6 +11,7 @@ rejects.
 """
 
 import math
+import re
 import signal
 import sys
 import threading
@@ -33,7 +34,7 @@ from bayesian_changepoint_detection.priors import (
     geometric_prior,
     negative_binomial_prior,
 )
-from benchmarks.workloads import make_data, offline_starts
+from benchmarks.workloads import make_counts, make_data, offline_starts
 from tests._backends import needs_rust
 from tests.test_offline_transition_rows import _jumps
 
@@ -42,6 +43,9 @@ from tests.test_offline_transition_rows import _jumps
 # 300 standard deviations (in P, where the prefix sums of both backends lose
 # digits), and 1.6e-12 at an offset of 1e10. With MultivariateT: 6.4e-12,
 # 1.9e-8 (in Q, where the prefix sums of Torch lose digits) and 3.3e-12.
+# With NormalKnownVariance: 3.4e-12, 1.1e-8 and 1.6e-12. With Poisson: 2.2e-11
+# on the benchmark counts, and 1.6e-9 on counts whose rate goes from 3 to
+# 3,000, where the terms of the marginal are near 5e6.
 TOLERANCE = {
     "benchmark-1000": 1e-10,
     "jumps-450": 1e-7,
@@ -49,6 +53,11 @@ TOLERANCE = {
     "mv-benchmark-600": 1e-10,
     "mv-jumps-450": 1e-7,
     "mv-offset-1e10": 1e-10,
+    "normal-benchmark-1000": 1e-10,
+    "normal-jumps-450": 1e-7,
+    "normal-offset-1e10": 1e-10,
+    "poisson-benchmark-1000": 1e-10,
+    "poisson-rates-450": 1e-7,
 }
 
 PRIORS = {
@@ -64,6 +73,21 @@ def student_t(**prior):
 
 def multivariate_t(**prior):
     return offline_likelihoods.MultivariateT(device="cpu", **prior)
+
+
+def normal_known_variance(**prior):
+    return offline_likelihoods.NormalKnownVariance(device="cpu", **prior)
+
+
+def poisson(**prior):
+    return offline_likelihoods.Poisson(device="cpu", **prior)
+
+
+def _rate_jumps(n, seed):
+    """Counts whose rate cycles through 3, 30, 300 and 3,000."""
+    generator = torch.Generator().manual_seed(seed)
+    rate = 3.0 * 10.0 ** (torch.arange(n) // 90 % 4).double()
+    return torch.poisson(rate, generator=generator)
 
 
 def _multivariate_jumps(n, seed):
@@ -101,6 +125,24 @@ SERIES = {
             mu0=torch.full((3,), 1e10, dtype=torch.float64),
             Psi0=ODD_PSI0,
         ),
+    ),
+    "normal-benchmark-1000": lambda: (
+        torch.as_tensor(make_data(1000)[0]),
+        normal_known_variance,
+    ),
+    # The levels go up to 900, so the prior on the mean is wide.
+    "normal-jumps-450": lambda: (
+        _jumps(450, seed=1),
+        partial(normal_known_variance, prior_variance=1e6),
+    ),
+    "normal-offset-1e10": lambda: (
+        torch.as_tensor(make_data(400)[0]) + 1e10,
+        partial(normal_known_variance, variance=0.7, mu0=1e10, prior_variance=2.5),
+    ),
+    "poisson-benchmark-1000": lambda: (torch.as_tensor(make_counts(1000)[0]), poisson),
+    "poisson-rates-450": lambda: (
+        _rate_jumps(450, seed=1),
+        partial(poisson, alpha0=1.5, beta0=0.4),
     ),
 }
 
@@ -166,7 +208,7 @@ def test_marginals_agree_with_torch(name, prior_name):
 
 @needs_rust
 @pytest.mark.behavior
-@pytest.mark.parametrize("name", ["jumps-450", "mv-jumps-450"])
+@pytest.mark.parametrize("name", ["jumps-450", "mv-jumps-450", "normal-jumps-450"])
 def test_the_table_keeps_the_entries_below_the_float64_range(name):
     # The test above compares them with Torch. This one checks that the
     # series has them, and that the row products did not lose them: the
@@ -267,9 +309,11 @@ def test_the_defaults_of_multivariate_t_are_those_of_torch():
 
 @needs_rust
 @pytest.mark.behavior
-@pytest.mark.parametrize("make_likelihood", [student_t, multivariate_t])
+@pytest.mark.parametrize(
+    "make_likelihood", [student_t, multivariate_t, normal_known_variance, poisson]
+)
 def test_the_likelihood_and_the_data_are_only_read(make_likelihood):
-    data = torch.as_tensor(make_data(60)[0])
+    data = torch.as_tensor(make_counts(60)[0])
     before = data.clone()
     likelihood = make_likelihood()
     state = dict(vars(likelihood))
@@ -303,6 +347,10 @@ class CustomMultivariateT(offline_likelihoods.MultivariateT):
     """So can this one."""
 
 
+class CustomPoisson(offline_likelihoods.Poisson):
+    """And this one."""
+
+
 UNSUPPORTED = {
     "full_covariance": lambda: offline_likelihoods.FullCovarianceLikelihood(
         device="cpu"
@@ -311,7 +359,11 @@ UNSUPPORTED = {
     "online_multivariate": lambda: online_likelihoods.MultivariateT(
         dims=1, device="cpu"
     ),
-    "poisson": lambda: offline_likelihoods.Poisson(device="cpu"),
+    "independent_features": lambda: offline_likelihoods.IndependentFeaturesLikelihood(
+        device="cpu"
+    ),
+    "poisson_subclass": lambda: CustomPoisson(device="cpu"),
+    "online_poisson": lambda: online_likelihoods.Poisson(device="cpu"),
     "subclass": lambda: CustomStudentT(device="cpu"),
     "online": lambda: online_likelihoods.StudentT(device="cpu"),
 }
@@ -322,8 +374,11 @@ UNSUPPORTED = {
 @pytest.mark.parametrize("case", UNSUPPORTED)
 def test_an_unsupported_likelihood_names_what_is_supported(case, run):
     # Rejected before the extension is loaded, so this runs without it.
-    supported = r"offline_likelihoods\.StudentT and offline_likelihoods\.MultivariateT"
-    with pytest.raises(ValueError, match=supported + ", got"):
+    supported = ", ".join(
+        f"offline_likelihoods.{name}"
+        for name in ("StudentT", "MultivariateT", "NormalKnownVariance", "Poisson")
+    )
+    with pytest.raises(ValueError, match=re.escape(f"supports {supported}, got")):
         run(torch.zeros(5), PRIORS["const"](5), UNSUPPORTED[case]())
 
 
@@ -357,16 +412,21 @@ def test_the_legacy_truncation_is_rejected():
 
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
-def test_multivariate_data_for_student_t_is_rejected(run):
-    # Rejected before the extension is loaded, as the shapes below are.
-    with pytest.raises(ValueError, match="StudentT on univariate data"):
-        run(torch.zeros(6, 2), PRIORS["const"](6), student_t())
+@pytest.mark.parametrize("make_likelihood", [student_t, normal_known_variance, poisson])
+def test_multivariate_data_for_a_univariate_model_is_rejected(run, make_likelihood):
+    # Rejected before the extension is loaded, as the shapes below are. Torch
+    # sums the log marginals of the dimensions.
+    likelihood = make_likelihood()
+    message = f"{type(likelihood).__name__} on univariate data"
+    with pytest.raises(ValueError, match=message):
+        run(torch.zeros(6, 2), PRIORS["const"](6), likelihood)
 
 
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
 def test_gradients_are_rejected(run):
-    for likelihood in (student_t(), multivariate_t()):
+    for make_likelihood in (student_t, multivariate_t, normal_known_variance, poisson):
+        likelihood = make_likelihood()
         data = torch.zeros(6, dtype=torch.float64, requires_grad=True)
         with pytest.raises(ValueError, match="does not compute gradients"):
             run(data, PRIORS["const"](6), likelihood)
@@ -411,6 +471,12 @@ def test_the_prior_is_read_as_the_tuple_of_the_extension():
     cpu = torch.device("cpu")
     read = _rust_backend.parse_offline_model(student_t(mu0=2), cpu)
     assert read(torch.zeros(4, 1)) == ("student_t", 1.0, 1.0, 1.0, 2.0)
+    read = _rust_backend.parse_offline_model(
+        normal_known_variance(variance=2, mu0=3, prior_variance=5), cpu
+    )
+    assert read(torch.zeros(4)) == ("normal_known_variance", 2.0, 3.0, 5.0)
+    read = _rust_backend.parse_offline_model(poisson(alpha0=2, beta0=3), cpu)
+    assert read(torch.zeros(4, 1)) == ("poisson", 2.0, 3.0)
     read = _rust_backend.parse_offline_model(multivariate_t(), cpu)
     assert read(torch.zeros(4, 2)) == (
         "multivariate_t",
@@ -437,7 +503,12 @@ def test_the_prior_is_read_as_the_tuple_of_the_extension():
 def test_a_missing_extension_says_how_to_build_it(run, monkeypatch):
     # None makes the import system raise ModuleNotFoundError for this name.
     monkeypatch.setitem(sys.modules, "bayesian_changepoint_rust", None)
-    for likelihood in (student_t(), multivariate_t()):
+    for likelihood in (
+        student_t(),
+        multivariate_t(),
+        normal_known_variance(),
+        poisson(),
+    ):
         with pytest.raises(ImportError, match=r"pip install \./libbcpd/python"):
             run(torch.zeros(5), PRIORS["const"](5), likelihood)
     # The default backend does not need it.
@@ -457,6 +528,82 @@ def test_a_prior_that_is_no_distribution_is_rejected(prior, run):
     # returns NaN, inf or -inf.
     with pytest.raises(ValueError, match="prior parameter"):
         run(torch.zeros(5), PRIORS["const"](5), student_t(**prior))
+
+
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+@pytest.mark.parametrize(
+    "prior, name",
+    [
+        ({"variance": float("inf")}, "variance"),
+        ({"prior_variance": float("inf")}, "prior_variance"),
+        # Times the 5 observations it is beyond float64.
+        ({"prior_variance": 1e308}, "prior_variance"),
+        ({"mu0": float("nan")}, "mu"),
+        ({"mu0": float("inf")}, "mu"),
+    ],
+    ids=str,
+)
+def test_a_normal_prior_that_is_no_distribution_is_rejected(prior, name, run):
+    # The class rejects a variance that is not positive. Torch accepts these
+    # and returns NaN or -inf.
+    with pytest.raises(ValueError, match=f"prior parameter {name} is out of range"):
+        run(torch.zeros(5), PRIORS["const"](5), normal_known_variance(**prior))
+
+
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+@pytest.mark.parametrize(
+    "prior, name",
+    [
+        ({"alpha0": float("inf")}, "alpha"),
+        ({"beta0": float("inf")}, "beta"),
+        # alpha0 log(1 + n / beta0) is beyond float64.
+        ({"alpha0": 1e307, "beta0": 1e-300}, "alpha"),
+    ],
+    ids=str,
+)
+def test_a_poisson_prior_that_is_no_distribution_is_rejected(prior, name, run):
+    # The class rejects a parameter that is not positive. Torch accepts these
+    # and returns NaN.
+    with pytest.raises(ValueError, match=f"prior parameter {name} is out of range"):
+        run(torch.ones(5), PRIORS["const"](5), poisson(**prior))
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize(
+    "function", [offline_changepoint_detection, offline_changepoint_marginals]
+)
+@pytest.mark.parametrize("bad", [-1.0, 2.5])
+def test_values_that_are_no_counts_are_rejected_on_both_backends(
+    bad, function, backend
+):
+    data = torch.tensor([3.0, 0.0, bad, 4.0, 1.0], dtype=torch.float64)
+    with pytest.raises(ValueError, match="non-negative integer count"):
+        function(data, PRIORS["const"](5), poisson(), backend=backend)
+
+
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+def test_the_error_for_a_value_that_is_no_count_names_its_position(run):
+    data = torch.tensor([3.0, 0.0, 2.5, 4.0, -1.0], dtype=torch.float64)
+    with pytest.raises(ValueError, match="observation 2 is not a non-negative"):
+        run(data, PRIORS["const"](5), poisson())
+
+
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+def test_counts_whose_sum_is_not_exact_in_float64_are_rejected(run):
+    # Torch rounds the prefix sums from 2^53 on.
+    half = 2.0**52
+    prior = PRIORS["const"](3)
+    run(torch.tensor([half, half - 1.0, 0.0], dtype=torch.float64), prior, poisson())
+    with pytest.raises(ValueError, match="sum to 2\\^53 or more"):
+        run(torch.tensor([half, half, 0.0], dtype=torch.float64), prior, poisson())
 
 
 INDEFINITE = torch.tensor([[1.0, 2.0], [2.0, 1.0]], dtype=torch.float64)
@@ -522,6 +669,8 @@ def test_a_scatter_beyond_float64_is_rejected(run):
         run(data, PRIORS["const"](3), student_t())
     with pytest.raises(ValueError, match="overflow float64"):
         run(torch.stack([data, data], dim=1), PRIORS["const"](3), multivariate_t())
+    with pytest.raises(ValueError, match="overflow float64"):
+        run(data, PRIORS["const"](3), normal_known_variance())
 
 
 # --- the native call and the interpreter --------------------------------------
@@ -569,8 +718,12 @@ def test_the_extension_rejects_a_likelihood_that_does_not_fit_the_data():
         marginals(np.zeros((4, 2)), log_prior, STUDENT_T)
     with pytest.raises(ValueError, match="psi must hold 4 values"):
         marginals(np.zeros((4, 2)), log_prior, (*multivariate[:4], [3.0, 3.0]))
+    for scalar in (("normal_known_variance", 1.0, 0.0, 1.0), ("poisson", 1.0, 1.0)):
+        assert marginals(np.zeros((4, 1)), log_prior, scalar).shape == (3,)
+        with pytest.raises(ValueError, match=r"shape \(n, 1\)"):
+            marginals(np.zeros((4, 2)), log_prior, scalar)
     with pytest.raises(ValueError, match="unknown likelihood"):
-        marginals(np.zeros((4, 1)), log_prior, ("poisson", 1.0, 1.0))
+        marginals(np.zeros((4, 1)), log_prior, ("full_covariance",))
 
 
 @needs_rust

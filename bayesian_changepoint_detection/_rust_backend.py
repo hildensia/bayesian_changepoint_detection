@@ -71,16 +71,36 @@ _ONLINE_LIKELIHOODS = {
 }
 
 
+def _check_univariate(model: offline_likelihoods.BaseLikelihood, data: torch.Tensor):
+    """Raises unless ``data`` hold one value per observation. Torch sums the
+    log marginals of the dimensions for these models, and the extension has
+    them for one dimension."""
+    if data.dim() == 2 and data.shape[1] != 1:
+        raise ValueError(
+            f'backend="rust" runs offline_likelihoods.{type(model).__name__} on '
+            f"univariate data, of shape [T] or [T, 1], got shape {list(data.shape)}"
+        )
+
+
 def _offline_student_t(
     model: offline_likelihoods.StudentT, data: torch.Tensor
 ) -> tuple:
-    if data.dim() == 2 and data.shape[1] != 1:
-        raise ValueError(
-            'backend="rust" runs offline_likelihoods.StudentT on univariate '
-            f"data, of shape [T] or [T, 1], got shape {list(data.shape)}"
-        )
+    _check_univariate(model, data)
     prior = (model.alpha0, model.beta0, model.kappa0, model.mu0)
     return ("student_t", *map(float, prior))
+
+
+def _offline_normal_known_variance(
+    model: offline_likelihoods.NormalKnownVariance, data: torch.Tensor
+) -> tuple:
+    _check_univariate(model, data)
+    prior = (model.variance, model.mu0, model.prior_variance)
+    return ("normal_known_variance", *map(float, prior))
+
+
+def _offline_poisson(model: offline_likelihoods.Poisson, data: torch.Tensor) -> tuple:
+    _check_univariate(model, data)
+    return ("poisson", float(model.alpha0), float(model.beta0))
 
 
 def _offline_multivariate_t(
@@ -136,6 +156,8 @@ _SYMMETRY = 1e-6
 _OFFLINE_LIKELIHOODS = {
     offline_likelihoods.StudentT: _offline_student_t,
     offline_likelihoods.MultivariateT: _offline_multivariate_t,
+    offline_likelihoods.NormalKnownVariance: _offline_normal_known_variance,
+    offline_likelihoods.Poisson: _offline_poisson,
 }
 
 
@@ -201,9 +223,11 @@ def parse_offline_model(
         raise ValueError(f'backend="rust" runs on the CPU only, got device {device}')
     kind = type(likelihood_model)
     if kind not in _OFFLINE_LIKELIHOODS:
+        supported = ", ".join(
+            f"offline_likelihoods.{model.__name__}" for model in _OFFLINE_LIKELIHOODS
+        )
         raise ValueError(
-            'backend="rust" supports offline_likelihoods.StudentT and '
-            "offline_likelihoods.MultivariateT, got "
+            f'backend="rust" supports {supported}, got '
             f"{kind.__module__}.{kind.__qualname__}"
         )
     return functools.partial(_OFFLINE_LIKELIHOODS[kind], likelihood_model)
