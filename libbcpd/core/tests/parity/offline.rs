@@ -3,29 +3,34 @@
 //! The `math_offline_*` fixtures are independent mathematics: chain-rule
 //! `scipy` densities, exact rational sufficient statistics, and an
 //! enumeration of all segmentations. Those with `mv` in their name are for
-//! the multivariate model. `torch_offline_jumps` pins agreement with the
-//! Torch backend.
+//! the multivariate model, and those with `normal` and `poisson` for the
+//! Normal model with known variance and for the Poisson model.
+//! `torch_offline_jumps` pins agreement with the Torch backend.
 
 use bcpd::{
     offline_changepoint_detection, offline_changepoint_detection_into,
     offline_changepoint_marginals, offline_changepoint_marginals_with, Error, LengthPrior,
-    OfflineTables, ProductSettings, SegmentLikelihood, SegmentMultivariateT, SegmentStudentT,
+    OfflineTables, ProductSettings, SegmentLikelihood, SegmentMultivariateT,
+    SegmentNormalKnownVariance, SegmentPoisson, SegmentStudentT,
 };
 
 use crate::fixture::{check, Fixture};
 
 /// Segment log marginals against the chain rule of `scipy.stats.t`, or of
 /// `scipy.stats.multivariate_t` for the multivariate model. Measured:
-/// 2.8e-14 and 4.3e-14.
+/// 2.8e-14 and 4.3e-14. With `scipy.stats.norm` for the Normal model with
+/// known variance and `scipy.stats.nbinom` for the Poisson model: 2.8e-14
+/// and 2.0e-13.
 const SEGMENTS: f64 = 1e-11;
 /// Segment log marginals against exact sums at offsets up to 1e10, relative
 /// to the size of the value: the bound of
-/// `tests/test_offline_large_offsets.py`. Measured: 3.0e-15, and 5.1e-15
-/// for the multivariate model.
+/// `tests/test_offline_large_offsets.py`. Measured: 3.0e-15, 5.1e-15 for
+/// the multivariate model, and 8.9e-16 for the Normal model with known
+/// variance.
 const EXACT_RELATIVE: f64 = 1e-12;
 /// Probabilities and log evidence against the enumeration, with the
-/// Student-t likelihood. Measured: 3.6e-15, and 7.1e-15 with the
-/// multivariate one.
+/// Student-t likelihood. Measured: 3.6e-15, 7.1e-15 with the multivariate
+/// one, 4.3e-15 with the Normal one and 1.1e-14 with the Poisson one.
 const ENUMERATION: f64 = 1e-12;
 /// Segment log marginals of the multivariate model against exact sums on a
 /// regime at 1e8 next to one at 0, relative to the size of the value. A
@@ -35,6 +40,16 @@ const MV_REGIMES_RELATIVE: f64 = 1e-9;
 /// The multivariate model in one dimension against `SegmentStudentT`.
 /// Measured: 2.1e-14.
 const MV_ONE_DIMENSION: f64 = 1e-11;
+/// Segment log marginals of the Poisson model against 60-digit arithmetic,
+/// relative to the size of the value: the bound of
+/// `tests/test_offline_large_offsets.py`. With counts near 1e10 the terms
+/// of the formula are near 1e13 and the value carries their rounding.
+/// Measured: 4.0e-12.
+const POISSON_EXACT_RELATIVE: f64 = 1e-11;
+/// The same with a prior shape of 1e6, in nats. The difference of two
+/// `lgamma` values near 1.3e7, which the Python class takes, is off by up
+/// to 1.9e-9 there. Measured: 9.1e-13.
+const POISSON_LARGE_ALPHA: f64 = 1e-10;
 /// Probabilities against the enumeration on tabulated likelihoods, relative
 /// to the probability. Measured: 2.5e-14.
 const TABLE_RELATIVE: f64 = 1e-10;
@@ -277,9 +292,9 @@ fn multivariate_segment_marginals_match_the_scipy_chain_rule() {
 
 /// The largest error of the rows `starts` of a fixture, relative to the
 /// size of the value.
-fn exact_relative_error(name: &str) -> f64 {
+fn exact_relative_error<L: SegmentLikelihood>(name: &str, model: fn(&Fixture) -> L) -> f64 {
     let fixture = Fixture::load(name);
-    let model = multivariate_t(&fixture);
+    let model = model(&fixture);
     fixture
         .indices("starts")
         .into_iter()
@@ -293,7 +308,7 @@ fn multivariate_segment_marginals_match_exact_sums_far_from_zero() {
     for offset in ["1e04", "1e06", "1e08", "1e10"] {
         for prior_mean in ["zero", "data"] {
             let name = format!("math_offline_mv_exact_{offset}_{prior_mean}");
-            worst = worst.max(exact_relative_error(&name));
+            worst = worst.max(exact_relative_error(&name, multivariate_t));
         }
     }
     check(
@@ -306,7 +321,8 @@ fn multivariate_segment_marginals_match_exact_sums_far_from_zero() {
 #[test]
 fn multivariate_segment_marginals_match_exact_sums_across_regimes() {
     for noise in ["constant", "quiet", "noisy"] {
-        let worst = exact_relative_error(&format!("math_offline_mv_exact_regimes_{noise}"));
+        let name = format!("math_offline_mv_exact_regimes_{noise}");
+        let worst = exact_relative_error(&name, multivariate_t);
         check(
             &format!("multivariate segment marginals, {noise} regimes, relative"),
             worst,
@@ -352,6 +368,111 @@ fn one_dimension_is_the_univariate_model() {
         worst,
         MV_ONE_DIMENSION,
     );
+}
+
+fn normal_known_variance(fixture: &Fixture) -> SegmentNormalKnownVariance {
+    SegmentNormalKnownVariance::new(
+        fixture.values("data"),
+        fixture.scalar("variance"),
+        fixture.scalar("mu"),
+        fixture.scalar("prior_variance"),
+    )
+    .expect("a valid model")
+}
+
+fn poisson(fixture: &Fixture) -> SegmentPoisson {
+    SegmentPoisson::new(
+        fixture.values("data"),
+        fixture.scalar("alpha"),
+        fixture.scalar("beta"),
+    )
+    .expect("a valid model")
+}
+
+/// The largest error of every row of `math_offline_<name>_segments`.
+fn chain_rule_error<L: SegmentLikelihood>(name: &str, model: fn(&Fixture) -> L) -> f64 {
+    let fixture = Fixture::load(&format!("math_offline_{name}_segments"));
+    let model = model(&fixture);
+    (0..model.observations())
+        .map(|a| row_error(&model, &fixture, "loglik", a, |_| 1.0))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn normal_and_poisson_segment_marginals_match_the_scipy_chain_rule() {
+    check(
+        "Normal segment marginals against scipy.stats.norm",
+        chain_rule_error("normal", normal_known_variance),
+        SEGMENTS,
+    );
+    check(
+        "Poisson segment marginals against scipy.stats.nbinom",
+        chain_rule_error("poisson", poisson),
+        SEGMENTS,
+    );
+}
+
+#[test]
+fn normal_segment_marginals_match_exact_sums_far_from_zero() {
+    let mut worst = 0.0_f64;
+    for offset in ["1e04", "1e06", "1e08", "1e10"] {
+        for prior_mean in ["zero", "data"] {
+            let name = format!("math_offline_normal_exact_{offset}_{prior_mean}");
+            worst = worst.max(exact_relative_error(&name, normal_known_variance));
+        }
+    }
+    check(
+        "Normal segment marginals against exact sums, relative",
+        worst,
+        EXACT_RELATIVE,
+    );
+}
+
+#[test]
+fn poisson_segment_marginals_match_60_digit_arithmetic() {
+    let mut worst = 0.0_f64;
+    for offset in ["0e00", "1e04", "1e06", "1e08", "1e10"] {
+        let name = format!("math_offline_poisson_exact_{offset}");
+        worst = worst.max(exact_relative_error(&name, poisson));
+    }
+    check(
+        "Poisson segment marginals against 60 digits, relative",
+        worst,
+        POISSON_EXACT_RELATIVE,
+    );
+
+    let fixture = Fixture::load("math_offline_poisson_exact_large_alpha");
+    let model = poisson(&fixture);
+    let worst = fixture
+        .indices("starts")
+        .into_iter()
+        .map(|start| row_error(&model, &fixture, "loglik", start, |_| 1.0))
+        .fold(0.0, f64::max);
+    check(
+        "Poisson segment marginals with a prior shape of 1e6",
+        worst,
+        POISSON_LARGE_ALPHA,
+    );
+}
+
+#[test]
+fn normal_and_poisson_posteriors_match_the_enumeration() {
+    for name in ["const", "geometric", "negative_binomial"] {
+        let fixture = Fixture::load(&format!("math_offline_normal_enumeration_{name}"));
+        let worst = enumeration_error(&fixture, &normal_known_variance(&fixture));
+        check(
+            &format!("Normal enumeration, {name} prior"),
+            worst,
+            ENUMERATION,
+        );
+        let fixture = Fixture::load(&format!("math_offline_poisson_enumeration_{name}"));
+        let worst = enumeration_error(&fixture, &poisson(&fixture));
+        check(
+            &format!("Poisson enumeration, {name} prior"),
+            worst,
+            ENUMERATION,
+        );
+    }
 }
 
 fn tabulated_fixtures() -> Vec<Fixture> {
@@ -706,4 +827,116 @@ fn the_multivariate_model_rejects_invalid_input() {
         new(&[1e200, 0.0, -1e200, 0.0], 3.0, 1.0, &mu, &psi),
         Err(Error::ScatterOverflow)
     );
+}
+
+#[test]
+fn the_normal_model_rejects_invalid_input() {
+    let data = [0.1, 0.4, -0.3, 2.0];
+    let new = |data: &[f64], variance: f64, mu: f64, prior_variance: f64| {
+        SegmentNormalKnownVariance::new(data, variance, mu, prior_variance)
+            .map(|model| model.observations())
+    };
+    assert_eq!(new(&data, 1.0, 0.0, 1.0), Ok(4));
+    for (name, variance, mu, prior_variance) in [
+        ("variance", 0.0, 0.0, 1.0),
+        ("variance", f64::INFINITY, 0.0, 1.0),
+        ("variance", f64::NAN, 0.0, 1.0),
+        ("prior_variance", 1.0, 0.0, -2.0),
+        ("prior_variance", 1.0, 0.0, f64::INFINITY),
+        // Times the 4 observations it is beyond `f64`.
+        ("prior_variance", 1.0, 0.0, 1e308),
+        ("mu", 1.0, f64::NAN, 1.0),
+        ("mu", 1.0, f64::NEG_INFINITY, 1.0),
+    ] {
+        let error = new(&data, variance, mu, prior_variance).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidPrior { name: n, .. } if n == name),
+            "{name}: {error:?}"
+        );
+    }
+    assert_eq!(new(&[], 1.0, 0.0, 1.0), Err(Error::EmptyData));
+    assert_eq!(
+        new(&[0.0, f64::INFINITY], 1.0, 0.0, 1.0),
+        Err(Error::NonFiniteObservation { index: 1 })
+    );
+    assert_eq!(
+        new(&[1e200, -1e200], 1.0, 0.0, 1.0),
+        Err(Error::ScatterOverflow)
+    );
+}
+
+#[test]
+fn the_poisson_model_rejects_invalid_input() {
+    let data = [3.0, 0.0, 7.0, 2.0];
+    let new = |data: &[f64], alpha: f64, beta: f64| {
+        SegmentPoisson::new(data, alpha, beta).map(|model| model.observations())
+    };
+    assert_eq!(new(&data, 1.0, 1.0), Ok(4));
+    for (name, alpha, beta) in [
+        ("alpha", 0.0, 1.0),
+        ("alpha", f64::INFINITY, 1.0),
+        ("alpha", f64::NAN, 1.0),
+        // `alpha ln(1 + n / beta)` is beyond `f64`.
+        ("alpha", 1e307, 1e-300),
+        ("beta", 1.0, -1.0),
+        ("beta", 1.0, f64::INFINITY),
+    ] {
+        let error = new(&data, alpha, beta).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidPrior { name: n, .. } if n == name),
+            "{name}: {error:?}"
+        );
+    }
+    assert_eq!(new(&[], 1.0, 1.0), Err(Error::EmptyData));
+    assert_eq!(
+        new(&[1.0, 2.0, f64::NAN], 1.0, 1.0),
+        Err(Error::NonFiniteObservation { index: 2 })
+    );
+    for bad in [-1.0, 2.5, 1e-300] {
+        assert_eq!(
+            new(&[1.0, bad], 1.0, 1.0),
+            Err(Error::NotACount { index: 1 })
+        );
+    }
+    // 2^53 is where the sum of the counts stops being exact.
+    let half = 4_503_599_627_370_496.0;
+    assert_eq!(new(&[half, half - 1.0], 1.0, 1.0), Ok(2));
+    assert_eq!(new(&[half, half], 1.0, 1.0), Err(Error::CountOverflow));
+    assert_eq!(new(&[1e300], 1.0, 1.0), Err(Error::CountOverflow));
+}
+
+#[test]
+fn extreme_priors_give_no_nan() {
+    // Every value is finite or -inf, at the edges of what the constructors
+    // accept.
+    let counts = [0.0, 4_503_599_627_370_496.0, 3.0, 0.0];
+    let levels = [1e150, -1e150, 0.0, 1e-300];
+    let mut models: Vec<Box<dyn SegmentLikelihood>> = Vec::new();
+    for (alpha, beta) in [
+        (1e-300, 1e-300),
+        (1e300, 1e300),
+        (1e300, 1e-300),
+        (5e-324, 1.0),
+    ] {
+        models.push(Box::new(SegmentPoisson::new(&counts, alpha, beta).unwrap()));
+    }
+    for (variance, mu, prior_variance) in [
+        (1e-300, 0.0, 1e-300),
+        (1e300, 1e300, 1e300),
+        (5e-324, -1e308, 1e307),
+    ] {
+        models.push(Box::new(
+            SegmentNormalKnownVariance::new(&levels, variance, mu, prior_variance).unwrap(),
+        ));
+    }
+    for model in &models {
+        for start in 0..4 {
+            let mut row = vec![f64::NAN; 4 - start];
+            model.log_marginals(start, &mut row);
+            assert!(
+                row.iter().all(|v| !v.is_nan() && *v < f64::INFINITY),
+                "{row:?}"
+            );
+        }
+    }
 }

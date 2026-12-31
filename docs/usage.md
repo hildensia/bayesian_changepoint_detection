@@ -223,10 +223,11 @@ print(torch.allclose(log_marginals_rust, log_marginals, atol=1e-9))  # True
 ```
 
 The results are float64 CPU tensors with the shapes of the PyTorch ones. The
-extension supports `offline_likelihoods.StudentT` on univariate data and
-`offline_likelihoods.MultivariateT`, with any prior function, which the library
-calls once per segment length. Another likelihood, multivariate data for
-`StudentT`, or a device other than the CPU raises `ValueError`.
+extension supports `offline_likelihoods.StudentT`, `NormalKnownVariance`, and
+`Poisson` on univariate data, and `offline_likelihoods.MultivariateT`, with any
+prior function, which the library calls once per segment length. Another
+likelihood, multivariate data for one of the first three, or a device other than
+the CPU raises `ValueError`.
 
 On a 2-core Intel laptop with one thread, the Rust backend took 1/7 of the time
 of PyTorch for the tables of 1,000 points and 1/5 for 2,000 points. For the
@@ -235,6 +236,9 @@ marginals, it took 1/6 and 1/4. The
 say how. With `MultivariateT` on 5 dimensions and 1,000 points it took 1/10 of
 the time for the tables and 1/7 for the marginals
 ([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md)).
+With `NormalKnownVariance` on 1,000 points it took 1/6 of the time for the
+tables and 1/7 for the marginals, and with `Poisson` 1/5 and 1/4
+([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md)).
 
 The backends differ in these ways:
 
@@ -246,8 +250,8 @@ The backends differ in these ways:
   by 9.2e-9. Both backends take the segment sums from prefix sums, which lose
   digits on such a series. Against exact sums, the segment log likelihoods of
   both backends are off by up to 1.6e-8 there.
-- Rust rejects a likelihood prior with `alpha0`, `beta0`, or `kappa0` that is not
-  positive and finite, or with a `mu0` that is not finite. It also rejects a
+- For `StudentT`, Rust rejects a prior with `alpha0`, `beta0`, or `kappa0` that
+  is not positive and finite, or with a `mu0` that is not finite. It also rejects a
   prior function that returns NaN, and a series whose squared distances to its
   mean overflow float64. PyTorch does not check these inputs. Depending on the
   input it raises `ValueError: math domain error` or returns NaN, `inf`, or
@@ -265,6 +269,23 @@ The backends differ in these ways:
   `Psi0` that is not symmetric and positive definite. It takes a `mu0` of one
   value or of `dims` values and a `Psi0` of shape `[dims, dims]`, where PyTorch
   broadcasts other shapes.
+- With `NormalKnownVariance` the first two differences are 2.0e-11, on 2,000
+  points, and 1.1e-8. With `Poisson` the first is 4.4e-11, on 2,000 counts.
+- For `NormalKnownVariance`, Rust rejects a `variance` or a `prior_variance` that
+  is infinite, a `prior_variance` whose product with the number of observations
+  is infinite, and a `mu0` that is not finite. PyTorch accepts them and returns
+  NaN or `-inf` for the segments they affect.
+- For `Poisson`, Rust rejects an `alpha0` or a `beta0` that is infinite, and an
+  `alpha0` so large that `alpha0 log(1 + T / beta0)` is infinite. PyTorch returns
+  NaN for an infinite prior. From an `alpha0` of about 2.6e305 its
+  `lgamma(alpha0)` raises `OverflowError`, where Rust returns finite values.
+- For `Poisson`, Rust rejects counts that sum to 2^53 or more, because float64
+  does not hold every integer from there. PyTorch accepts them. Both backends
+  reject a value that is not a count, and the error of Rust names its position.
+- For `Poisson` with a large `alpha0`, the formula subtracts large terms that
+  nearly cancel. Rust takes those differences without the cancellation. With
+  `alpha0 = 1e6`, the segment log likelihoods of Rust are within 9.5e-13 of
+  60-digit arithmetic, and those of PyTorch within 3.0e-9.
 - Rust raises `MemoryError` when its transition matrix of `4 n^2` bytes does not
   fit, where PyTorch raises `RuntimeError` for a table that does not fit.
 - Rust raises `ValueError` for a finite `truncate` and for data that require a

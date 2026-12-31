@@ -10,8 +10,9 @@ prefix sums were centered, the errors at an offset of 1e8 were 44 nats
 meets the same bound; ``Poisson`` is checked against 60-digit arithmetic
 with a bound set by the float64 rounding of its lgamma terms (see its test).
 
-``MultivariateT`` is checked on both backends too, through the table ``P``
-of ``offline_changepoint_detection``.
+``MultivariateT``, ``NormalKnownVariance`` and ``Poisson`` are checked on
+both backends too, through the table ``P`` of
+``offline_changepoint_detection``.
 """
 
 from functools import partial
@@ -135,6 +136,23 @@ def test_normal_known_variance(offset, prior_at_data):
         assert_close(model.pdf_rows(data, t)[s - t - 1].item(), expected)
 
 
+@pytest.mark.parametrize("offset", OFFSETS)
+@pytest.mark.parametrize("prior_at_data", [False, True], ids=["mu0=0", "mu0=data"])
+def test_normal_known_variance_on_both_backends(offset, prior_at_data, backend):
+    # Measured, relative: 8.9e-16 on both backends.
+    data = series(offset, seed=6)
+    mu0 = offset if prior_at_data else 0.0
+    P = segment_table(data, off.NormalKnownVariance(device="cpu", mu0=mu0), backend)
+    for t, s in SEGMENTS:
+        expected = exact.normal_known_variance(data[t:s].tolist(), 1.0, mu0, 1.0)
+        assert_close(P[t, s - 1].item(), expected)
+
+
+def counts_near(offset):
+    gen = torch.Generator().manual_seed(7)
+    return torch.poisson(torch.full((60,), 5.0), generator=gen).double() + offset
+
+
 @pytest.mark.parametrize("offset", [0.0, *OFFSETS])
 def test_poisson(offset):
     # Counts near the offset. The log marginal is a difference of lgamma
@@ -144,13 +162,37 @@ def test_poisson(offset):
     # evidence difference between segmentations. The bound is set there,
     # ten times looser than for the Normal models, whose cancellation the
     # centered prefix sums remove.
-    gen = torch.Generator().manual_seed(7)
-    counts = torch.poisson(torch.full((60,), 5.0), generator=gen).double() + offset
+    counts = counts_near(offset)
     model = off.Poisson(alpha0=1.0, beta0=0.1, device="cpu")
     for t, s in SEGMENTS:
         expected = exact.poisson(counts[t:s].tolist(), 1.0, 0.1)
         value = model.pdf(counts, t, s)
         assert abs(value - expected) <= 1e-11 * max(1.0, abs(expected))
+
+
+@pytest.mark.parametrize("offset", [0.0, *OFFSETS])
+def test_poisson_on_both_backends(offset, backend):
+    # The bound of test_poisson. Measured, relative: 4.8e-12 on Torch and
+    # 3.3e-12 on Rust.
+    counts = counts_near(offset)
+    P = segment_table(counts, off.Poisson(alpha0=1.0, beta0=0.1, device="cpu"), backend)
+    for t, s in SEGMENTS:
+        expected = exact.poisson(counts[t:s].tolist(), 1.0, 0.1)
+        assert abs(P[t, s - 1].item() - expected) <= 1e-11 * max(1.0, abs(expected))
+
+
+@needs_rust
+def test_poisson_with_a_large_prior_shape_on_rust():
+    # With alpha0 = 1e6 the terms lgamma(alpha0 + S) and lgamma(alpha0) are
+    # near 1.3e7, and so are alpha0 log(beta0) and (alpha0 + S) log(beta0 + n).
+    # Torch subtracts them. Over every segment of this series it is off by up
+    # to 3.0e-9 nats. The Rust backend takes both differences without the
+    # cancellation and is off by at most 9.5e-13.
+    counts = counts_near(0.0)
+    P = segment_table(counts, off.Poisson(alpha0=1e6, beta0=2e5, device="cpu"), "rust")
+    for t, s in [*SEGMENTS, (0, 1), (20, 21), (3, 50)]:
+        expected = exact.poisson(counts[t:s].tolist(), 1e6, 2e5)
+        assert abs(P[t, s - 1].item() - expected) <= 1e-10
 
 
 def test_per_dimension_offsets():
