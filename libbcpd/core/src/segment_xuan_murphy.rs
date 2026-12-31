@@ -227,6 +227,12 @@ impl SegmentLikelihood for SegmentIndependentFeatures {
     }
 }
 
+/// The values that a row of [`SegmentFullCovariance`] works on: two
+/// triangles of a matrix of side `dims` and one vector.
+fn work_space(dims: usize) -> usize {
+    dims.saturating_mul(dims.saturating_add(2))
+}
+
 /// Zero-mean Normal vectors with an unknown covariance matrix: the
 /// counterpart of `offline_likelihoods.FullCovarianceLikelihood` in the
 /// Python package.
@@ -282,9 +288,19 @@ impl SegmentFullCovariance {
     ///
     /// # Errors
     ///
-    /// Those of [`SegmentIndependentFeatures::new`].
+    /// Those of [`SegmentIndependentFeatures::new`], and
+    /// [`Error::OutOfMemory`] if the work space of a row, about
+    /// `8 dims^2` bytes, cannot be allocated.
     pub fn new(data: &[f64], dims: usize) -> Result<Self, Error> {
         let n = observations(data, dims)?;
+        // `log_marginals` cannot report a failed allocation, so one of the
+        // same size is tried here.
+        let values = work_space(dims);
+        Vec::<f64>::new()
+            .try_reserve_exact(values)
+            .map_err(|_| Error::OutOfMemory {
+                bytes: values.saturating_mul(size_of::<f64>()),
+            })?;
         let d = dims as f64;
         // The term `D (D - 1) / 4 ln(pi)` of `lmgamma_D` cancels in the
         // difference of the two.
@@ -355,7 +371,7 @@ impl SegmentLikelihood for SegmentFullCovariance {
         let mut row = Row::new(&self.data[start * dims..][..dims]);
         // The scatter matrix around the mean, the factor of `v0 I` plus it,
         // and the solution of the triangular system.
-        let mut work = vec![0.0; 2 * triangle + dims];
+        let mut work = vec![0.0; work_space(dims)];
         let (scatter, rest) = work.split_at_mut(triangle);
         let (factor, solved) = rest.split_at_mut(triangle);
         let constants = &self.by_length[1..];
