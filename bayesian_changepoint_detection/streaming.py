@@ -78,7 +78,8 @@ class OnlineChangepointDetector:
         is created, and again on at least twice as many, always from 0,
         when the stream reaches the end of that table. With
         ``max_run_length`` the table ends there. A value outside ``[0, 1]``
-        raises ``ValueError`` at the update that reads it. The detector
+        raises ``ValueError`` at the update that reads it, or at creation
+        if it is within ``max_run_length`` and the first 1,024 run lengths. The detector
         cannot be pickled or deep-copied. While one thread is in ``update``
         or ``update_many``, any use of the detector from another thread
         raises ``RuntimeError``.

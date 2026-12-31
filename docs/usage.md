@@ -127,9 +127,13 @@ run lengths at once, and runs the recursion on the table of its values:
   `max_run_length` the table ends at that run length.
 
 PyTorch calls the function before every observation. The two backends agree for
-a function whose value at a run length depends on nothing else, such as
-`bcpd.negative_binomial_hazard`. A function that depends on the number of run
-lengths in the call, or on when it is called, gives other results on Rust.
+a function whose value at a run length depends on nothing else. A function that
+depends on the number of run lengths in the call, or on when it is called, gives
+other results on Rust. `bcpd.negative_binomial_hazard` is such a function only
+with `p = 1` and `k >= 3`, where a short call returns 1 at run lengths below
+`k - 1`. With any other parameters the backends agree. The function must also
+accept run lengths beyond the ones the stream reaches, up to the end of the
+table.
 
 On a 2-core Intel laptop with one thread, the Rust backend took
 [1/5 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
@@ -152,8 +156,9 @@ has the full list of priors that Rust rejects.
 - Rust reads the likelihood and does not update it. The posterior parameters stay
   in the extension.
 - Rust raises `ValueError` for a hazard outside `[0, 1]` or NaN, and names the run
-  length. The batch function raises before it processes any observation, and the
-  streaming detector at the update that reads the value. PyTorch does not check
+  length. The batch function raises before it processes any observation. The
+  streaming detector raises at the update that reads the value, or when you
+  create it for a value within `max_run_length` and the first 1,024 run lengths. PyTorch does not check
   the hazard, and raises only when no run length keeps a finite probability.
 - Rust raises `ValueError` for a hazard function that returns neither one value
   nor one value per run length.

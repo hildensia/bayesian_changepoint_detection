@@ -1019,7 +1019,8 @@ def online_changepoint_detection(
       observation, so the backends agree only if its value at a run length
       depends on nothing else. With ``negative_binomial_hazard`` the
       probabilities differ by 9.8e-6 on a benchmark series of 1,000
-      points.
+      points. Its value depends on the call only with ``p = 1`` and
+      ``k >= 3``, and the backends differ there.
     - A hazard outside ``[0, 1]`` or NaN raises ``ValueError`` that names
       the run length, before any observation. So does a hazard function
       that returns neither one value nor one per run length.

@@ -23,7 +23,8 @@ All notable changes to this project are documented here. The format follows
   and then on at least twice as many when the stream reaches the end of the
   table, up to `max_run_length`. Torch calls the function before every
   observation, so the backends agree for a function whose value at a run
-  length depends on nothing else. Rust raises `ValueError` for a hazard
+  length depends on nothing else, which excludes `negative_binomial_hazard`
+  with `p = 1` and `k >= 3`. Rust raises `ValueError` for a hazard
   outside `[0, 1]` or NaN, which Torch does not check. In `bcpd`, `[f64]`
   and `Vec<f64>` implement `Hazard`, the trait gains `run_lengths`, and the
   detector gains `hazard_mut` and `Error::HazardUndefined`. The tests
