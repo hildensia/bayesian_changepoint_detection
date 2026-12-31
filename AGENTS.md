@@ -85,10 +85,9 @@ Two things that surprise people:
   `"auto"` opts into an accelerator), and both detectors follow the
   likelihood's device. Still pass `device="cpu"` explicitly in tests unless
   the test is specifically about device handling.
-- Tests that need a GPU should carry `@pytest.mark.gpu` and skip themselves
-  when none is present. Most do; `test_device_consistency` in
-  `tests/test_integration.py` skips without the marker. Do not make a test
-  depend on an accelerator being present without a skip.
+- Tests that need a GPU carry `@pytest.mark.gpu` and skip themselves when
+  none is present. Do not make a test depend on an accelerator being present
+  without a skip.
 
 ## Layout
 

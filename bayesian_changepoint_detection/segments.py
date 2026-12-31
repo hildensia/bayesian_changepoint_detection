@@ -70,7 +70,7 @@ def segment_statistics(
         ``get_map_changepoints``. Index 0 may be included or not. The
         offline detector reports the *last* index of the old segment
         instead, so add 1 to its positions:
-        ``bcpd.segment_statistics(data, torch.where(probs > 0.5)[0] + 1)``.
+        ``segment_statistics(data, torch.where(probs > 0.5)[0] + 1)``.
 
     Returns
     -------
@@ -80,15 +80,14 @@ def segment_statistics(
     Raises
     ------
     ValueError
-        If ``data`` is not ``[T]`` or ``[T, D]``, is complex, or has NaN or
-        Inf, or a
-        start is outside ``[0, T)`` or repeated.
+        If ``data`` is empty, complex, not ``[T]`` or ``[T, D]``, or has NaN
+        or Inf, or if a start is repeated or outside ``[0, T)``.
 
     Examples
     --------
     >>> import bayesian_changepoint_detection as bcpd
     >>> stats = bcpd.segment_statistics(data, bcpd.get_map_changepoints(R))
-    >>> stats.mean_changes  # tensor([ 3.1, -2.9]): up at the first change, down at the second
+    >>> stats.mean_changes  # about 3.1 and -2.9: up at the first change, then down
     """
     # A handful of means: computed on the CPU in float64 (MPS has no float64).
     data = ensure_tensor(data, device="cpu")

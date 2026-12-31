@@ -1,4 +1,4 @@
-# 📈 Bayesian changepoint detection
+# 📈 Bayesian changepoint detection (BCPD)
 
 [![CI](https://github.com/hildensia/bayesian_changepoint_detection/actions/workflows/ci.yml/badge.svg)](https://github.com/hildensia/bayesian_changepoint_detection/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/bayesian-changepoint.svg)](https://pypi.org/project/bayesian-changepoint/)
@@ -30,7 +30,7 @@ multivariate series. It runs on PyTorch and has no other dependency.
 
 <!-- --8<-- [end:features] -->
 
-## 🚀 Quick Start
+## 🚀 Quick start
 
 <!-- --8<-- [start:quickstart] -->
 
@@ -39,7 +39,7 @@ pip install bayesian-changepoint
 ```
 
 The import name is `bayesian_changepoint_detection`. The examples import it as
-`bcpd`. You need Python 3.9 or later.
+`bcpd`, after the acronym. You need Python 3.9 or later.
 
 ```python
 from functools import partial
@@ -76,7 +76,8 @@ old one.
 
 - [Installation](https://estcarisimo.github.io/bayesian_changepoint_detection/installation/) covers CUDA wheels, the `plot` extra, and
   replacing the older `bayescd` package.
-- [Usage](https://estcarisimo.github.io/bayesian_changepoint_detection/usage/) covers both detectors, streaming, and multivariate data.
+- [Usage](https://estcarisimo.github.io/bayesian_changepoint_detection/usage/) covers both detectors, streaming, multivariate data, and the
+  experimental Rust backend.
 - [FAQ](https://estcarisimo.github.io/bayesian_changepoint_detection/faq/) explains how to choose a likelihood and tune it to your data.
 - [Devices](https://estcarisimo.github.io/bayesian_changepoint_detection/devices/) says when a GPU helps and how much memory you need.
 - [Performance](https://estcarisimo.github.io/bayesian_changepoint_detection/performance/) has timings and accuracy on real series.

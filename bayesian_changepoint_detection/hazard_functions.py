@@ -79,7 +79,7 @@ def constant_hazard(
         )
 
     # Follow the run-length tensor's device unless one is requested explicitly,
-    # so the hazard never drags tensors onto a different (auto-selected) device.
+    # so the hazard never drags tensors onto another device.
     if not isinstance(r, torch.Tensor):
         r = ensure_tensor(r, device=get_device(device))
     elif device is not None:
@@ -136,7 +136,7 @@ def negative_binomial_hazard(
     (Adams & MacKay 2007, section 2.1). With ``k = 1`` the lengths are
     geometric and the hazard is the constant ``p``, i.e.
     ``constant_hazard(1 / p, r)``. With ``k > 1`` short segments are
-    unlikely: ``H(r) = 0`` for ``r + 1 < k``, and the hazard rises towards
+    unlikely: ``H(r) = 0`` for ``r + 1 < k``, and the hazard rises toward
     ``p`` as the run grows.
 
     Parameters

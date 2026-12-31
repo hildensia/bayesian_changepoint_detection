@@ -69,6 +69,11 @@ the code after 1.3.1, with the two backends alternating in new processes:
 | Offline marginals, 1,000 points | 271 ms | 42.1 ms | 6.4 |
 | Offline marginals, 4,000 points | 1.78 s | 0.553 s | 3.2 |
 
+The four online and streaming rows predate the move of the Torch recursion to
+log space, which made Torch 15 to 27% slower (see the [changelog](changelog.md)).
+They understate the speedup and await a new run. The same holds for the Torch
+latency below.
+
 The online `MultivariateT` on 5 dimensions, measured the same way on the code
 after that:
 
