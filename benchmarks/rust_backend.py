@@ -49,6 +49,15 @@ Offline workloads (the same series, float64 throughout, the default
   ``offline_likelihoods.NormalKnownVariance``.
 - ``offline_poisson`` and ``marginals_poisson``: the same two with
   ``workloads.make_counts`` and the default ``offline_likelihoods.Poisson``.
+- ``offline_independent`` and ``marginals_independent``: the same two with
+  ``make_data(n, dims=5)`` and
+  ``offline_likelihoods.IndependentFeaturesLikelihood``.
+- ``offline_full`` and ``marginals_full``: the same two with
+  ``make_data(n, dims=5)`` and ``offline_likelihoods.FullCovarianceLikelihood``.
+- ``offline_columns``, ``offline_normal_columns`` and
+  ``offline_poisson_columns``, and the three ``marginals_`` ones: ``StudentT``,
+  ``NormalKnownVariance`` and ``Poisson`` on 5 dimensions, with
+  ``make_data(n, dims=5)`` or ``make_counts(n, dims=5)``.
 """
 
 import argparse
@@ -130,12 +139,40 @@ CASES = [
     ("marginals_poisson", 1000, ("torch", "rust")),
     ("marginals_poisson", 2000, ("torch", "rust")),
     ("marginals_poisson", 4000, ("torch", "rust")),
+    ("offline_independent", 500, ("torch", "rust")),
+    ("offline_independent", 1000, ("torch", "rust")),
+    ("marginals_independent", 500, ("torch", "rust")),
+    ("marginals_independent", 1000, ("torch", "rust")),
+    ("offline_full", 500, ("torch", "rust")),
+    ("offline_full", 1000, ("torch", "rust")),
+    ("marginals_full", 500, ("torch", "rust")),
+    ("marginals_full", 1000, ("torch", "rust")),
+    ("offline_columns", 500, ("torch", "rust")),
+    ("offline_columns", 1000, ("torch", "rust")),
+    ("offline_columns", 2000, ("torch", "rust")),
+    ("marginals_columns", 1000, ("torch", "rust")),
+    ("marginals_columns", 2000, ("torch", "rust")),
+    ("marginals_columns", 4000, ("torch", "rust")),
+    ("offline_normal_columns", 500, ("torch", "rust")),
+    ("offline_normal_columns", 1000, ("torch", "rust")),
+    ("offline_normal_columns", 2000, ("torch", "rust")),
+    ("marginals_normal_columns", 1000, ("torch", "rust")),
+    ("marginals_normal_columns", 2000, ("torch", "rust")),
+    ("marginals_normal_columns", 4000, ("torch", "rust")),
+    ("offline_poisson_columns", 500, ("torch", "rust")),
+    ("offline_poisson_columns", 1000, ("torch", "rust")),
+    ("offline_poisson_columns", 2000, ("torch", "rust")),
+    ("marginals_poisson_columns", 1000, ("torch", "rust")),
+    ("marginals_poisson_columns", 2000, ("torch", "rust")),
+    ("marginals_poisson_columns", 4000, ("torch", "rust")),
 ]
 WORKLOADS = tuple(dict.fromkeys(workload for workload, _, _ in CASES))
 SEGMENT = 250
 MAX_RUN_LENGTH = 1000
 OFFLINE = ("offline", "marginals")
-DIMS = 5  # of the workloads whose name ends in `_mv`
+# Of the workloads whose name ends in `_mv`, `_independent`, `_full` or
+# `_columns`.
+DIMS = 5
 ONE_THREAD = dict.fromkeys(
     ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"), "1"
 )
@@ -178,13 +215,20 @@ def _poisson():
     return online_likelihoods.Poisson(device="cpu")
 
 
-# Suffix of a workload -> its likelihood and its series, a function of
-# ``n_obs``, ``seed`` and ``segment_length``. No suffix is ``StudentT``.
+# Suffix of a workload -> its online likelihood and its series, a function
+# of ``n_obs``, ``seed`` and ``segment_length``. No suffix is ``StudentT``.
+# The offline workloads of the last five have no online counterpart.
+# ``_split`` takes the first suffix that fits, so ``_columns`` is last.
 MODELS = {
     "": (_student_t, make_data),
     "_mv": (_multivariate_t, partial(make_data, dims=DIMS)),
     "_normal": (_normal_known_variance, make_data),
     "_poisson": (_poisson, make_counts),
+    "_independent": (None, partial(make_data, dims=DIMS)),
+    "_full": (None, partial(make_data, dims=DIMS)),
+    "_normal_columns": (None, partial(make_data, dims=DIMS)),
+    "_poisson_columns": (None, partial(make_counts, dims=DIMS)),
+    "_columns": (None, partial(make_data, dims=DIMS)),
 }
 
 
@@ -194,6 +238,11 @@ OFFLINE_MODELS = {
     "_mv": offline_likelihoods.MultivariateT,
     "_normal": offline_likelihoods.NormalKnownVariance,
     "_poisson": offline_likelihoods.Poisson,
+    "_independent": offline_likelihoods.IndependentFeaturesLikelihood,
+    "_full": offline_likelihoods.FullCovarianceLikelihood,
+    "_normal_columns": offline_likelihoods.NormalKnownVariance,
+    "_poisson_columns": offline_likelihoods.Poisson,
+    "_columns": offline_likelihoods.StudentT,
 }
 
 
@@ -595,7 +644,8 @@ def agreement(args):
     chosen = {_split(workload) for workload in args.workloads}
     for suffix in OFFLINE_MODELS:
         if {("offline", suffix), ("marginals", suffix)} & chosen:
-            lengths = (500, 1000) if suffix == "_mv" else (500, 1000, 2000, 4000)
+            short = suffix in ("_mv", "_independent", "_full")
+            lengths = (500, 1000) if short else (500, 1000, 2000, 4000)
             offline_agreement(suffix, lengths)
     online = {suffix for workload, suffix in chosen if workload not in OFFLINE}
     for suffix, (likelihood, series) in MODELS.items():
