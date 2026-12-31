@@ -14,6 +14,28 @@ All notable changes to this project are documented here. The format follows
   Neither name warns. The wheel and the sdist ship both, with type stubs for
   `bcpd`. The Rust crate of the same name is a different thing.
 - `backend="rust"` on `offline_changepoint_detection` and
+  `offline_changepoint_marginals` accepts every class of
+  `offline_likelihoods` (experimental). It gains
+  `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`, and data of
+  shape `[T, D]` for `StudentT`, `NormalKnownVariance` and `Poisson`, which
+  sum the log marginals of the dimensions as in Torch. `bcpd` gains
+  `SegmentIndependentFeatures` and `SegmentFullCovariance`, the zero-mean
+  models of Xuan and Murphy (2007), sections 3.1 and 3.2, with the prior of
+  the Python classes, and `PerDimension`. Their tests compare them with the
+  chain rule of `scipy` predictives, with exact rational arithmetic at offsets
+  up to 1e10, with an enumeration of all segmentations and with Torch. Rust
+  takes the scatter of a segment relative to its first observation: next to
+  a noisy regime at 1e8 its segment log likelihoods stay within 4.5e-13 nats
+  of exact arithmetic, where those of Torch are off by 19 to 130 nats. Torch
+  results do not change. "On the Rust backend" in `docs/usage.md` lists the
+  differences, and
+  `benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md`
+  has the timings.
+- `benchmarks/rust_backend.py` times the workloads `offline_independent`,
+  `offline_full`, `offline_columns`, `offline_normal_columns` and
+  `offline_poisson_columns`, and their `marginals_` counterparts.
+  `workloads.make_counts` takes `dims`.
+- `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` accepts
   `offline_likelihoods.NormalKnownVariance` and `offline_likelihoods.Poisson`
   on univariate data (experimental). The crate `bcpd` gains

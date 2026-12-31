@@ -43,7 +43,11 @@
 //!   scale matrix, and the same table. For [`SegmentNormalKnownVariance`] it
 //!   is the two prefix sums and two constants by segment length. For
 //!   [`SegmentPoisson`] it is the prefix sums of the counts and of the
-//!   logarithms of their factorials.
+//!   logarithms of their factorials. [`PerDimension`] holds one of these
+//!   three models per dimension of a series and sums their rows. For
+//!   [`SegmentIndependentFeatures`] and [`SegmentFullCovariance`] the state
+//!   is the data and a table of constants by segment length, and a row
+//!   accumulates its sums from its first observation on.
 //! - **Length prior.** `ln g(l)` per segment length, a [`LengthPrior`].
 //! - **Output.** [`offline_changepoint_detection`] returns
 //!   [`OfflineTables`]: `Q` with one entry per observation, and the matrices
@@ -93,7 +97,9 @@ mod real;
 mod segment;
 mod segment_multivariate_t;
 mod segment_normal_known_variance;
+mod segment_per_dimension;
 mod segment_poisson;
+mod segment_xuan_murphy;
 mod student_t;
 mod transition;
 
@@ -114,6 +120,8 @@ pub use real::Real;
 pub use segment::{SegmentLikelihood, SegmentStudentT};
 pub use segment_multivariate_t::SegmentMultivariateT;
 pub use segment_normal_known_variance::SegmentNormalKnownVariance;
+pub use segment_per_dimension::PerDimension;
 pub use segment_poisson::SegmentPoisson;
+pub use segment_xuan_murphy::{SegmentFullCovariance, SegmentIndependentFeatures};
 pub use student_t::StudentT;
 pub use transition::ProductSettings;

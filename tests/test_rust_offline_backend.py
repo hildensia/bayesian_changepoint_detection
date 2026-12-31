@@ -44,7 +44,11 @@ from tests.test_offline_transition_rows import _jumps
 # 1.9e-8 (in Q, where the prefix sums of Torch lose digits) and 3.3e-12.
 # With NormalKnownVariance: 3.4e-12, 1.1e-8 and 1.6e-12. With Poisson: 2.2e-11
 # on the benchmark counts, and 1.6e-9 on counts whose rate goes from 3 to
-# 3,000, where the terms of the marginal are near 5e6.
+# 3,000, where the terms of the marginal are near 5e6. With one of these
+# three models or StudentT on 5 dimensions: 3.3e-11. With
+# IndependentFeaturesLikelihood and FullCovarianceLikelihood: 3.7e-11, 7.1e-7
+# with the level shifts (Torch is off by up to 2.9e-7 from exact sums there,
+# and Rust by 3.9e-14) and 7.3e-12 at the offset.
 TOLERANCE = {
     "benchmark-1000": 1e-10,
     "jumps-450": 1e-7,
@@ -57,7 +61,20 @@ TOLERANCE = {
     "normal-offset-1e10": 1e-10,
     "poisson-benchmark-1000": 1e-10,
     "poisson-rates-450": 1e-7,
+    "columns-benchmark-600": 1e-10,
+    "normal-columns-benchmark-600": 1e-10,
+    "poisson-columns-benchmark-600": 1e-10,
+    "independent-benchmark-600": 1e-10,
+    "independent-jumps-450": 1e-5,
+    "independent-offset-1e10": 1e-10,
+    "full-benchmark-600": 1e-10,
+    "full-jumps-450": 1e-5,
+    "full-offset-1e10": 1e-10,
 }
+
+# Largest difference of a marginal probability between the backends, where
+# it is above 1e-10. Measured: 4.3e-10, from the error of Torch above.
+SUMS_TOLERANCE = {"independent-jumps-450": 1e-8, "full-jumps-450": 1e-8}
 
 PRIORS = {
     "const": lambda n: partial(const_prior, p=1.0 / (n + 1)),
@@ -80,6 +97,25 @@ def normal_known_variance(**prior):
 
 def poisson(**prior):
     return offline_likelihoods.Poisson(device="cpu", **prior)
+
+
+def independent_features():
+    return offline_likelihoods.IndependentFeaturesLikelihood(device="cpu")
+
+
+def full_covariance():
+    return offline_likelihoods.FullCovarianceLikelihood(device="cpu")
+
+
+# One function per offline likelihood of the extension.
+LIKELIHOODS = [
+    student_t,
+    multivariate_t,
+    normal_known_variance,
+    poisson,
+    independent_features,
+    full_covariance,
+]
 
 
 def _rate_jumps(n, seed):
@@ -143,6 +179,40 @@ SERIES = {
         _rate_jumps(450, seed=1),
         partial(poisson, alpha0=1.5, beta0=0.4),
     ),
+    # Five dimensions for the three models that sum over them.
+    "columns-benchmark-600": lambda: (
+        torch.as_tensor(make_data(600, dims=5)[0]),
+        student_t,
+    ),
+    "normal-columns-benchmark-600": lambda: (
+        torch.as_tensor(make_data(600, dims=5)[0]),
+        normal_known_variance,
+    ),
+    "poisson-columns-benchmark-600": lambda: (
+        torch.as_tensor(make_counts(600, dims=5)[0]),
+        poisson,
+    ),
+    "independent-benchmark-600": lambda: (
+        torch.as_tensor(make_data(600, dims=5)[0]),
+        independent_features,
+    ),
+    "independent-jumps-450": lambda: (
+        _multivariate_jumps(450, seed=1),
+        independent_features,
+    ),
+    "independent-offset-1e10": lambda: (
+        torch.as_tensor(make_data(400, dims=3)[0]) + 1e10,
+        independent_features,
+    ),
+    "full-benchmark-600": lambda: (
+        torch.as_tensor(make_data(600, dims=5)[0]),
+        full_covariance,
+    ),
+    "full-jumps-450": lambda: (_multivariate_jumps(450, seed=1), full_covariance),
+    "full-offset-1e10": lambda: (
+        torch.as_tensor(make_data(400, dims=3)[0]) + 1e10,
+        full_covariance,
+    ),
 }
 
 
@@ -185,7 +255,10 @@ def test_tables_agree_with_torch(name, prior_name):
         assert difference <= TOLERANCE[name], difference
     Pcp, Pcp_rust = torch_tables[2], rust_tables[2]
     np.testing.assert_allclose(
-        Pcp_rust.exp().sum(0).numpy(), Pcp.exp().sum(0).numpy(), rtol=0, atol=1e-10
+        Pcp_rust.exp().sum(0).numpy(),
+        Pcp.exp().sum(0).numpy(),
+        rtol=0,
+        atol=SUMS_TOLERANCE.get(name, 1e-10),
     )
     assert offline_starts(Pcp_rust.exp().sum(0)) == offline_starts(Pcp.exp().sum(0))
 
@@ -308,9 +381,7 @@ def test_the_defaults_of_multivariate_t_are_those_of_torch():
 
 @needs_rust
 @pytest.mark.behavior
-@pytest.mark.parametrize(
-    "make_likelihood", [student_t, multivariate_t, normal_known_variance, poisson]
-)
+@pytest.mark.parametrize("make_likelihood", LIKELIHOODS)
 def test_the_likelihood_and_the_data_are_only_read(make_likelihood):
     data = torch.as_tensor(make_counts(60)[0])
     before = data.clone()
@@ -350,16 +421,15 @@ class CustomPoisson(offline_likelihoods.Poisson):
     """And this one."""
 
 
+class CustomFullCovariance(offline_likelihoods.FullCovarianceLikelihood):
+    """And this one."""
+
+
 UNSUPPORTED = {
-    "full_covariance": lambda: offline_likelihoods.FullCovarianceLikelihood(
-        device="cpu"
-    ),
+    "full_covariance_subclass": lambda: CustomFullCovariance(device="cpu"),
     "multivariate_subclass": lambda: CustomMultivariateT(device="cpu"),
     "online_multivariate": lambda: online_likelihoods.MultivariateT(
         dims=1, device="cpu"
-    ),
-    "independent_features": lambda: offline_likelihoods.IndependentFeaturesLikelihood(
-        device="cpu"
     ),
     "poisson_subclass": lambda: CustomPoisson(device="cpu"),
     "online_poisson": lambda: online_likelihoods.Poisson(device="cpu"),
@@ -375,7 +445,14 @@ def test_an_unsupported_likelihood_names_what_is_supported(case, run):
     # Rejected before the extension is loaded, so this runs without it.
     supported = ", ".join(
         f"offline_likelihoods.{name}"
-        for name in ("StudentT", "MultivariateT", "NormalKnownVariance", "Poisson")
+        for name in (
+            "StudentT",
+            "MultivariateT",
+            "NormalKnownVariance",
+            "Poisson",
+            "IndependentFeaturesLikelihood",
+            "FullCovarianceLikelihood",
+        )
     )
     with pytest.raises(ValueError, match=re.escape(f"supports {supported}, got")):
         run(torch.zeros(5), PRIORS["const"](5), UNSUPPORTED[case]())
@@ -409,22 +486,33 @@ def test_the_legacy_truncation_is_rejected():
         table(torch.zeros(5), PRIORS["const"](5), student_t(), truncate=-20.0)
 
 
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("make_likelihood", [student_t, normal_known_variance])
+def test_a_prior_mean_per_dimension_is_rejected(make_likelihood):
+    # Torch broadcasts it. The extension takes one prior for every dimension.
+    data = torch.tensor(make_data(30, dims=3)[0])
+    likelihood = make_likelihood(mu0=torch.zeros(3))
+    prior = PRIORS["const"](30)
+    assert torch.isfinite(offline_changepoint_marginals(data, prior, likelihood)).all()
+    with pytest.raises(ValueError, match="only one element tensors"):
+        marginals(data, prior, likelihood)
+
+
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
-@pytest.mark.parametrize("make_likelihood", [student_t, normal_known_variance, poisson])
-def test_multivariate_data_for_a_univariate_model_is_rejected(run, make_likelihood):
-    # Rejected before the extension is loaded, as the shapes below are. Torch
-    # sums the log marginals of the dimensions.
-    likelihood = make_likelihood()
-    message = f"{type(likelihood).__name__} on univariate data"
-    with pytest.raises(ValueError, match=message):
-        run(torch.zeros(6, 2), PRIORS["const"](6), likelihood)
+@pytest.mark.parametrize("make_likelihood", LIKELIHOODS)
+def test_data_without_a_value_per_observation_are_rejected(run, make_likelihood):
+    # Rejected before the extension is loaded. Torch sums over the
+    # dimensions, so the models that do it give such data a likelihood of 1.
+    with pytest.raises(ValueError, match="at least one value per observation"):
+        run(torch.zeros(6, 0), PRIORS["const"](6), make_likelihood())
 
 
 @pytest.mark.behavior
 @pytest.mark.parametrize("run", [table, marginals])
 def test_gradients_are_rejected(run):
-    for make_likelihood in (student_t, multivariate_t, normal_known_variance, poisson):
+    for make_likelihood in LIKELIHOODS:
         likelihood = make_likelihood()
         data = torch.zeros(6, dtype=torch.float64, requires_grad=True)
         with pytest.raises(ValueError, match="does not compute gradients"):
@@ -476,6 +564,12 @@ def test_the_prior_is_read_as_the_tuple_of_the_extension():
     assert read(torch.zeros(4)) == ("normal_known_variance", 2.0, 3.0, 5.0)
     read = _rust_backend.parse_offline_model(poisson(alpha0=2, beta0=3), cpu)
     assert read(torch.zeros(4, 1)) == ("poisson", 2.0, 3.0)
+    # The same prior for every dimension.
+    assert read(torch.zeros(4, 3)) == ("poisson", 2.0, 3.0)
+    read = _rust_backend.parse_offline_model(independent_features(), cpu)
+    assert read(torch.zeros(4, 3)) == ("independent_features",)
+    read = _rust_backend.parse_offline_model(full_covariance(), cpu)
+    assert read(torch.zeros(4)) == ("full_covariance",)
     read = _rust_backend.parse_offline_model(multivariate_t(), cpu)
     assert read(torch.zeros(4, 2)) == (
         "multivariate_t",
@@ -501,14 +595,9 @@ def test_the_prior_is_read_as_the_tuple_of_the_extension():
 @pytest.mark.parametrize("run", [table, marginals])
 def test_a_missing_extension_says_how_to_build_it(run, monkeypatch):
     monkeypatch.setattr(_rust_backend, "_native", None)
-    for likelihood in (
-        student_t(),
-        multivariate_t(),
-        normal_known_variance(),
-        poisson(),
-    ):
+    for make_likelihood in LIKELIHOODS:
         with pytest.raises(ImportError, match=r"pip install -e \."):
-            run(torch.zeros(5), PRIORS["const"](5), likelihood)
+            run(torch.zeros(5), PRIORS["const"](5), make_likelihood())
     # The default backend does not need it.
     offline_changepoint_marginals(torch.zeros(5), PRIORS["const"](5), student_t())
 
@@ -588,6 +677,13 @@ def test_values_that_are_no_counts_are_rejected_on_both_backends(
 @pytest.mark.parametrize("run", [table, marginals])
 def test_the_error_for_a_value_that_is_no_count_names_its_position(run):
     data = torch.tensor([3.0, 0.0, 2.5, 4.0, -1.0], dtype=torch.float64)
+    with pytest.raises(ValueError, match="observation 2 is not a non-negative"):
+        run(data, PRIORS["const"](5), poisson())
+    # The first such observation, in any dimension.
+    data = torch.tensor(
+        [[1.0, 1.0], [1.0, 1.0], [1.0, 2.5], [1.0, 1.0], [-1.0, 1.0]],
+        dtype=torch.float64,
+    )
     with pytest.raises(ValueError, match="observation 2 is not a non-negative"):
         run(data, PRIORS["const"](5), poisson())
 
@@ -671,6 +767,19 @@ def test_a_scatter_beyond_float64_is_rejected(run):
         run(data, PRIORS["const"](3), normal_known_variance())
 
 
+@needs_rust
+@pytest.mark.behavior
+@pytest.mark.parametrize("run", [table, marginals])
+@pytest.mark.parametrize("make_likelihood", [independent_features, full_covariance])
+def test_squares_beyond_float64_are_rejected(run, make_likelihood):
+    # These models take the squares of the data, so a constant series is
+    # enough. Torch returns -inf for every segment, in Q and for every
+    # marginal.
+    data = torch.full((3, 2), 1e200, dtype=torch.float64)
+    with pytest.raises(ValueError, match="squares of the observations overflow"):
+        run(data, PRIORS["const"](3), make_likelihood())
+
+
 # --- the native call and the interpreter --------------------------------------
 
 
@@ -712,16 +821,24 @@ def test_the_extension_rejects_a_likelihood_that_does_not_fit_the_data():
     assert marginals(np.zeros((4, 2)), log_prior, multivariate).shape == (3,)
     with pytest.raises(ValueError, match=r"shape \(n, 2\)"):
         marginals(np.zeros((4, 3)), log_prior, multivariate)
-    with pytest.raises(ValueError, match=r"shape \(n, 1\)"):
-        marginals(np.zeros((4, 2)), log_prior, STUDENT_T)
     with pytest.raises(ValueError, match="psi must hold 4 values"):
         marginals(np.zeros((4, 2)), log_prior, (*multivariate[:4], [3.0, 3.0]))
-    for scalar in (("normal_known_variance", 1.0, 0.0, 1.0), ("poisson", 1.0, 1.0)):
-        assert marginals(np.zeros((4, 1)), log_prior, scalar).shape == (3,)
-        with pytest.raises(ValueError, match=r"shape \(n, 1\)"):
-            marginals(np.zeros((4, 2)), log_prior, scalar)
+    # The other models take any number of values per observation, but one.
+    for model in (
+        STUDENT_T,
+        ("normal_known_variance", 1.0, 0.0, 1.0),
+        ("poisson", 1.0, 1.0),
+        ("independent_features",),
+        ("full_covariance",),
+    ):
+        for dims in (1, 2):
+            assert marginals(np.zeros((4, dims)), log_prior, model).shape == (3,)
+        with pytest.raises(ValueError, match="at least one value per observation"):
+            marginals(np.zeros((4, 0)), log_prior, model)
+    with pytest.raises(ValueError, match="takes no parameters, got 1"):
+        marginals(np.zeros((4, 1)), log_prior, ("full_covariance", 1.0))
     with pytest.raises(ValueError, match="unknown likelihood"):
-        marginals(np.zeros((4, 1)), log_prior, ("full_covariance",))
+        marginals(np.zeros((4, 1)), log_prior, ("gamma",))
 
 
 @needs_rust

@@ -110,6 +110,12 @@ pub enum Error {
     /// The sum of the squared distances of the observations to their mean
     /// is beyond the range of `f64`.
     ScatterOverflow,
+    /// The sum of the squares of the observations is beyond the range of
+    /// `f64`, for a model that takes the squares and not the distances to
+    /// the mean.
+    SquaresOverflow,
+    /// A series has no value per observation.
+    ZeroDimensions,
     /// The counts of a series sum to `2^53` or more. From there on an `f64`
     /// does not hold every integer, so the count of a segment, a difference
     /// of two prefix sums, would not be exact.
@@ -206,6 +212,12 @@ impl fmt::Display for Error {
                 f,
                 "the squared distances of the observations to their mean overflow float64"
             ),
+            Error::SquaresOverflow => {
+                write!(f, "the squares of the observations overflow float64")
+            }
+            Error::ZeroDimensions => {
+                write!(f, "data must hold at least one value per observation")
+            }
             Error::CountOverflow => write!(
                 f,
                 "the counts sum to 2^53 or more, where float64 does not hold every integer"

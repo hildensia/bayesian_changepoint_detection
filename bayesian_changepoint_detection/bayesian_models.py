@@ -403,11 +403,8 @@ def offline_changepoint_detection(
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
-        ``_native``, on the CPU, for
-        ``offline_likelihoods.StudentT``, ``NormalKnownVariance`` or
-        ``Poisson`` on univariate data, or
-        ``offline_likelihoods.MultivariateT``, with any ``prior_function``.
-        See Notes.
+        ``_native``, on the CPU, for every class of
+        ``offline_likelihoods``, with any ``prior_function``. See Notes.
 
     Returns
     -------
@@ -488,7 +485,9 @@ def offline_changepoint_detection(
     With ``MultivariateT`` the two numbers are 1.4e-11, on 1,000 points of
     5 dimensions, and 1.9e-8. With ``NormalKnownVariance`` they are 2.0e-11,
     on 2,000 points, and 1.1e-8. With ``Poisson`` the first is 4.4e-11, on
-    2,000 counts. Otherwise:
+    2,000 counts. With ``IndependentFeaturesLikelihood`` and
+    ``FullCovarianceLikelihood`` they are 6.9e-11, on 1,000 points of 5
+    dimensions, and 7.1e-7. Otherwise:
 
     - Every length takes the row products, where Torch takes them from 400
       observations.
@@ -531,12 +530,29 @@ def offline_changepoint_detection(
       cancellation of a large ``alpha0``. With ``alpha0 = 1e6`` the segment
       log likelihoods of Rust stay within 9.5e-13 nats of 60-digit
       arithmetic, and those of Torch within 3.0e-9.
+    - ``StudentT``, ``NormalKnownVariance`` and ``Poisson`` sum the log
+      marginals of the dimensions of ``[T, D]`` data, as in Torch, with one
+      prior for every dimension. An ``mu0`` that is a tensor of ``D``
+      values raises ``ValueError``, where Torch broadcasts it. For
+      ``Poisson`` the limit of 2^53 holds for the counts of each dimension.
+    - For ``IndependentFeaturesLikelihood`` and
+      ``FullCovarianceLikelihood``, the scatter of a segment is a sum of
+      non-negative terms, relative to its first observation, and not a
+      difference of prefix sums. With level shifts of 300 standard
+      deviations, the segment log likelihoods of Rust stay within 3.9e-14
+      nats of exact arithmetic and those of Torch within 2.9e-7. With a
+      regime at 1e8 next to one at 0, those of Rust stay within 4.5e-13
+      nats, and those of Torch are off by 19 to 130 nats when the regimes
+      have noise.
+    - For these two, a series whose squares overflow float64 raises
+      ``ValueError``. Torch returns ``-inf`` for every segment.
+    - Data of shape ``[T, 0]`` raise ``ValueError``. In Torch the three
+      models that sum over dimensions give them a log likelihood of 0.
     - ``likelihood_model`` is read and not updated: no statistics are cached
       on it.
-    - A finite ``truncate``, data that require a gradient, multivariate
-      data for ``StudentT``, ``NormalKnownVariance`` or ``Poisson``, any
-      other likelihood and any device but the CPU raise ``ValueError``. An
-      MPS request is not moved to the CPU. A missing extension raises
+    - A finite ``truncate``, data that require a gradient, a subclass of a
+      likelihood and any device but the CPU raise ``ValueError``. An MPS
+      request is not moved to the CPU. A missing extension raises
       ``ImportError``. Nothing falls back to Torch.
 
     References
@@ -811,7 +827,10 @@ def offline_changepoint_marginals(
     2.7e-12 on benchmark series: ``StudentT`` up to 4,000 points and
     ``MultivariateT`` on 5 dimensions up to 1,000. With
     ``NormalKnownVariance`` and ``Poisson`` up to 4,000 points they differ
-    by at most 4.4e-11.
+    by at most 4.4e-11. With ``IndependentFeaturesLikelihood`` and
+    ``FullCovarianceLikelihood`` on 5 dimensions up to 1,000 points they
+    differ by at most 8.2e-12, and with the first three models on 5
+    dimensions up to 4,000 points by at most 9.5e-11.
 
     References
     ----------

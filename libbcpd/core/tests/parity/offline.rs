@@ -4,13 +4,16 @@
 //! `scipy` densities, exact rational sufficient statistics, and an
 //! enumeration of all segmentations. Those with `mv` in their name are for
 //! the multivariate model, and those with `normal` and `poisson` for the
-//! Normal model with known variance and for the Poisson model.
+//! Normal model with known variance and for the Poisson model. Those with
+//! `independent` and `full` are for the two models of Xuan and Murphy, and
+//! those with `columns` for a scalar model on several dimensions.
 //! `torch_offline_jumps` pins agreement with the Torch backend.
 
 use bcpd::{
     offline_changepoint_detection, offline_changepoint_detection_into,
     offline_changepoint_marginals, offline_changepoint_marginals_with, Error, LengthPrior,
-    OfflineTables, ProductSettings, SegmentLikelihood, SegmentMultivariateT,
+    OfflineTables, PerDimension, ProductSettings, SegmentFullCovariance,
+    SegmentIndependentFeatures, SegmentLikelihood, SegmentMultivariateT,
     SegmentNormalKnownVariance, SegmentPoisson, SegmentStudentT,
 };
 
@@ -20,13 +23,16 @@ use crate::fixture::{check, Fixture};
 /// `scipy.stats.multivariate_t` for the multivariate model. Measured:
 /// 2.8e-14 and 4.3e-14. With `scipy.stats.norm` for the Normal model with
 /// known variance and `scipy.stats.nbinom` for the Poisson model: 2.8e-14
-/// and 2.0e-13.
+/// and 2.0e-13. For the two models of Xuan and Murphy: 4.3e-14. For a
+/// scalar model on 3 dimensions: 2.3e-13.
 const SEGMENTS: f64 = 1e-11;
 /// Segment log marginals against exact sums at offsets up to 1e10, relative
 /// to the size of the value: the bound of
 /// `tests/test_offline_large_offsets.py`. Measured: 3.0e-15, 5.1e-15 for
 /// the multivariate model, and 8.9e-16 for the Normal model with known
-/// variance.
+/// variance. For the two models of Xuan and Murphy, which also have
+/// dimensions at 1e8, -1e8 and 5 and a regime at 1e8 next to one at 0:
+/// 7.4e-15.
 const EXACT_RELATIVE: f64 = 1e-12;
 /// Probabilities and log evidence against the enumeration, with the
 /// Student-t likelihood. Measured: 3.6e-15, 7.1e-15 with the multivariate
@@ -472,6 +478,186 @@ fn normal_and_poisson_posteriors_match_the_enumeration() {
             worst,
             ENUMERATION,
         );
+    }
+}
+
+fn independent_features(fixture: &Fixture) -> SegmentIndependentFeatures {
+    SegmentIndependentFeatures::new(fixture.values("data"), fixture.scalar("dims") as usize)
+        .expect("a valid model")
+}
+
+fn full_covariance(fixture: &Fixture) -> SegmentFullCovariance {
+    SegmentFullCovariance::new(fixture.values("data"), fixture.scalar("dims") as usize)
+        .expect("a valid model")
+}
+
+/// The largest error of every row of a fixture.
+fn all_rows_error<L: SegmentLikelihood>(name: &str, model: fn(&Fixture) -> L) -> f64 {
+    let fixture = Fixture::load(name);
+    let model = model(&fixture);
+    (0..model.observations())
+        .map(|a| row_error(&model, &fixture, "loglik", a, |_| 1.0))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn xuan_murphy_segment_marginals_match_the_scipy_chain_rule() {
+    let mut worst = 0.0_f64;
+    for dimensions in ["segments", "segments_one_dimension"] {
+        worst = worst
+            .max(all_rows_error(
+                &format!("math_offline_independent_{dimensions}"),
+                independent_features,
+            ))
+            .max(all_rows_error(
+                &format!("math_offline_full_{dimensions}"),
+                full_covariance,
+            ));
+    }
+    check(
+        "Xuan and Murphy segment marginals against scipy",
+        worst,
+        SEGMENTS,
+    );
+}
+
+#[test]
+fn xuan_murphy_segment_marginals_match_exact_sums() {
+    let mut worst = 0.0_f64;
+    for series in [
+        "1e04",
+        "1e06",
+        "1e08",
+        "1e10",
+        "dimension_offsets",
+        "regimes_constant",
+        "regimes_quiet",
+        "regimes_noisy",
+    ] {
+        worst = worst
+            .max(exact_relative_error(
+                &format!("math_offline_independent_exact_{series}"),
+                independent_features,
+            ))
+            .max(exact_relative_error(
+                &format!("math_offline_full_exact_{series}"),
+                full_covariance,
+            ));
+    }
+    check(
+        "Xuan and Murphy segment marginals against exact sums, relative",
+        worst,
+        EXACT_RELATIVE,
+    );
+}
+
+#[test]
+fn xuan_murphy_posteriors_match_the_enumeration() {
+    for name in ["const", "geometric", "negative_binomial"] {
+        let fixture = Fixture::load(&format!("math_offline_independent_enumeration_{name}"));
+        let worst = enumeration_error(&fixture, &independent_features(&fixture));
+        check(
+            &format!("independent features enumeration, {name} prior"),
+            worst,
+            ENUMERATION,
+        );
+        let fixture = Fixture::load(&format!("math_offline_full_enumeration_{name}"));
+        let worst = enumeration_error(&fixture, &full_covariance(&fixture));
+        check(
+            &format!("full covariance enumeration, {name} prior"),
+            worst,
+            ENUMERATION,
+        );
+    }
+}
+
+#[test]
+fn one_feature_is_the_same_model_with_either_covariance() {
+    // With one dimension the two formulas are the same.
+    let fixture = Fixture::load("math_offline_independent_segments_one_dimension");
+    let independent = independent_features(&fixture);
+    let full = full_covariance(&fixture);
+    let n = independent.observations();
+    let mut worst = 0.0_f64;
+    for start in 0..n {
+        let mut expected = vec![0.0; n - start];
+        let mut row = vec![0.0; n - start];
+        independent.log_marginals(start, &mut expected);
+        full.log_marginals(start, &mut row);
+        for (a, e) in row.iter().zip(&expected) {
+            worst = worst.max((a - e).abs());
+        }
+    }
+    check("full covariance in one dimension", worst, MV_ONE_DIMENSION);
+}
+
+fn columns<L: SegmentLikelihood>(
+    fixture: &Fixture,
+    model: impl FnMut(&[f64]) -> Result<L, Error>,
+) -> PerDimension<L> {
+    PerDimension::new(
+        fixture.values("data"),
+        fixture.scalar("dims") as usize,
+        model,
+    )
+    .expect("a valid model")
+}
+
+#[test]
+fn a_scalar_model_on_several_dimensions_sums_their_chain_rules() {
+    fn student_t_columns(fixture: &Fixture) -> PerDimension<SegmentStudentT> {
+        let [alpha, beta, kappa, mu] =
+            ["alpha", "beta", "kappa", "mu"].map(|name| fixture.scalar(name));
+        columns(fixture, |column| {
+            SegmentStudentT::new(column, alpha, beta, kappa, mu)
+        })
+    }
+    fn normal_columns(fixture: &Fixture) -> PerDimension<SegmentNormalKnownVariance> {
+        let [variance, mu, prior_variance] =
+            ["variance", "mu", "prior_variance"].map(|name| fixture.scalar(name));
+        columns(fixture, |column| {
+            SegmentNormalKnownVariance::new(column, variance, mu, prior_variance)
+        })
+    }
+    fn poisson_columns(fixture: &Fixture) -> PerDimension<SegmentPoisson> {
+        let [alpha, beta] = ["alpha", "beta"].map(|name| fixture.scalar(name));
+        columns(fixture, |column| SegmentPoisson::new(column, alpha, beta))
+    }
+    let worst = all_rows_error("math_offline_columns_student_t", student_t_columns)
+        .max(all_rows_error(
+            "math_offline_columns_normal",
+            normal_columns,
+        ))
+        .max(all_rows_error(
+            "math_offline_columns_poisson",
+            poisson_columns,
+        ));
+    check(
+        "scalar models on 3 dimensions against scipy",
+        worst,
+        SEGMENTS,
+    );
+}
+
+#[test]
+fn one_column_is_the_scalar_model() {
+    let fixture = Fixture::load("math_offline_segments");
+    let scalar = student_t(&fixture);
+    let [alpha, beta, kappa, mu] =
+        ["alpha", "beta", "kappa", "mu"].map(|name| fixture.scalar(name));
+    let wrapped = PerDimension::new(fixture.values("data"), 1, |column| {
+        SegmentStudentT::new(column, alpha, beta, kappa, mu)
+    })
+    .unwrap();
+    assert_eq!(wrapped.dims(), 1);
+    let n = scalar.observations();
+    assert_eq!(wrapped.observations(), n);
+    for start in 0..n {
+        let mut expected = vec![0.0; n - start];
+        let mut row = vec![0.0; n - start];
+        scalar.log_marginals(start, &mut expected);
+        wrapped.log_marginals(start, &mut row);
+        assert_eq!(row, expected);
     }
 }
 
@@ -939,4 +1125,92 @@ fn extreme_priors_give_no_nan() {
             );
         }
     }
+}
+
+#[test]
+fn the_xuan_murphy_models_reject_invalid_input() {
+    type New = fn(&[f64], usize) -> Result<usize, Error>;
+    let independent: New =
+        |data, dims| SegmentIndependentFeatures::new(data, dims).map(|model| model.dims());
+    let full: New = |data, dims| SegmentFullCovariance::new(data, dims).map(|model| model.dims());
+    for new in [independent, full] {
+        assert_eq!(new(&[0.1, 0.4, -0.3, 2.0], 2), Ok(2));
+        assert_eq!(new(&[0.1, 0.4], 0), Err(Error::ZeroDimensions));
+        assert_eq!(
+            new(&[0.1, 0.4, -0.3], 2),
+            Err(Error::BufferLength {
+                name: "data",
+                expected: 4,
+                got: 3
+            })
+        );
+        assert_eq!(new(&[], 2), Err(Error::EmptyData));
+        assert_eq!(
+            new(&[0.0, 1.0, 2.0, f64::NAN], 2),
+            Err(Error::NonFiniteObservation { index: 1 })
+        );
+        // A constant series has no scatter, and its squares still overflow.
+        assert_eq!(new(&[1e200, 1e200], 1), Err(Error::SquaresOverflow));
+    }
+}
+
+#[test]
+fn the_xuan_murphy_models_give_no_nan_at_the_end_of_the_range() {
+    // The squares sum to a finite value, and the sums of a segment round
+    // beyond it.
+    let data = [7e153, -7e153, 7e153, 1e-300, 0.0, 1e153];
+    let models: [Box<dyn SegmentLikelihood>; 4] = [
+        Box::new(SegmentIndependentFeatures::new(&data, 1).unwrap()),
+        Box::new(SegmentIndependentFeatures::new(&data, 2).unwrap()),
+        Box::new(SegmentFullCovariance::new(&data, 2).unwrap()),
+        Box::new(SegmentFullCovariance::new(&data, 3).unwrap()),
+    ];
+    for model in &models {
+        let n = model.observations();
+        for start in 0..n {
+            let mut row = vec![f64::NAN; n - start];
+            model.log_marginals(start, &mut row);
+            assert!(
+                row.iter().all(|v| !v.is_nan() && *v < f64::INFINITY),
+                "{row:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_model_per_dimension_rejects_invalid_input() {
+    let new = |data: &[f64], dims: usize| {
+        PerDimension::new(data, dims, |column| SegmentPoisson::new(column, 1.0, 1.0))
+            .map(|model| (model.dims(), model.observations()))
+    };
+    assert_eq!(new(&[3.0, 0.0, 7.0, 2.0, 1.0, 1.0], 3), Ok((3, 2)));
+    assert_eq!(new(&[3.0, 0.0], 0), Err(Error::ZeroDimensions));
+    assert_eq!(
+        new(&[3.0, 0.0, 7.0], 2),
+        Err(Error::BufferLength {
+            name: "data",
+            expected: 4,
+            got: 3
+        })
+    );
+    assert_eq!(new(&[], 2), Err(Error::EmptyData));
+    // The index counts observations: the value 2.5 is in the third one.
+    assert_eq!(
+        new(&[3.0, 0.0, 7.0, 2.0, 1.0, 2.5], 2),
+        Err(Error::NotACount { index: 2 })
+    );
+    // The first observation with an error, in any dimension.
+    assert_eq!(
+        new(&[3.0, 0.0, 7.0, -2.0, 1.5, 2.0, f64::NAN, 1.0], 2),
+        Err(Error::NotACount { index: 1 })
+    );
+    assert_eq!(
+        new(&[3.0, f64::NAN, 7.0, -2.0], 2),
+        Err(Error::NonFiniteObservation { index: 0 })
+    );
+    // Each dimension has its own sum of counts.
+    let half = 4_503_599_627_370_496.0;
+    assert_eq!(new(&[half, half, 1.0, 1.0], 2), Ok((2, 2)));
+    assert_eq!(new(&[half, 1.0, half, 1.0], 2), Err(Error::CountOverflow));
 }

@@ -17,6 +17,9 @@ from scipy.special import multigammaln
 
 LOG_PI = math.log(math.pi)
 LOG_2PI = math.log(2 * math.pi)
+# The floor of the data-derived prior variance of the two models of Xuan and
+# Murphy, as the exact value of the float.
+V0_FLOOR = Fraction(1e-8)
 
 
 def _log(x):
@@ -82,7 +85,7 @@ def student_t(segment, alpha0, beta0, kappa0, mu0):
 def _flat_variance(rows):
     flat = [v for row in rows for v in row]
     mean = sum(flat) / len(flat)
-    return sum((v - mean) ** 2 for v in flat) / len(flat)
+    return max(sum((v - mean) ** 2 for v in flat) / len(flat), V0_FLOOR)
 
 
 def independent_features(segment):

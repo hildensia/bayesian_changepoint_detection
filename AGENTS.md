@@ -177,9 +177,10 @@ probabilities and it did. Their Rust counterpart in `libbcpd/core`, behind
 `NormalKnownVariance`, `Poisson` and `MultivariateT`; a new online likelihood
 there implements the trait
 `Likelihood`, and gets a variant of `Model` (`libbcpd/python/src/lib.rs`) and
-a row in `_ONLINE_LIKELIHOODS` (`_rust_backend.py`). It has the offline
-`StudentT`, `NormalKnownVariance` and `Poisson`, on univariate data, and
-`MultivariateT` too; a new offline likelihood there
+a row in `_ONLINE_LIKELIHOODS` (`_rust_backend.py`). It has every offline
+likelihood too. `PerDimension` sums `StudentT`, `NormalKnownVariance` and
+`Poisson` over the dimensions of `[T, D]` data, as the Torch classes do. A
+new offline likelihood there
 implements `SegmentLikelihood`, and gets a variant of `SegmentModel` and a
 row in `_OFFLINE_LIKELIHOODS`. The Rust
 offline recursions follow the Torch ones: log space, and the rows of `Pcp`

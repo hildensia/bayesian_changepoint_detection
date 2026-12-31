@@ -9,7 +9,8 @@ neither is published on crates.io.
   likelihoods: a univariate and a multivariate Student-t, a Normal with known
   variance, and a Poisson. The offline recursions
   (Fearnhead 2006) have the semantics of `offline_changepoint_detection` and
-  `offline_changepoint_marginals`, with the same four likelihoods.
+  `offline_changepoint_marginals`, with the same four likelihoods and the two
+  models of Xuan and Murphy (2007) whose prior scale comes from the segment.
 - `bcpd-python` wraps `bcpd` for Python, with PyO3 and rust-numpy. Maturin
   builds it into `bayesian_changepoint_detection._native`, the extension
   module behind `backend="rust"`.
@@ -75,9 +76,10 @@ it is their only intended caller.
   the parameters of the offline classes:
   `("student_t", alpha0, beta0, kappa0, mu0)`,
   `("normal_known_variance", variance, mu0, prior_variance)`,
-  `("poisson", alpha0, beta0)`, or
-  `("multivariate_t", dof0, kappa0, mu0, Psi0)`. The first three take a
-  series with one value per observation.
+  `("poisson", alpha0, beta0)`,
+  `("multivariate_t", dof0, kappa0, mu0, Psi0)`, `("independent_features",)`
+  or `("full_covariance",)`. The first three give every dimension of the
+  series the same prior and sum the log marginals of the dimensions.
 
 The online state is `f32`, as in Torch, and the offline functions are `f64`.
 The module reads a contiguous float64 array in place and copies any other
@@ -132,11 +134,15 @@ The state type is `f32` or `f64`. Observations and prior parameters are
 full reference, and the crate documentation names the data shapes.
 
 The offline functions take a `SegmentLikelihood` and a `LengthPrior`. The
-trait has four implementations. `SegmentStudentT`,
+trait has seven implementations. `SegmentStudentT`,
 `SegmentNormalKnownVariance` and `SegmentPoisson` take a univariate series and
-the prior parameters of their online counterparts, in the same order. The
-constructor of `SegmentMultivariateT` takes the observations one after the
-other with `dof`, `kappa`, `mu` and the scale matrix by rows.
+the prior parameters of their online counterparts, in the same order.
+`PerDimension` holds one of these three per dimension of a multivariate
+series and sums their log marginals. The constructor of
+`SegmentMultivariateT` takes the observations one after the other with `dof`,
+`kappa`, `mu` and the scale matrix by rows. `SegmentIndependentFeatures` and
+`SegmentFullCovariance` take the observations one after the other and the
+number of dimensions.
 
 ```rust
 use bcpd::{offline_changepoint_detection, offline_changepoint_marginals, LengthPrior, SegmentStudentT};
@@ -265,9 +271,13 @@ The offline functions differ in these ways:
 `SegmentNormalKnownVariance` and `SegmentPoisson` differ from the Python
 classes in these ways:
 
-- Both take a univariate series. The Python classes take several dimensions
-  and sum their log marginals, and the Python package rejects such data for
-  `backend="rust"`, as it does for `StudentT`.
+- Both take a univariate series, as `SegmentStudentT` does. The Python
+  classes take several dimensions and sum their log marginals. `PerDimension`
+  does the same with one model per dimension, and the extension always wraps
+  the three models in it. It takes one prior for every dimension, and the
+  Python package rejects an `mu0` that is a tensor of several values, which
+  the Python classes broadcast. An error that names an
+  observation is that of the first such observation over all the dimensions.
 - `SegmentNormalKnownVariance::new` rejects a `variance` or a `prior_variance`
   that is infinite, a `prior_variance` whose product with the number of
   observations is infinite, and a `mu` that is not finite. It also rejects a
@@ -318,6 +328,30 @@ classes in these ways:
   class checks none of these.
 - A segment whose prior mean is so far from the data, in units of the scale
   matrix, that the square of the distance overflows `f64` gets `-inf`.
+
+`SegmentIndependentFeatures` and `SegmentFullCovariance` differ from the
+Python classes `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`
+in these ways:
+
+- They keep no prefix sums. A row takes its observations relative to the
+  first one, and the scatter around the mean grows by one non-negative term
+  per observation. The Python classes take the scatter as a difference of
+  prefix sums of the data minus the mean of the series. On a series with
+  level shifts of 300 standard deviations the crate stays within 3.9e-14 nats
+  of exact arithmetic and the Python classes within 2.9e-7. On the three
+  series of `tests/test_offline_large_offsets.py` with a regime at `1e8` next
+  to one at 0 the crate stays within 4.5e-13 nats, and the Python classes
+  are off by 19 to 130 nats on the two with noise.
+- `SegmentFullCovariance` factors `v0 I` plus the scatter matrix for every
+  segment, in `O(dims^3)` operations, because the prior variance `v0` changes
+  with the segment. `v0` is at least the trace of the scatter over the number
+  of values, so the condition number of the sum is at most that number plus
+  1, and the factor exists. The Python class sets the negative eigenvalues
+  of its scatter to 0 when the factorization fails, and falls back to
+  `slogdet` if it still fails.
+- Both constructors reject a series whose squares overflow `f64`, with
+  `Error::SquaresOverflow`. The Python classes return `-inf` for every
+  segment.
 
 ## Run the checks
 
@@ -400,6 +434,11 @@ The offline recursions are `f64` only:
 | 60-digit arithmetic, Poisson counts at offsets up to `1e10` | independent math | 4.0e-12 relative |
 | 60-digit arithmetic, Poisson with `alpha = 1e6` | independent math | 9.1e-13 |
 | Enumeration of all segmentations, Normal with known variance and Poisson, three priors | independent math | 1.1e-14 |
+| Chain rule of `scipy` predictives of each dimension, the three scalar models on 3 dimensions | independent math | 2.3e-13 |
+| Chain rule of `scipy.stats.t` and `scipy.stats.multivariate_t` predictives, independent features and full covariance | independent math | 4.3e-14 |
+| Exact rational arithmetic, independent features and full covariance: offsets up to `1e10`, dimensions at `1e8`, `-1e8` and 5, a regime at `1e8` next to one at 0 | independent math | 7.4e-15 relative |
+| Enumeration of all segmentations, independent features and full covariance, three priors | independent math | 7.7e-15 |
+| `SegmentIndependentFeatures` on 1 dimension against `SegmentFullCovariance` | one formula, two paths | 7.1e-15 |
 | Enumeration on tabulated likelihoods, six sets of constants | independent math | 2.5e-14 relative |
 | Enumeration in log space, entries below `exp(-745)` | independent math | 4.5e-13 |
 | Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 5.6e-9 |
@@ -407,7 +446,7 @@ The offline recursions are `f64` only:
 On the series of the last row, the prefix sums of both backends lose digits.
 Against exact sums, the segment log likelihoods of both are off by up to 1.6e-8
 over a sample of the table (every 7th start, every 11th end).
-The tables of the other three models are compared with Torch in the Python
+The tables of the other five models are compared with Torch in the Python
 suite only (`tests/test_rust_offline_backend.py`).
 
 The largest `f32` differences are on `torch_underflow` with the bound, where

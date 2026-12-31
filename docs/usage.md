@@ -195,11 +195,10 @@ print(torch.allclose(log_marginals_rust, log_marginals, atol=1e-9))  # True
 ```
 
 The results are float64 CPU tensors with the shapes of the PyTorch ones. The
-extension supports `StudentT`, `NormalKnownVariance`, and `Poisson` of
-`bcpd.offline_likelihoods` on univariate data, and its `MultivariateT`, with any
-prior function, which the library calls once per segment length. Another
-likelihood, multivariate data for one of the first three, or a device other than
-the CPU raises `ValueError`.
+extension supports every class of `bcpd.offline_likelihoods`, on data of shape
+`[T]` or `[T, D]`, with any prior function, which the library calls once per
+segment length. A subclass of a likelihood or a device other than the CPU raises
+`ValueError`.
 
 On a 2-core Intel laptop with one thread, the Rust backend took
 [1/2 to 1/14 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
@@ -248,6 +247,23 @@ The backends differ in these ways:
   nearly cancel. Rust takes those differences without the cancellation. With
   `alpha0 = 1e6`, the segment log likelihoods of Rust are within 9.5e-13 of
   60-digit arithmetic, and those of PyTorch within 3.0e-9.
+- `StudentT`, `NormalKnownVariance`, and `Poisson` sum the log marginals of the
+  dimensions of `[T, D]` data on both backends, with one prior for every
+  dimension. Rust rejects an `mu0` that is a tensor of `D` values, which PyTorch
+  broadcasts. For `Poisson`, the limit of 2^53 holds for the counts of
+  each dimension.
+- With `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`, the first
+  two differences are 6.9e-11, on 1,000 points of 5 dimensions, and 7.1e-7.
+  PyTorch takes the scatter of a segment as a difference of prefix sums. Rust adds
+  one non-negative term per observation, relative to the first observation of the
+  segment. On the series with level shifts, the segment log likelihoods of Rust
+  are within 3.9e-14 of exact arithmetic and those of PyTorch within 2.9e-7. On
+  three series with a regime at 1e8 next to one at 0, those of Rust are within
+  4.5e-13, and those of PyTorch are off by 19 to 130 nats on the two with noise.
+- For these two models, Rust rejects a series whose squares overflow float64.
+  PyTorch returns `-inf` for every segment.
+- Rust rejects data of shape `[T, 0]`. In PyTorch, the three models that sum over
+  dimensions give such data a log likelihood of 0.
 - Rust raises `MemoryError` when its transition matrix of `4 n^2` bytes does not
   fit, where PyTorch raises `RuntimeError` for a table that does not fit.
 - Rust raises `ValueError` for a finite `truncate` and for data that require a
