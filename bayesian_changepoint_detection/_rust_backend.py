@@ -71,7 +71,9 @@ _ONLINE_LIKELIHOODS = {
 }
 
 
-def _check_univariate(model: offline_likelihoods.BaseLikelihood, data: torch.Tensor):
+def _check_univariate(
+    model: offline_likelihoods.BaseLikelihood, data: torch.Tensor
+) -> None:
     """Raises unless ``data`` hold one value per observation. Torch sums the
     log marginals of the dimensions for these models, and the extension has
     them for one dimension."""

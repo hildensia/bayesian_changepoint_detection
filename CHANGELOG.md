@@ -9,6 +9,24 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `backend="rust"` on `offline_changepoint_detection` and
+  `offline_changepoint_marginals` accepts
+  `offline_likelihoods.NormalKnownVariance` and `offline_likelihoods.Poisson`
+  on univariate data (experimental). `bcpd` gains
+  `SegmentNormalKnownVariance`, the Normal-Normal marginal likelihood of
+  Murphy (2007), eq. 42, and `SegmentPoisson`, the Gamma-Poisson marginal
+  likelihood of Gelman et al. (2013), section 2.6. Their tests compare them
+  with the chain rule of `scipy` predictives, with exact arithmetic at
+  offsets up to 1e10, with an enumeration of all segmentations and with
+  Torch. Rust rejects counts that sum to 2^53 or more and priors that are not
+  finite, and with a large `alpha0` its Poisson marginal does not lose the
+  digits that the Torch one loses (9.5e-13 against 3.0e-9 nats at
+  `alpha0 = 1e6`). Torch results do not change. "On the Rust backend" in
+  `docs/usage.md` lists the differences, and
+  `benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md`
+  has the timings.
+- `benchmarks/rust_backend.py` times the workloads `offline_normal`,
+  `marginals_normal`, `offline_poisson` and `marginals_poisson`.
+- `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` accepts `offline_likelihoods.MultivariateT`
   (experimental). `bcpd` gains `SegmentMultivariateT`, the Normal-Wishart
   marginal likelihood of Murphy (2007), eq. 266, which Xuan and Murphy (2007)

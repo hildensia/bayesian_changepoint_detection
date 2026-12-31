@@ -403,7 +403,8 @@ def offline_changepoint_detection(
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
         ``bayesian_changepoint_rust``, on the CPU, for
-        ``offline_likelihoods.StudentT`` on univariate data or
+        ``offline_likelihoods.StudentT``, ``NormalKnownVariance`` or
+        ``Poisson`` on univariate data, or
         ``offline_likelihoods.MultivariateT``, with any ``prior_function``.
         See Notes.
 
@@ -488,7 +489,9 @@ def offline_changepoint_detection(
     series with level shifts of 300 standard deviations they differ by
     9.2e-9, because the prefix sums of both backends lose digits there.
     With ``MultivariateT`` the two numbers are 1.4e-11, on 1,000 points of
-    5 dimensions, and 1.9e-8. Otherwise:
+    5 dimensions, and 1.9e-8. With ``NormalKnownVariance`` they are 2.0e-11,
+    on 2,000 points, and 1.1e-8. With ``Poisson`` the first is 4.4e-11, on
+    2,000 counts. Otherwise:
 
     - Every length takes the row products, where Torch takes them from 400
       observations.
@@ -512,12 +515,26 @@ def offline_changepoint_detection(
       likelihoods of Rust stay within 3.9e-8 nats of exact arithmetic,
       which is 4.4e-11 of their value, and those of Torch are off by 30
       to 51 nats.
+    - For ``NormalKnownVariance``, a ``variance`` or a ``prior_variance``
+      that is infinite, a ``prior_variance`` whose product with the number
+      of observations is infinite, and a ``mu0`` that is not finite raise
+      ``ValueError``. Torch accepts them and returns NaN or ``-inf``.
+    - For ``Poisson``, an ``alpha0`` or a ``beta0`` that is infinite raises
+      ``ValueError``, and so do counts that sum to 2^53 or more, where
+      float64 does not hold every integer. Torch accepts both. The error
+      for a value that is not a count names its position.
+    - For ``Poisson``, Rust takes ``lgamma(alpha0 + S) - lgamma(alpha0)``
+      and ``alpha0 log(beta0) - (alpha0 + S) log(beta0 + n)`` without the
+      cancellation of a large ``alpha0``. With ``alpha0 = 1e6`` the segment
+      log likelihoods of Rust stay within 9.5e-13 nats of 60-digit
+      arithmetic, and those of Torch within 3.0e-9.
     - ``likelihood_model`` is read and not updated: no statistics are cached
       on it.
     - A finite ``truncate``, data that require a gradient, multivariate
-      data for ``StudentT``, any other likelihood and any device but the
-      CPU raise ``ValueError``. An MPS request is not moved to the CPU. A
-      missing extension raises ``ImportError``. Nothing falls back to Torch.
+      data for ``StudentT``, ``NormalKnownVariance`` or ``Poisson``, any
+      other likelihood and any device but the CPU raise ``ValueError``. An
+      MPS request is not moved to the CPU. A missing extension raises
+      ``ImportError``. Nothing falls back to Torch.
 
     References
     ----------
@@ -790,7 +807,9 @@ def offline_changepoint_marginals(
     such terms change a log value by at most ``2e-22 T``, which is below its
     rounding. The log marginals of the two backends differ by at most
     2.7e-12 on benchmark series: ``StudentT`` up to 4,000 points and
-    ``MultivariateT`` on 5 dimensions up to 1,000.
+    ``MultivariateT`` on 5 dimensions up to 1,000. With
+    ``NormalKnownVariance`` and ``Poisson`` up to 4,000 points they differ
+    by at most 4.4e-11.
 
     References
     ----------
