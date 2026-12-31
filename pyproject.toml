@@ -94,6 +94,11 @@ include = [
     { path = "benchmarks/workloads.py", format = "sdist" },
     { path = "libbcpd/core/tests/fixtures/*", format = "sdist" },
 ]
+# Bytecode that a local test run leaves under tests/.
+exclude = [
+    { path = "**/__pycache__/**", format = "sdist" },
+    { path = "**/*.pyc", format = "sdist" },
+]
 
 [tool.ruff]
 line-length = 88

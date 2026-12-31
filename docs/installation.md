@@ -19,10 +19,13 @@ distribution, install a [Rust toolchain](https://rustup.rs), 1.85 or later.
 `pip` downloads [Maturin](https://www.maturin.rs), which compiles the module.
 
 ```bash
-git clone https://github.com/hildensia/bayesian_changepoint_detection.git
-cd bayesian_changepoint_detection
-pip install .
+pip install git+https://github.com/hildensia/bayesian_changepoint_detection.git
 ```
+
+To work on the code, use the editable install of
+[Contributing](contributing.md#development-setup). A plain `pip install .` in a
+checkout leaves the source tree without the module, and Python started in that
+directory imports the source tree.
 
 The module uses the stable ABI of CPython, so one build loads on CPython 3.9 and
 later. A free-threaded CPython cannot load it.

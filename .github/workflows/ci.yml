@@ -258,6 +258,9 @@ jobs:
           python -m venv "$RUNNER_TEMP/clean"
           clean="$RUNNER_TEMP/clean/bin/python"
           [ -x "$clean" ] || clean="$RUNNER_TEMP/clean/Scripts/python.exe"
+          # The pip that Python 3.9 bundles picks a source distribution on
+          # the PyTorch index and cannot build it.
+          "$clean" -m pip install --quiet --upgrade pip
           if [ "$RUNNER_OS" = Linux ]; then
             "$clean" -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
           else

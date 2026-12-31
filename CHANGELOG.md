@@ -60,10 +60,8 @@ All notable changes to this project are documented here. The format follows
   `OnlineChangepointDetector` (experimental): the recursion runs in a
   compiled extension module, for `partial(constant_hazard, lam)` with the
   univariate `online_likelihoods.StudentT`, on the CPU. The default stays
-  `backend="torch"`. The extension is a separate distribution that you build
-  from `libbcpd/python`, and it is not published. The dependencies of this
-  package do not change. "Rust backend" in `docs/usage.md` says how to build
-  it and how the backends differ.
+  `backend="torch"`. "Rust backend" in `docs/usage.md` says how the backends
+  differ, and "Changed" below says how the extension is packaged.
 - `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` (experimental, keyword-only, default
   `"torch"`): the recursions of Fearnhead (2006) run in the extension module,

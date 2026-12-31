@@ -127,6 +127,10 @@ PyPI credentials, and review settings need the repository owner.
 
 ## Releasing
 
+The `CD` workflow stops at its first step for now, so steps 6 and 7 upload
+nothing. It does not build the compiled wheel of each platform yet, and it must
+before the next release.
+
 1. Bump `version` under `[workspace.package]` in `libbcpd/Cargo.toml`, the only
    place the version lives, and run `cargo check` in `libbcpd/` so that
    `Cargo.lock` follows. The crates and the Python distribution share it. Write
@@ -154,9 +158,6 @@ The release starts the `CD` workflow. It builds the sdist and the wheel, runs
 `twine check --strict`, and stops if the version of the wheel does not
 match the tag. Then it uploads to PyPI with Trusted Publishing, which needs no
 stored token, and attaches both files to the GitHub release.
-
-The `CD` workflow stops at its first step for now. It does not build the
-compiled wheel of each platform yet, and it must before the next release.
 
 The PyPI publisher of `bayesian-changepoint` is configured for this repository
 and the `cd.yml` workflow, with the environment left blank. The upload job runs
