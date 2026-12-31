@@ -425,14 +425,12 @@ def offline_changepoint_detection(
     --------
     >>> import torch
     >>> from functools import partial
-    >>> from bayesian_changepoint_detection import (
-    ...     offline_changepoint_detection, const_prior, StudentT
-    ... )
+    >>> import bayesian_changepoint_detection as bcpd
     >>>
     >>> data = torch.randn(100)
-    >>> prior_func = partial(const_prior, p=0.01)
-    >>> likelihood = StudentT()
-    >>> Q, P, Pcp = offline_changepoint_detection(data, prior_func, likelihood)
+    >>> prior_func = partial(bcpd.const_prior, p=0.01)
+    >>> likelihood = bcpd.offline_likelihoods.StudentT()
+    >>> Q, P, Pcp = bcpd.offline_changepoint_detection(data, prior_func, likelihood)
     >>>
     >>> # Get changepoint probabilities
     >>> changepoint_probs = torch.exp(Pcp).sum(0)
@@ -713,14 +711,12 @@ def offline_changepoint_marginals(
     --------
     >>> import torch
     >>> from functools import partial
-    >>> from bayesian_changepoint_detection import (
-    ...     offline_changepoint_marginals, const_prior, offline_likelihoods
-    ... )
+    >>> import bayesian_changepoint_detection as bcpd
     >>>
     >>> data = torch.randn(100)
-    >>> prior_func = partial(const_prior, p=1 / 101)
-    >>> log_marginals = offline_changepoint_marginals(
-    ...     data, prior_func, offline_likelihoods.StudentT()
+    >>> prior_func = partial(bcpd.const_prior, p=1 / 101)
+    >>> log_marginals = bcpd.offline_changepoint_marginals(
+    ...     data, prior_func, bcpd.offline_likelihoods.StudentT()
     ... )
     >>> detected_changepoints = torch.where(log_marginals.exp() > 0.5)[0]
 
@@ -896,7 +892,7 @@ def online_changepoint_detection(
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
         ``bayesian_changepoint_rust``, on the CPU, for
-        ``partial(constant_hazard, lam)`` with the ``StudentT``,
+        ``partial(bcpd.constant_hazard, lam)`` with the ``StudentT``,
         ``NormalKnownVariance``, ``Poisson`` or ``MultivariateT`` of
         ``online_likelihoods``. See Notes.
 
@@ -930,21 +926,20 @@ def online_changepoint_detection(
     --------
     >>> import torch
     >>> from functools import partial
-    >>> from bayesian_changepoint_detection import (
-    ...     online_changepoint_detection, constant_hazard, StudentT,
-    ...     get_map_changepoints, changepoint_probabilities,
-    ... )
+    >>> import bayesian_changepoint_detection as bcpd
     >>>
     >>> _ = torch.manual_seed(0)
     >>> data = torch.cat([torch.randn(80), torch.randn(80) + 5])
-    >>> hazard_func = partial(constant_hazard, 100)  # Expected run length = 100
-    >>> likelihood = StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0, device="cpu")
-    >>> R, map_run_lengths = online_changepoint_detection(
+    >>> hazard_func = partial(bcpd.constant_hazard, 100)  # Expected run length = 100
+    >>> likelihood = bcpd.online_likelihoods.StudentT(
+    ...     alpha=0.1, beta=0.01, kappa=1, mu=0, device="cpu"
+    ... )
+    >>> R, map_run_lengths = bcpd.online_changepoint_detection(
     ...     data, hazard_func, likelihood, device="cpu"
     ... )
-    >>> get_map_changepoints(R)
+    >>> bcpd.get_map_changepoints(R)
     tensor([80])
-    >>> changepoint_probabilities(R, lag=10)[80] > 0.85
+    >>> bcpd.changepoint_probabilities(R, lag=10)[80] > 0.85
     tensor(True)
 
     Notes
@@ -1087,7 +1082,8 @@ def changepoint_probabilities(R: torch.Tensor, lag: int = 10) -> torch.Tensor:
 
     Examples
     --------
-    >>> probs = changepoint_probabilities(R, lag=10)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> probs = bcpd.changepoint_probabilities(R, lag=10)
     >>> detected = torch.where(probs > 0.5)[0]
     """
     if lag < 0 or lag >= R.shape[0]:
@@ -1132,13 +1128,16 @@ def get_map_changepoints(
 
     Examples
     --------
-    >>> R, map_run_lengths = online_changepoint_detection(data, hazard_func, likelihood)
-    >>> get_map_changepoints(R)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> R, map_run_lengths = bcpd.online_changepoint_detection(
+    ...     data, hazard_func, likelihood
+    ... )
+    >>> bcpd.get_map_changepoints(R)
     """
     if threshold is not None:
         warnings.warn(
             "get_map_changepoints(threshold=...) is ignored: R[0, :] is not a "
-            "changepoint probability. Use changepoint_probabilities(R, lag) "
+            "changepoint probability. Use bcpd.changepoint_probabilities(R, lag) "
             "for a thresholded detector.",
             DeprecationWarning,
             stacklevel=2,
@@ -1192,7 +1191,8 @@ def compute_run_length_posterior(
 
     Examples
     --------
-    >>> posterior = compute_run_length_posterior(data, hazard_func, likelihood)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> posterior = bcpd.compute_run_length_posterior(data, hazard_func, likelihood)
     >>> # Most likely run length at each time
     >>> map_run_lengths = torch.argmax(posterior, dim=0)
     """
@@ -1243,13 +1243,13 @@ def viterbi_changepoints(
     --------
     >>> import torch
     >>> from functools import partial
-    >>> from bayesian_changepoint_detection import (
-    ...     viterbi_changepoints, constant_hazard, StudentT,
-    ... )
+    >>> import bayesian_changepoint_detection as bcpd
     >>> _ = torch.manual_seed(0)
     >>> data = torch.cat([torch.randn(80), torch.randn(80) + 5])
-    >>> run_lengths, changepoints = viterbi_changepoints(
-    ...     data, partial(constant_hazard, 100), StudentT(0.1, 0.01, 1, 0, device="cpu"),
+    >>> run_lengths, changepoints = bcpd.viterbi_changepoints(
+    ...     data,
+    ...     partial(bcpd.constant_hazard, 100),
+    ...     bcpd.online_likelihoods.StudentT(0.1, 0.01, 1, 0, device="cpu"),
     ...     device="cpu",
     ... )
     >>> changepoints

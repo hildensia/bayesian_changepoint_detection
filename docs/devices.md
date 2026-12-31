@@ -18,23 +18,18 @@ from functools import partial
 
 import torch
 
-from bayesian_changepoint_detection import (
-    constant_hazard,
-    get_map_changepoints,
-    online_changepoint_detection,
-    online_likelihoods,
-)
+import bayesian_changepoint_detection as bcpd
 
 torch.manual_seed(0)
 data = torch.cat([torch.randn(100), torch.randn(100) + 3])
-hazard = partial(constant_hazard, 100)
+hazard = partial(bcpd.constant_hazard, 100)
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
-likelihood = online_likelihoods.StudentT(device=device)
-R, _ = online_changepoint_detection(data, hazard, likelihood)
+likelihood = bcpd.online_likelihoods.StudentT(device=device)
+R, _ = bcpd.online_changepoint_detection(data, hazard, likelihood)
 
 print(R.device)  # the same device as the likelihood
-print(get_map_changepoints(R).cpu())
+print(bcpd.get_map_changepoints(R).cpu())
 ```
 
 - `device="auto"` picks the first available of CUDA, MPS, and the CPU.
@@ -91,11 +86,11 @@ import time
 def time_online(data, device, repeats=3):
     times = []
     for _ in range(repeats + 1):
-        likelihood = online_likelihoods.StudentT(device=device)
+        likelihood = bcpd.online_likelihoods.StudentT(device=device)
         if device == "cuda":
             torch.cuda.synchronize()
         start = time.perf_counter()
-        online_changepoint_detection(data, hazard, likelihood)
+        bcpd.online_changepoint_detection(data, hazard, likelihood)
         if device == "cuda":
             torch.cuda.synchronize()
         times.append(time.perf_counter() - start)

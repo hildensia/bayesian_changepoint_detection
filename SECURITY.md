@@ -20,7 +20,7 @@ problem itself, and the maintainer (`@estcarisimo`, the code owner in
 
 Please include:
 
-- The library version (`python -c "import bayesian_changepoint_detection as b; print(b.__version__)"`
+- The library version (`python -c "import bayesian_changepoint_detection as bcpd; print(bcpd.__version__)"`
   or the commit hash) and the Python and PyTorch versions.
 - What the issue is and what an attacker can do with it.
 - A minimal reproduction: a short script, and a small input file if one is needed.

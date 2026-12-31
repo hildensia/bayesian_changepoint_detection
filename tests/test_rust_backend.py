@@ -273,8 +273,9 @@ UNSUPPORTED = {
     "subclass": (
         None,
         CustomStudentT,
-        "online_likelihoods.StudentT, online_likelihoods.NormalKnownVariance, "
-        "online_likelihoods.Poisson, online_likelihoods.MultivariateT, got "
+        "bcpd.online_likelihoods.StudentT, "
+        "bcpd.online_likelihoods.NormalKnownVariance, "
+        "bcpd.online_likelihoods.Poisson, bcpd.online_likelihoods.MultivariateT, got "
         "tests.test_rust_backend.CustomStudentT",
     ),
     "offline-likelihood": (

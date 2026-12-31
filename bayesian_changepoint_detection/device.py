@@ -34,10 +34,11 @@ def get_device(device: Optional[Union[str, torch.device]] = None) -> torch.devic
 
     Examples
     --------
-    >>> get_device()
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> bcpd.get_device()
     device(type='cpu')
-    >>> device = get_device("auto")  # CUDA, then MPS, then CPU
-    >>> device = get_device("cuda:0")  # a specific GPU
+    >>> device = bcpd.get_device("auto")  # CUDA, then MPS, then CPU
+    >>> device = bcpd.get_device("cuda:0")  # a specific GPU
     """
     if device is None:
         return torch.device("cpu")
@@ -86,11 +87,12 @@ def to_tensor(
     Examples
     --------
     >>> import numpy as np
-    >>> to_tensor(np.array([1, 2, 3]), device="cpu").dtype
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> bcpd.to_tensor(np.array([1, 2, 3]), device="cpu").dtype
     torch.float32
-    >>> to_tensor(np.array([1.5, 2.5]), device="cpu").dtype
+    >>> bcpd.to_tensor(np.array([1.5, 2.5]), device="cpu").dtype
     torch.float64
-    >>> tensor = to_tensor(np.array([1.5]), device='cuda', dtype=torch.float32)
+    >>> tensor = bcpd.to_tensor(np.array([1.5]), device='cuda', dtype=torch.float32)
     """
     device = get_device(device)
     if dtype is None:
@@ -168,7 +170,8 @@ def get_device_info() -> dict:
 
     Examples
     --------
-    >>> info = get_device_info()
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> info = bcpd.get_device_info()
     >>> print(f"CUDA available: {info['cuda_available']}")
     >>> print(f"Device count: {info['device_count']}")
     """

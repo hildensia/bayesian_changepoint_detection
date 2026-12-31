@@ -23,7 +23,7 @@ def const_prior(
 
     Returns ``log(p)`` for every length. This is not a probability mass
     function on its own; it is the conventional choice of the original
-    library, used as ``partial(const_prior, p=1 / (n + 1))`` for a series of
+    library, used as ``partial(bcpd.const_prior, p=1 / (n + 1))`` for a series of
     ``n`` observations. ``offline_changepoint_detection`` needs the prior mass
     on lengths ``1 .. n - 1`` to stay below 1, i.e. ``p * (n - 1) < 1``, and
     raises otherwise.
@@ -45,13 +45,14 @@ def const_prior(
 
     Examples
     --------
+    >>> import bayesian_changepoint_detection as bcpd
     >>> # Single time point
-    >>> log_prob = const_prior(5, p=0.1)
+    >>> log_prob = bcpd.const_prior(5, p=0.1)
     >>> print(log_prob)  # log(0.1)
 
     >>> # Multiple time points
     >>> t = torch.arange(10)
-    >>> log_probs = const_prior(t, p=0.2)
+    >>> log_probs = bcpd.const_prior(t, p=0.2)
     >>> print(log_probs.shape)  # torch.Size([10])
 
     Notes
@@ -105,11 +106,14 @@ def geometric_prior(
     Examples
     --------
     >>> import math
-    >>> math.isclose(geometric_prior(1, p=0.1), math.log(0.1), rel_tol=1e-6)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> math.isclose(bcpd.geometric_prior(1, p=0.1), math.log(0.1), rel_tol=1e-6)
     True
-    >>> math.isclose(geometric_prior(3, p=0.1), math.log(0.9 * 0.9 * 0.1), rel_tol=1e-6)
+    >>> math.isclose(
+    ...     bcpd.geometric_prior(3, p=0.1), math.log(0.9 * 0.9 * 0.1), rel_tol=1e-6
+    ... )
     True
-    >>> geometric_prior(torch.arange(1, 11), p=0.2).shape
+    >>> bcpd.geometric_prior(torch.arange(1, 11), p=0.2).shape
     torch.Size([10])
 
     Notes
@@ -177,11 +181,16 @@ def negative_binomial_prior(
     Examples
     --------
     >>> import math
-    >>> math.isclose(negative_binomial_prior(3, k=2, p=0.5), math.log(2 * 0.25 * 0.5), rel_tol=1e-6)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> math.isclose(
+    ...     bcpd.negative_binomial_prior(3, k=2, p=0.5),
+    ...     math.log(2 * 0.25 * 0.5),
+    ...     rel_tol=1e-6,
+    ... )
     True
-    >>> negative_binomial_prior(1, k=2, p=0.5)
+    >>> bcpd.negative_binomial_prior(1, k=2, p=0.5)
     -inf
-    >>> negative_binomial_prior(torch.arange(1, 11), k=3, p=0.2).shape
+    >>> bcpd.negative_binomial_prior(torch.arange(1, 11), k=3, p=0.2).shape
     torch.Size([10])
 
     Notes

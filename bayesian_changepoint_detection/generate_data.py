@@ -47,7 +47,10 @@ def generate_normal_time_series(
 
     Examples
     --------
-    >>> partition, data = generate_normal_time_series(3, 50, 200, seed=42)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> partition, data = bcpd.generate_data.generate_normal_time_series(
+    ...     3, 50, 200, seed=42
+    ... )
     >>> print(f"Generated {len(data)} data points in {len(partition)} segments")
     >>> print(f"Segment lengths: {partition}")
 
@@ -125,7 +128,10 @@ def generate_multivariate_normal_time_series(
 
     Examples
     --------
-    >>> partition, data = generate_multivariate_normal_time_series(3, 5, seed=42)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> partition, data = bcpd.generate_data.generate_multivariate_normal_time_series(
+    ...     3, 5, seed=42
+    ... )
     >>> print(f"Generated {data.shape[0]} time points with {data.shape[1]} dimensions")
     >>> print(f"Segment lengths: {partition}")
 
@@ -212,7 +218,10 @@ def generate_correlation_change_example(
 
     Examples
     --------
-    >>> partition, data = generate_correlation_change_example(seed=42)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> partition, data = bcpd.generate_data.generate_correlation_change_example(
+    ...     seed=42
+    ... )
     >>> print(f"Generated correlation change example with segments: {partition}")
 
     Notes
@@ -307,7 +316,10 @@ def generate_mean_shift_example(
 
     Examples
     --------
-    >>> partition, data = generate_mean_shift_example(4, 100, shift_magnitude=2.0)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> partition, data = bcpd.generate_data.generate_mean_shift_example(
+    ...     4, 100, shift_magnitude=2.0
+    ... )
     >>> print(f"Generated mean shift example: {len(data)} points, {len(partition)} segments")
 
     Notes
@@ -376,7 +388,8 @@ def generate_variance_change_example(
 
     Examples
     --------
-    >>> partition, data = generate_variance_change_example(3, 100)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> partition, data = bcpd.generate_data.generate_variance_change_example(3, 100)
     >>> print(f"Generated variance change example with {len(data)} points")
 
     Notes
