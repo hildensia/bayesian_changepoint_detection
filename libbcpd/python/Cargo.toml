@@ -1,0 +1,22 @@
+[package]
+name = "bcpd-python"
+description = "Python bindings of bcpd, the backend \"rust\" of the Python package bayesian-changepoint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# The name Python imports.
+name = "bayesian_changepoint_rust"
+crate-type = ["cdylib"]
+# The tests are in Python, in `tests/test_rust_*.py`.
+test = false
+doctest = false
+
+[dependencies]
+bcpd = { path = "../core" }
+numpy = "0.30"
+pyo3 = { version = "0.30", features = ["abi3-py39"] }

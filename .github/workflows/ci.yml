@@ -135,16 +135,16 @@ jobs:
           path: site/
 
   rust:
-    # The crates in rust/: formatting, lints and the tests of bcp-core, which
-    # read the fixtures committed in rust/bcp-core/tests/fixtures. PyO3 only
+    # The crates in libbcpd/: formatting, lints and the tests of bcpd, which
+    # read the fixtures committed in libbcpd/core/tests/fixtures. PyO3 only
     # needs some Python to compile the bindings. The rust-wheels job runs the
-    # tests of bcp-core on the other platforms, and the rust-backend job runs
+    # tests of bcpd on the other platforms, and the rust-backend job runs
     # the bindings.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: rust
+        working-directory: libbcpd
     steps:
       - uses: actions/checkout@v7
       - name: Install the stable Rust toolchain
@@ -159,16 +159,17 @@ jobs:
         run: cargo test --locked
 
   rust-msrv:
-    # Checks `rust-version` in rust/Cargo.toml, the oldest toolchain that the
-    # crates say they build with: the tests of bcp-core, and a compile of
-    # bcp-py. The version is read from the manifest, so the two cannot drift.
+    # Checks `rust-version` in libbcpd/Cargo.toml, the oldest toolchain that
+    # the crates say they build with: the tests of bcpd, and a compile of
+    # bcpd-python. The version is read from the manifest, so the two cannot
+    # drift.
     # --locked keeps the dependencies of Cargo.lock, so a dependency that
     # raises its own minimum fails here when the lock file takes it.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: rust
+        working-directory: libbcpd
     steps:
       - uses: actions/checkout@v7
       - name: Install the declared minimum Rust toolchain
@@ -177,17 +178,17 @@ jobs:
           echo "rust-version: $msrv"
           rustup toolchain install "$msrv" --profile minimal
           rustup default "$msrv"
-      - name: Run the tests of bcp-core
-        run: cargo test --locked -p bcp-core
-      - name: Compile bcp-py
-        run: cargo check --locked -p bcp-py
+      - name: Run the tests of bcpd
+        run: cargo test --locked -p bcpd
+      - name: Compile bcpd-python
+        run: cargo check --locked -p bcpd-python
 
   rust-wheels:
     # One release wheel of the extension module per platform, uploaded as a
     # workflow artifact and published nowhere. The wheel is abi3, so the one
     # file serves CPython 3.9 and later, except the free-threaded builds,
     # which cannot load an abi3 module. Each leg also runs the
-    # tests of bcp-core on its platform, then installs the wheel into a clean
+    # tests of bcpd on its platform, then installs the wheel into a clean
     # environment on Python 3.9, the oldest that the wheel accepts, and runs
     # the module once. The rust-backend job tests these same files.
     name: rust-wheels (${{ matrix.platform }})
@@ -219,16 +220,16 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Run the tests of bcp-core
-        working-directory: rust
-        run: cargo test --locked -p bcp-core
+      - name: Run the tests of bcpd
+        working-directory: libbcpd
+        run: cargo test --locked -p bcpd
       - name: Build the wheel
         # On Linux the build runs in the manylinux2014 container, so the
         # wheel loads on any distribution with glibc 2.17 or later.
         uses: PyO3/maturin-action@v1
         with:
           command: build
-          args: --release --locked --manifest-path rust/bcp-py/Cargo.toml --out dist
+          args: --release --locked --manifest-path libbcpd/python/Cargo.toml --out dist
           manylinux: "2014"
       - name: Check that the wheel is abi3
         run: ls -l dist/ && ls dist/bayesian_changepoint_rust-*-cp39-abi3-*.whl

@@ -2,7 +2,7 @@
 ``backend="rust"`` with ``online_likelihoods.MultivariateT``.
 
 ``cargo test`` proves the kernel against scipy, an enumeration and exact
-rational arithmetic (``rust/bcp-core/tests/parity/multivariate.rs``). The
+rational arithmetic (``libbcpd/core/tests/parity/multivariate.rs``). The
 tests of the multivariate model in the other files run once per backend
 through the ``backend`` fixture. This file holds what concerns the Rust
 backend alone: agreement with Torch call by call, densities below the float32

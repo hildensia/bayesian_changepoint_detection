@@ -7,5 +7,5 @@ graft docs
 include benchmarks/metrics.py
 include benchmarks/tcpd.py
 include benchmarks/workloads.py
-graft rust/bcp-core/tests/fixtures
+graft libbcpd/core/tests/fixtures
 global-exclude __pycache__ *.py[cod]

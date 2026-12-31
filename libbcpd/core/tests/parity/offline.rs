@@ -1,0 +1,709 @@
+//! The offline recursions of Fearnhead (2006) against their references.
+//!
+//! The `math_offline_*` fixtures are independent mathematics: chain-rule
+//! `scipy` densities, exact rational sufficient statistics, and an
+//! enumeration of all segmentations. Those with `mv` in their name are for
+//! the multivariate model. `torch_offline_jumps` pins agreement with the
+//! Torch backend.
+
+use bcpd::{
+    offline_changepoint_detection, offline_changepoint_detection_into,
+    offline_changepoint_marginals, offline_changepoint_marginals_with, Error, LengthPrior,
+    OfflineTables, ProductSettings, SegmentLikelihood, SegmentMultivariateT, SegmentStudentT,
+};
+
+use crate::fixture::{check, Fixture};
+
+/// Segment log marginals against the chain rule of `scipy.stats.t`, or of
+/// `scipy.stats.multivariate_t` for the multivariate model. Measured:
+/// 2.8e-14 and 4.3e-14.
+const SEGMENTS: f64 = 1e-11;
+/// Segment log marginals against exact sums at offsets up to 1e10, relative
+/// to the size of the value: the bound of
+/// `tests/test_offline_large_offsets.py`. Measured: 3.0e-15, and 5.1e-15
+/// for the multivariate model.
+const EXACT_RELATIVE: f64 = 1e-12;
+/// Probabilities and log evidence against the enumeration, with the
+/// Student-t likelihood. Measured: 3.6e-15, and 7.1e-15 with the
+/// multivariate one.
+const ENUMERATION: f64 = 1e-12;
+/// Segment log marginals of the multivariate model against exact sums on a
+/// regime at 1e8 next to one at 0, relative to the size of the value. A
+/// segment across the two has a scatter of 1e16 in one direction and of the
+/// noise in the other. Measured: 9.1e-11.
+const MV_REGIMES_RELATIVE: f64 = 1e-9;
+/// The multivariate model in one dimension against `SegmentStudentT`.
+/// Measured: 2.1e-14.
+const MV_ONE_DIMENSION: f64 = 1e-11;
+/// Probabilities against the enumeration on tabulated likelihoods, relative
+/// to the probability. Measured: 2.5e-14.
+const TABLE_RELATIVE: f64 = 1e-10;
+/// Log probabilities against the enumeration in log space, on a table with
+/// entries below `exp(-745)`. Measured: 4.5e-13.
+const DEEP: f64 = 1e-9;
+/// Log values against the Torch backend on a series with level shifts of
+/// 300 standard deviations. Both sides lose digits in the prefix sums of
+/// such a series: against exact sums each is off by up to 1.6e-8 in `P`.
+/// Measured: 5.6e-9.
+const TORCH: f64 = 1e-7;
+
+/// The sets of constants of `tests/test_offline_transition_rows.py`. With
+/// the last four, a nine-point table has several blocks per row, entries
+/// left out of a block, transitions below the floor, and columns that go
+/// back to the sum of logarithms.
+const SETTINGS: [(&str, usize, f64, f64); 6] = [
+    ("default", 32, 100.0, -600.0),
+    ("blocks_of_2", 2, 100.0, -600.0),
+    ("narrow_blocks", 3, 4.0, -600.0),
+    ("high_floor", 32, 100.0, -6.0),
+    ("everything", 2, 4.0, -6.0),
+    ("extreme", 4, 0.5, -1.0),
+];
+
+fn settings(block: usize, log_range: f64, log_floor: f64, margin: f64) -> ProductSettings {
+    ProductSettings {
+        block,
+        log_range,
+        log_floor,
+        margin,
+    }
+}
+
+/// Segment log likelihoods read from the `loglik.<a>` rows of a fixture.
+struct Tabulated(Vec<Vec<f64>>);
+
+impl Tabulated {
+    fn load(fixture: &Fixture) -> Self {
+        let n = fixture.scalar("observations") as usize;
+        Self(
+            (0..n)
+                .map(|a| fixture.values(&format!("loglik.{a}")).to_vec())
+                .collect(),
+        )
+    }
+}
+
+impl SegmentLikelihood for Tabulated {
+    fn observations(&self) -> usize {
+        self.0.len()
+    }
+
+    fn log_marginals(&self, start: usize, out: &mut [f64]) {
+        out.copy_from_slice(&self.0[start]);
+    }
+}
+
+fn student_t(fixture: &Fixture) -> SegmentStudentT {
+    SegmentStudentT::new(
+        fixture.values("data"),
+        fixture.scalar("alpha"),
+        fixture.scalar("beta"),
+        fixture.scalar("kappa"),
+        fixture.scalar("mu"),
+    )
+    .expect("a valid model")
+}
+
+fn length_prior(fixture: &Fixture) -> LengthPrior {
+    LengthPrior::from_log_mass(fixture.values("log_prior")).expect("a valid prior")
+}
+
+fn detect<L: SegmentLikelihood>(
+    likelihood: &L,
+    prior: &LengthPrior,
+    products: &ProductSettings,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let n = likelihood.observations();
+    let mut q = vec![f64::NAN; n];
+    let mut p = vec![f64::NAN; n * n];
+    let mut pcp = vec![f64::NAN; (n - 1) * (n - 1)];
+    offline_changepoint_detection_into(
+        likelihood,
+        prior,
+        products,
+        &mut q,
+        &mut p,
+        &mut pcp,
+        &mut || false,
+    )
+    .expect("the detector runs");
+    (q, p, pcp)
+}
+
+/// The largest absolute difference between a row of the model and the row
+/// stored under `<key>.<start>`, divided by `scale(expected)`.
+fn row_error(
+    model: &impl SegmentLikelihood,
+    fixture: &Fixture,
+    key: &str,
+    start: usize,
+    scale: impl Fn(f64) -> f64,
+) -> f64 {
+    let expected = fixture.values(&format!("{key}.{start}"));
+    let mut row = vec![0.0; expected.len()];
+    model.log_marginals(start, &mut row);
+    row.iter()
+        .zip(expected)
+        .map(|(a, e)| (a - e).abs() / scale(*e))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn segment_marginals_match_the_scipy_chain_rule() {
+    let fixture = Fixture::load("math_offline_segments");
+    let model = student_t(&fixture);
+    let worst = (0..model.observations())
+        .map(|a| row_error(&model, &fixture, "loglik", a, |_| 1.0))
+        .fold(0.0, f64::max);
+    check("segment marginals against scipy", worst, SEGMENTS);
+}
+
+#[test]
+fn segment_marginals_match_exact_sums_far_from_zero() {
+    let mut worst = 0.0_f64;
+    for offset in ["1e04", "1e06", "1e08", "1e10"] {
+        for prior_mean in ["zero", "data"] {
+            let fixture = Fixture::load(&format!("math_offline_exact_{offset}_{prior_mean}"));
+            let model = student_t(&fixture);
+            for start in fixture.indices("starts") {
+                let error = row_error(&model, &fixture, "loglik", start, |e| e.abs().max(1.0));
+                worst = worst.max(error);
+            }
+        }
+    }
+    check(
+        "segment marginals against exact sums, relative",
+        worst,
+        EXACT_RELATIVE,
+    );
+}
+
+/// The largest difference between `exp(pcp)` and the probabilities stored
+/// under `pcp.<j>`, divided by `scale(expected)`. Panics unless the same
+/// entries are 0.
+fn table_error(fixture: &Fixture, pcp: &[f64], scale: impl Fn(f64) -> f64) -> f64 {
+    let side = (pcp.len() as f64).sqrt() as usize;
+    let mut worst = 0.0_f64;
+    for j in 0..side {
+        let expected = fixture.values(&format!("pcp.{j}"));
+        for (t, (log, e)) in pcp[j * side..(j + 1) * side]
+            .iter()
+            .zip(expected)
+            .enumerate()
+        {
+            assert_eq!(*log == f64::NEG_INFINITY, *e == 0.0, "entry [{j}, {t}]");
+            if *e > 0.0 {
+                worst = worst.max((log.exp() - e).abs() / scale(*e));
+            }
+        }
+    }
+    worst
+}
+
+/// The column sums of the probabilities stored under `pcp.<j>`.
+fn expected_marginals(fixture: &Fixture, side: usize) -> Vec<f64> {
+    let mut sums = vec![0.0; side];
+    for j in 0..side {
+        for (sum, value) in sums.iter_mut().zip(fixture.values(&format!("pcp.{j}"))) {
+            *sum += value;
+        }
+    }
+    sums
+}
+
+fn marginal_error(log_marginals: &[f64], expected: &[f64], scale: impl Fn(f64) -> f64) -> f64 {
+    assert_eq!(log_marginals.len(), expected.len());
+    log_marginals
+        .iter()
+        .zip(expected)
+        .map(|(log, e)| {
+            assert_eq!(*log == f64::NEG_INFINITY, *e == 0.0);
+            (log.exp() - e).abs() / scale(*e).max(f64::MIN_POSITIVE)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The largest difference between the posterior of `model` and the
+/// enumeration stored in `fixture`: the table, the log evidence, and the
+/// marginals from both functions.
+fn enumeration_error(fixture: &Fixture, model: &impl SegmentLikelihood) -> f64 {
+    let prior = length_prior(fixture);
+    let tables: OfflineTables = offline_changepoint_detection(model, &prior).unwrap();
+    let side = tables.observations() - 1;
+    let expected = expected_marginals(fixture, side);
+    let marginals = offline_changepoint_marginals(model, &prior).unwrap();
+    table_error(fixture, tables.log_changepoint(), |_| 1.0)
+        .max((tables.log_evidence()[0] - fixture.scalar("log_evidence")).abs())
+        .max(marginal_error(&marginals, &expected, |_| 1.0))
+        .max(marginal_error(&tables.log_marginals(), &expected, |_| 1.0))
+}
+
+#[test]
+fn student_t_posterior_matches_the_enumeration() {
+    for name in ["const", "geometric", "negative_binomial"] {
+        let fixture = Fixture::load(&format!("math_offline_enumeration_{name}"));
+        let worst = enumeration_error(&fixture, &student_t(&fixture));
+        check(&format!("enumeration, {name} prior"), worst, ENUMERATION);
+    }
+}
+
+/// The model of a `math_offline_mv_*` fixture, whose `scale_inv` is the
+/// scale matrix `Psi`.
+fn multivariate_t(fixture: &Fixture) -> SegmentMultivariateT {
+    SegmentMultivariateT::new(
+        fixture.values("data"),
+        fixture.scalar("dof"),
+        fixture.scalar("kappa"),
+        fixture.values("mu"),
+        fixture.values("scale_inv"),
+    )
+    .expect("a valid model")
+}
+
+#[test]
+fn multivariate_segment_marginals_match_the_scipy_chain_rule() {
+    let fixture = Fixture::load("math_offline_mv_segments");
+    let model = multivariate_t(&fixture);
+    assert_eq!(model.dims(), 3);
+    let worst = (0..model.observations())
+        .map(|a| row_error(&model, &fixture, "loglik", a, |_| 1.0))
+        .fold(0.0, f64::max);
+    check(
+        "multivariate segment marginals against scipy",
+        worst,
+        SEGMENTS,
+    );
+}
+
+/// The largest error of the rows `starts` of a fixture, relative to the
+/// size of the value.
+fn exact_relative_error(name: &str) -> f64 {
+    let fixture = Fixture::load(name);
+    let model = multivariate_t(&fixture);
+    fixture
+        .indices("starts")
+        .into_iter()
+        .map(|start| row_error(&model, &fixture, "loglik", start, |e| e.abs().max(1.0)))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn multivariate_segment_marginals_match_exact_sums_far_from_zero() {
+    let mut worst = 0.0_f64;
+    for offset in ["1e04", "1e06", "1e08", "1e10"] {
+        for prior_mean in ["zero", "data"] {
+            let name = format!("math_offline_mv_exact_{offset}_{prior_mean}");
+            worst = worst.max(exact_relative_error(&name));
+        }
+    }
+    check(
+        "multivariate segment marginals against exact sums, relative",
+        worst,
+        EXACT_RELATIVE,
+    );
+}
+
+#[test]
+fn multivariate_segment_marginals_match_exact_sums_across_regimes() {
+    for noise in ["constant", "quiet", "noisy"] {
+        let worst = exact_relative_error(&format!("math_offline_mv_exact_regimes_{noise}"));
+        check(
+            &format!("multivariate segment marginals, {noise} regimes, relative"),
+            worst,
+            MV_REGIMES_RELATIVE,
+        );
+    }
+}
+
+#[test]
+fn multivariate_t_posterior_matches_the_enumeration() {
+    for name in ["const", "geometric", "negative_binomial"] {
+        let fixture = Fixture::load(&format!("math_offline_mv_enumeration_{name}"));
+        let worst = enumeration_error(&fixture, &multivariate_t(&fixture));
+        check(
+            &format!("multivariate enumeration, {name} prior"),
+            worst,
+            ENUMERATION,
+        );
+    }
+}
+
+#[test]
+fn one_dimension_is_the_univariate_model() {
+    // A Wishart prior in one dimension is a Gamma prior with shape `dof / 2`
+    // and rate `Psi / 2`.
+    let fixture = Fixture::load("math_offline_segments");
+    let data = fixture.values("data");
+    let [alpha, beta, kappa, mu] = ["alpha", "beta", "kappa", "mu"].map(|k| fixture.scalar(k));
+    let univariate = student_t(&fixture);
+    let model = SegmentMultivariateT::new(data, 2.0 * alpha, kappa, &[mu], &[2.0 * beta]).unwrap();
+    let mut worst = 0.0_f64;
+    for start in 0..data.len() {
+        let mut expected = vec![0.0; data.len() - start];
+        let mut row = expected.clone();
+        univariate.log_marginals(start, &mut expected);
+        model.log_marginals(start, &mut row);
+        for (a, e) in row.iter().zip(&expected) {
+            worst = worst.max((a - e).abs());
+        }
+    }
+    check(
+        "one dimension against SegmentStudentT",
+        worst,
+        MV_ONE_DIMENSION,
+    );
+}
+
+fn tabulated_fixtures() -> Vec<Fixture> {
+    let mut fixtures = Vec::new();
+    for prior in ["const", "geometric", "negative_binomial"] {
+        for kind in ["possible", "impossible"] {
+            for seed in 0..4 {
+                let name = format!("math_offline_table_{prior}_{kind}_{seed}");
+                fixtures.push(Fixture::load(&name));
+            }
+        }
+    }
+    fixtures
+}
+
+/// The largest relative error of the table over the tabulated fixtures
+/// whose name contains `kind`.
+fn products_error(products: &ProductSettings, kind: &str) -> f64 {
+    tabulated_fixtures()
+        .iter()
+        .filter(|fixture| fixture.name().contains(kind))
+        .map(|fixture| {
+            let (likelihood, prior) = (Tabulated::load(fixture), length_prior(fixture));
+            let (_, _, pcp) = detect(&likelihood, &prior, products);
+            table_error(fixture, &pcp, |e| e)
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn row_products_match_the_enumeration_with_every_set_of_constants() {
+    for (name, block, log_range, log_floor) in SETTINGS {
+        let worst = products_error(&settings(block, log_range, log_floor, 37.0), "");
+        check(&format!("tabulated, {name}"), worst, TABLE_RELATIVE);
+    }
+}
+
+#[test]
+fn marginals_match_the_enumeration_with_impossible_segments() {
+    let mut worst = 0.0_f64;
+    for fixture in tabulated_fixtures() {
+        let (likelihood, prior) = (Tabulated::load(&fixture), length_prior(&fixture));
+        let marginals = offline_changepoint_marginals(&likelihood, &prior).unwrap();
+        let expected = expected_marginals(&fixture, marginals.len());
+        worst = worst.max(marginal_error(&marginals, &expected, |e| e));
+    }
+    check("tabulated marginals", worst, TABLE_RELATIVE);
+}
+
+/// The enumeration tests have teeth, and both paths of a row are right
+/// alone. A margin that accepts every product gives a wrong table with the
+/// small constants and the right one with the defaults, which leave nothing
+/// out of nine points. A margin that accepts no product sends every column
+/// with something left out to the sum of logarithms.
+#[test]
+fn the_bound_decides_between_the_product_and_the_sum_of_logarithms() {
+    let (_, block, log_range, log_floor) = SETTINGS[4];
+    let accept_all = products_error(&settings(block, log_range, log_floor, -1e300), "_possible");
+    println!("every product accepted, small constants: {accept_all:.3e}");
+    assert!(accept_all > 1e-3, "{accept_all:e}");
+
+    let (_, block, log_range, log_floor) = SETTINGS[0];
+    let products_alone = products_error(&settings(block, log_range, log_floor, -1e300), "");
+    check(
+        "products alone, default constants",
+        products_alone,
+        TABLE_RELATIVE,
+    );
+
+    let (_, block, log_range, log_floor) = SETTINGS[5];
+    let logs_alone = products_error(&settings(block, log_range, log_floor, 1e300), "");
+    check("sum of logarithms alone", logs_alone, TABLE_RELATIVE);
+}
+
+#[test]
+fn log_values_match_the_enumeration_far_below_f64() {
+    let fixture = Fixture::load("math_offline_table_deep");
+    let (likelihood, prior) = (Tabulated::load(&fixture), length_prior(&fixture));
+    let side = likelihood.observations() - 1;
+    for (name, block, log_range, log_floor) in SETTINGS {
+        let products = settings(block, log_range, log_floor, 37.0);
+        let (_, _, pcp) = detect(&likelihood, &prior, &products);
+        let (mut worst, mut below) = (0.0_f64, 0);
+        for j in 0..side {
+            let expected = fixture.values(&format!("log_pcp.{j}"));
+            for (actual, e) in pcp[j * side..(j + 1) * side].iter().zip(expected) {
+                assert_eq!(actual.is_finite(), e.is_finite(), "{name}: row {j}");
+                if e.is_finite() {
+                    worst = worst.max((actual - e).abs());
+                    below += usize::from(*e < -745.0);
+                }
+            }
+        }
+        assert!(below > 10, "{below} entries below exp(-745)");
+        check(&format!("deep table, {name}"), worst, DEEP);
+    }
+}
+
+fn log_error(actual: &[f64], expected: &[f64]) -> f64 {
+    assert_eq!(actual.len(), expected.len());
+    actual
+        .iter()
+        .zip(expected)
+        .map(|(a, e)| {
+            assert_eq!(a.is_finite(), e.is_finite());
+            if e.is_finite() {
+                (a - e).abs()
+            } else {
+                0.0
+            }
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn tables_agree_with_torch_on_level_shifts() {
+    let fixture = Fixture::load("torch_offline_jumps");
+    let (model, prior) = (student_t(&fixture), length_prior(&fixture));
+    let tables = offline_changepoint_detection(&model, &prior).unwrap();
+    let n = tables.observations();
+    let side = n - 1;
+
+    let mut worst = log_error(tables.log_evidence(), fixture.values("q"));
+    for a in fixture.indices("starts") {
+        let row = &tables.log_segment()[a * n + a..(a + 1) * n];
+        worst = worst.max(log_error(row, fixture.values(&format!("loglik.{a}"))));
+        assert!(tables.log_segment()[a * n..a * n + a]
+            .iter()
+            .all(|&v| v == f64::NEG_INFINITY));
+    }
+    let pcp = tables.log_changepoint();
+    let mut below = 0;
+    for j in fixture.indices("rows") {
+        let row = &pcp[j * side..(j + 1) * side];
+        worst = worst.max(log_error(row, fixture.values(&format!("pcp.{j}"))));
+        below += row.iter().filter(|v| v.is_finite() && **v < -745.0).count();
+    }
+    assert!(below > 100, "{below} entries below exp(-745)");
+    // Every row of the table has the finite entries that Torch has.
+    for (j, expected) in fixture.indices("finite").into_iter().enumerate() {
+        let finite = pcp[j * side..(j + 1) * side]
+            .iter()
+            .filter(|v| v.is_finite())
+            .count();
+        assert_eq!(finite, expected, "row {j}");
+    }
+    let marginals = offline_changepoint_marginals(&model, &prior).unwrap();
+    worst = worst.max(log_error(&marginals, fixture.values("marginals")));
+    check("Torch tables on level shifts", worst, TORCH);
+
+    // Which side the difference comes from: both against exact sums.
+    let (mut crate_error, mut torch_error) = (0.0_f64, 0.0_f64);
+    for a in fixture.indices("starts").into_iter().skip(1) {
+        crate_error = crate_error.max(row_error(&model, &fixture, "exact", a, |_| 1.0));
+        let exact = fixture.values(&format!("exact.{a}"));
+        torch_error = torch_error.max(log_error(fixture.values(&format!("loglik.{a}")), exact));
+    }
+    println!("against exact sums: crate {crate_error:.3e}, Torch {torch_error:.3e}");
+    assert!(crate_error <= TORCH, "{crate_error:e}");
+}
+
+#[test]
+fn a_constant_prior_is_the_table_of_its_logarithm() {
+    let prior = LengthPrior::constant(0.125, 5).unwrap();
+    assert_eq!(
+        prior,
+        LengthPrior::from_log_mass(&[0.125_f64.ln(); 5]).unwrap()
+    );
+    assert_eq!(prior.lengths(), 5);
+    assert_eq!(prior.log_mass(5), 0.125_f64.ln());
+    for p in [0.0, -0.5, 1.5, f64::NAN] {
+        assert!(matches!(
+            LengthPrior::constant(p, 5),
+            Err(Error::InvalidLengthPrior { length: 1, .. })
+        ));
+    }
+}
+
+#[test]
+fn short_series_have_the_shapes_of_the_python_function() {
+    let prior = LengthPrior::constant(0.5, 1).unwrap();
+    let one = SegmentStudentT::new(&[0.7], 1.0, 1.0, 1.0, 0.0).unwrap();
+    let tables = offline_changepoint_detection(&one, &prior).unwrap();
+    assert_eq!(tables.log_evidence().len(), 1);
+    assert_eq!(tables.log_evidence()[0], tables.log_segment()[0]);
+    assert!(tables.log_changepoint().is_empty());
+    assert!(tables.log_marginals().is_empty());
+    assert!(offline_changepoint_marginals(&one, &prior)
+        .unwrap()
+        .is_empty());
+
+    // Two observations: one changepoint position. The unsplit series has
+    // prior probability 1 - g(1).
+    let two = SegmentStudentT::new(&[0.7, -5.0], 1.0, 1.0, 1.0, 0.0).unwrap();
+    let tables = offline_changepoint_detection(&two, &prior).unwrap();
+    let p = tables.log_segment();
+    let split = p[0] + p[3] + 0.5_f64.ln();
+    let whole = p[1] + 0.5_f64.ln();
+    let expected = split - (split.exp() + whole.exp()).ln();
+    assert!((tables.log_changepoint()[0] - expected).abs() < 1e-14);
+    let marginals = offline_changepoint_marginals(&two, &prior).unwrap();
+    assert!((marginals[0] - expected).abs() < 1e-14);
+}
+
+#[test]
+fn invalid_input_is_rejected() {
+    let data = [0.1, 0.4, -0.3, 2.0];
+    let model = SegmentStudentT::new(&data, 1.0, 1.0, 1.0, 0.0).unwrap();
+    let prior = LengthPrior::constant(0.2, 4).unwrap();
+
+    for (name, arguments) in [
+        ("alpha", [0.0, 1.0, 1.0, 0.0]),
+        ("beta", [1.0, -1.0, 1.0, 0.0]),
+        ("kappa", [1.0, 1.0, f64::INFINITY, 0.0]),
+        ("mu", [1.0, 1.0, 1.0, f64::NAN]),
+    ] {
+        let [alpha, beta, kappa, mu] = arguments;
+        let error = SegmentStudentT::new(&data, alpha, beta, kappa, mu).unwrap_err();
+        assert!(matches!(error, Error::InvalidPrior { name: n, .. } if n == name));
+    }
+    let new = |data: &[f64]| SegmentStudentT::new(data, 1.0, 1.0, 1.0, 0.0).unwrap_err();
+    assert_eq!(new(&[]), Error::EmptyData);
+    assert_eq!(
+        new(&[0.0, f64::NAN]),
+        Error::NonFiniteObservation { index: 1 }
+    );
+    assert_eq!(new(&[1e200, -1e200]), Error::ScatterOverflow);
+
+    assert!(matches!(
+        LengthPrior::from_log_mass(&[-1.0, f64::NAN]),
+        Err(Error::InvalidLengthPrior { length: 2, .. })
+    ));
+    assert!(matches!(
+        LengthPrior::from_log_mass(&[0.5]),
+        Err(Error::InvalidLengthPrior { length: 1, .. })
+    ));
+    let short = LengthPrior::constant(0.2, 2).unwrap();
+    let expected = Error::LengthPriorTooShort {
+        lengths: 2,
+        observations: 4,
+    };
+    assert_eq!(
+        offline_changepoint_detection(&model, &short).unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        offline_changepoint_marginals(&model, &short).unwrap_err(),
+        expected
+    );
+    // Mass 1.2 on the lengths 1 to 3. The length 4 is never read.
+    let heavy = LengthPrior::constant(0.4, 3).unwrap();
+    for error in [
+        offline_changepoint_detection(&model, &heavy).unwrap_err(),
+        offline_changepoint_marginals(&model, &heavy).unwrap_err(),
+    ] {
+        assert!(matches!(
+            error,
+            Error::LengthPriorMass {
+                observations: 4,
+                ..
+            }
+        ));
+    }
+
+    let (mut q, mut p, mut pcp) = (vec![0.0; 4], vec![0.0; 16], vec![0.0; 9]);
+    let mut run = |products: &ProductSettings, q: &mut [f64], stop: bool| {
+        offline_changepoint_detection_into(
+            &model,
+            &prior,
+            products,
+            q,
+            &mut p,
+            &mut pcp,
+            &mut || stop,
+        )
+    };
+    let defaults = ProductSettings::default();
+    assert_eq!(run(&defaults, &mut q, false), Ok(()));
+    assert_eq!(
+        run(&defaults, &mut q[..3], false),
+        Err(Error::BufferLength {
+            name: "q",
+            expected: 4,
+            got: 3
+        })
+    );
+    assert_eq!(run(&defaults, &mut q, true), Err(Error::Interrupted));
+    for bad in [
+        settings(0, 100.0, -600.0, 37.0),
+        settings(32, 140.0, -600.0, 37.0),
+        settings(32, -1.0, -600.0, 37.0),
+        settings(32, 100.0, -600.0, f64::NAN),
+    ] {
+        assert_eq!(run(&bad, &mut q, false), Err(Error::InvalidProductSettings));
+    }
+    assert_eq!(
+        offline_changepoint_marginals_with(&model, &prior, &mut || true),
+        Err(Error::Interrupted)
+    );
+}
+
+#[test]
+fn the_multivariate_model_rejects_invalid_input() {
+    let data = [0.1, 0.4, -0.3, 2.0, 1.5, -0.7];
+    let (mu, psi) = ([0.0, 0.0], [3.0, 0.5, 0.5, 2.0]);
+    let new = |data: &[f64], dof: f64, kappa: f64, mu: &[f64], psi: &[f64]| {
+        SegmentMultivariateT::new(data, dof, kappa, mu, psi).map(|model| model.observations())
+    };
+    assert_eq!(new(&data, 3.0, 1.0, &mu, &psi), Ok(3));
+    // The lower triangle is the matrix.
+    assert_eq!(new(&data, 3.0, 1.0, &mu, &[3.0, f64::NAN, 0.5, 2.0]), Ok(3));
+
+    for (name, dof, kappa, mu) in [
+        ("dof", 1.0, 1.0, mu),
+        ("dof", f64::INFINITY, 1.0, mu),
+        ("dof", 1e307, 1.0, mu),
+        ("kappa", 3.0, 0.0, mu),
+        ("kappa", 3.0, f64::NAN, mu),
+        ("mu", 3.0, 1.0, [0.0, f64::INFINITY]),
+        // The square of the distance to the data overflows.
+        ("mu", 3.0, 1.0, [0.0, 1e200]),
+    ] {
+        let error = new(&data, dof, kappa, &mu, &psi).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidPrior { name: n, .. } if n == name),
+            "{name}: {error:?}"
+        );
+    }
+    for indefinite in [[1.0, 2.0, 2.0, 1.0], [0.0, 0.0, 0.0, 1.0]] {
+        assert_eq!(
+            new(&data, 3.0, 1.0, &mu, &indefinite),
+            Err(Error::NotPositiveDefinite { name: "psi" })
+        );
+    }
+    for (name, expected, data, mu, psi) in [
+        ("mu", 1, &data[..], &[][..], &[][..]),
+        ("psi", 4, &data[..], &mu[..], &psi[..3]),
+        ("data", 6, &data[..5], &mu[..], &psi[..]),
+    ] {
+        let error = new(data, 3.0, 1.0, mu, psi).unwrap_err();
+        assert!(
+            matches!(error, Error::BufferLength { name: n, expected: e, .. } if n == name && e == expected),
+            "{name}: {error:?}"
+        );
+    }
+    assert_eq!(new(&[], 3.0, 1.0, &mu, &psi), Err(Error::EmptyData));
+    assert_eq!(
+        new(&[0.0, 0.0, 0.0, f64::NAN], 3.0, 1.0, &mu, &psi),
+        Err(Error::NonFiniteObservation { index: 1 })
+    );
+    assert_eq!(
+        new(&[1e200, 0.0, -1e200, 0.0], 3.0, 1.0, &mu, &psi),
+        Err(Error::ScatterOverflow)
+    );
+}

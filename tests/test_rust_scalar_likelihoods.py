@@ -3,7 +3,7 @@
 ``online_likelihoods.Poisson``.
 
 ``cargo test`` proves the kernels against scipy and an enumeration of all
-segmentations (``rust/bcp-core/tests/parity/scalar.rs``). The tests of the
+segmentations (``libbcpd/core/tests/parity/scalar.rs``). The tests of the
 two models in ``test_normal_known_variance.py``, ``test_poisson.py`` and
 ``test_online_large_offsets.py`` run once per backend through the ``backend``
 fixture. This file holds what concerns the Rust backend alone: agreement with
