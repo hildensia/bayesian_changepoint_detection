@@ -61,8 +61,7 @@ fn or_impossible(value: f64) -> f64 {
 /// Observations are relative to the first one of the row, so data near
 /// `1e10` keep the precision of data near 0, and the scatter around the mean
 /// grows by one non-negative term per observation (Welford's update). The
-/// Python classes take both from prefix sums of the data minus the mean of
-/// the series.
+/// Python classes take the same sums along a row.
 struct Row<'a> {
     first: &'a [f64],
     /// The number of observations so far.
@@ -270,9 +269,7 @@ fn work_space(dims: usize) -> usize {
 /// `L` is the Cholesky factor of `v0 I + S`, computed for every segment in
 /// `O(D^3)`, because `v0` changes with the segment. `v0` is at least the
 /// trace of `S` over `m D`, so the condition number of `v0 I + S` is at
-/// most `m D + 1` and the factor exists. The Python class takes `S` as a
-/// difference of prefix sums, which can come out indefinite to rounding,
-/// and then projects it onto the positive semi-definite matrices.
+/// most `m D + 1` and the factor exists.
 #[derive(Debug, Clone)]
 pub struct SegmentFullCovariance {
     dims: usize,

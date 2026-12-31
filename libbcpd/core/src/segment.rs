@@ -28,8 +28,11 @@ pub trait SegmentLikelihood {
 /// the data minus that mean: entry `k` covers the first `k` observations.
 ///
 /// The scatter of a segment is a difference of two entries. On centered
-/// data it is not lost to cancellation when the data are far from 0, which
-/// is why the Python classes center too (`_CumsumLikelihood._shift`).
+/// data it is not lost to cancellation when the whole series is far from 0.
+/// It is in a segment far from the mean of the series, for example a regime
+/// near `1e8` next to one near 0. The Python classes take the scatter
+/// relative to the first observation of the segment
+/// (`_CumsumLikelihood._row_moments`) and keep it there.
 ///
 /// # Errors
 ///
@@ -77,9 +80,8 @@ pub(crate) fn centered_prefix_sums(data: &[f64]) -> Result<(f64, Vec<[f64; 2]>),
 ///
 /// Every term but `alpha_m ln(beta_m)` depends on `m` only, so the model
 /// keeps their sum in a table by length. `xbar` and `ss` come from prefix
-/// sums of the data minus their mean, as in the Python class: the
-/// within-segment scatter is then not lost to cancellation when the data
-/// are far from 0.
+/// sums of the data minus their mean: the within-segment scatter is then
+/// not lost to cancellation when the whole series is far from 0.
 #[derive(Debug, Clone)]
 pub struct SegmentStudentT {
     alpha: f64,

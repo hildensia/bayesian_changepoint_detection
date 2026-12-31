@@ -30,11 +30,10 @@ const TOTAL_LIMIT: f64 = 9_007_199_254_740_992.0;
 /// exact: the constructor rejects a series whose counts sum to `2^53`
 /// or more.
 ///
-/// The Python class evaluates the formula as written. With a large `alpha`
-/// two pairs of its terms are large and their differences are not: at
-/// `alpha = 1e6` each term is near `1.3e7`, where two neighboring `f64`
-/// values are `1.9e-9` apart. This model takes both differences without the
-/// cancellation:
+/// With a large `alpha` two pairs of the terms are large and their
+/// differences are not: at `alpha = 1e6` each term is near `1.3e7`, where
+/// two neighboring `f64` values are `1.9e-9` apart. This model takes both
+/// differences without the cancellation, and so does the Python class:
 ///
 /// - `lgamma(alpha + S) - lgamma(alpha)` comes from `log_rising` of the
 ///   online [`Poisson`](crate::Poisson).

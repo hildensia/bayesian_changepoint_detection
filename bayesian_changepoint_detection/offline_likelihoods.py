@@ -13,9 +13,10 @@ All likelihoods expose two evaluation entry points:
   driver uses this method; it is the reason offline detection runs in seconds
   instead of minutes (see GitHub issue #47).
 
-Sufficient statistics (cumulative sums of ``x`` and ``x**2``, and cumulative
-outer products where needed) are computed once per dataset by ``setup()`` and
-reused for every segment query.
+``setup()`` prepares the data once per dataset. The Normal models then take
+the mean and the scatter of the segments with one start from cumulative sums
+over that row, relative to its first observation (``_CumsumLikelihood``).
+``Poisson`` takes its totals from prefix sums of the series.
 """
 
 import math
@@ -29,6 +30,17 @@ from .device import ensure_tensor, get_device
 _LOG_PI = math.log(math.pi)
 _LOG_2PI = math.log(2.0 * math.pi)
 _V0_FLOOR = 1e-8  # floor on the data-derived prior variance
+# From this prior shape on, ``Poisson`` takes a difference of lgamma values
+# from Stirling's series.
+_STIRLING_SHAPE = 1e3
+# ``MultivariateT`` factors its scale matrix with a Cholesky decomposition
+# while every pivot keeps this fraction of its diagonal entry, per posterior
+# degree of freedom. A pivot that keeps the fraction ``f`` has lost
+# ``-log10(f)`` digits to cancellation, and the log marginal multiplies the
+# error of the log determinant by ``dof_n / 2``. Measured with this floor:
+# at most 9.0e-10 nats on level shifts of up to 900 standard deviations
+# (``tests/test_rust_offline_backend.py``, ``mv-jumps-450``).
+_PIVOT_FLOOR_PER_DOF = 5e-7
 
 
 def _multigammaln(a: torch.Tensor, p: int) -> torch.Tensor:
@@ -176,103 +188,84 @@ class BaseLikelihood(ABC):
 
 
 class _CumsumLikelihood(BaseLikelihood):
-    """Shared machinery: cumulative first and second moments per dimension.
+    """Shared machinery of the Normal models: the mean and the scatter of
+    every segment with one start, from cumulative sums over that row.
 
-    The prefix sums are taken on the data minus ``self._shift``, its mean per
-    dimension, so that within-segment scatter is not lost to cancellation
-    when the data sit far from zero (issue #55: tens of nats at an offset of
-    1e8). Subclasses add the shift back where the model needs the raw
-    location (``mean + (shift - mu0)``). A subclass whose statistics must be
-    raw sums (``Poisson``) sets ``_centered = False``.
+    A row holds the segments ``data[t:s]`` for ``s = t+1 .. n``. Its
+    observations are taken minus the first one, ``data[t]``, so a segment
+    far from zero keeps the precision of one near zero. The scatter around
+    the segment mean grows by one non-negative term per observation
+    (Welford's update), as in the Rust models
+    (``libbcpd/core/src/segment_xuan_murphy.rs``):
+
+    ``S_{m+1} = S_m + (m / (m + 1)) (x - mean_m) (x - mean_m)^T``.
+
+    Versions up to 1.3.1 took the scatter as a difference of prefix sums of
+    the data minus the mean of the series. That difference cancels in a
+    segment far from that mean: next to a regime near 0, a regime near 1e8
+    lost tens of nats.
     """
 
-    _centered = True
-
     def _compute_stats(self, data: torch.Tensor) -> None:
-        n, d = data.shape
-        if self._centered:
-            self._shift = data.mean(dim=0)  # [d]
-        else:
-            self._shift = torch.zeros(d, dtype=data.dtype, device=data.device)
-        y = data - self._shift
-        zero = torch.zeros(1, d, dtype=data.dtype, device=data.device)
-        # S1[k] = sum of y[:k], S2[k] = sum of y[:k]**2  (shape [n+1, d])
-        self._S1 = torch.cat([zero, torch.cumsum(y, dim=0)])
-        self._S2 = torch.cat([zero, torch.cumsum(y**2, dim=0)])
+        # Both depend on the length of a segment only.
+        n = data.shape[0]
+        lengths = torch.arange(1, n + 1, dtype=data.dtype, device=data.device)
+        self._lengths = lengths
+        # sqrt(k / (k - 1)) for length k, and 0 for length 1.
+        self._weights = torch.sqrt(lengths / (lengths - 1).clamp(min=1.0))
+        self._weights[0] = 0.0
 
-    def _segment_moments(self, t: int, s_hi: int):
-        """Lengths, first and second moments of (data - shift)[t:s] for
-        s = t+1 .. s_hi."""
-        sum_x = self._S1[t + 1 : s_hi + 1] - self._S1[t]
-        sum_x2 = self._S2[t + 1 : s_hi + 1] - self._S2[t]
-        lengths = torch.arange(1, s_hi - t + 1, dtype=sum_x.dtype, device=sum_x.device)
-        return lengths, sum_x, sum_x2
+    def _row_moments(self, data: torch.Tensor, t: int, s_hi: int):
+        """Moments of ``data[t:s]`` for ``s = t+1 .. s_hi``.
 
+        Returns the lengths ``[m]``, the means minus ``data[t]`` ``[m, d]``,
+        and the steps ``[m, d]``: the scatter matrix of the segment of
+        length ``k + 1`` is the sum of the outer products of ``steps[j]``
+        with itself over ``j <= k``.
+        """
+        y = data[t:s_hi] - data[t]
+        lengths = self._lengths[: y.shape[0]]
+        mean = torch.cumsum(y, dim=0) / lengths.unsqueeze(-1)
+        # Welford's term for the k-th observation x is
+        # ((k - 1) / k) (x - mean_{k-1})^2, and x - mean_{k-1} equals
+        # (k / (k - 1)) (x - mean_k).
+        steps = self._weights[: y.shape[0]].unsqueeze(-1) * (y - mean)
+        return lengths, mean, steps
+
+    @staticmethod
     def _flat_variance(
-        self, lengths: torch.Tensor, sum_x: torch.Tensor, sum_x2: torch.Tensor
+        lengths: torch.Tensor,
+        first: torch.Tensor,
+        mean: torch.Tensor,
+        scatter: torch.Tensor,
     ) -> torch.Tensor:
         """Population variance of all ``n * d`` entries of each segment.
 
         Within-dimension scatter plus the spread of the per-dimension means,
-        both from centered sums, so neither cancels far from zero. Returns
-        ``[m]``.
+        two non-negative terms. ``mean`` is relative to ``first``, the first
+        observation of the row. Returns ``[m]``.
         """
-        n = lengths.unsqueeze(-1)  # [m, 1]
-        mean = sum_x / n  # [m, d], minus the shift
-        within = torch.clamp(sum_x2 - sum_x * mean, min=0.0).sum(dim=-1)
-        # Per-dimension means relative to the average shift; their spread
-        # is what the flattened variance adds on top of the within part.
-        dim_means = mean + (self._shift - self._shift.mean())
+        # Per-dimension means relative to the first value of the row, so
+        # that dimensions near one large value keep their differences.
+        dim_means = mean + (first - first[0])
         spread = ((dim_means - dim_means.mean(dim=-1, keepdim=True)) ** 2).sum(-1)
-        return (within + lengths * spread) / (lengths * sum_x.shape[1])
+        return (scatter.sum(dim=-1) + lengths * spread) / (lengths * mean.shape[1])
 
     @staticmethod
     def _logdet_plus_rank_one(
-        prior: torch.Tensor,
-        scatter: torch.Tensor,
-        weight: torch.Tensor,
-        vector: torch.Tensor,
+        factor: torch.Tensor, weight: torch.Tensor, vector: torch.Tensor
     ) -> torch.Tensor:
-        """``log det(prior + scatter + weight * v v^T)``, ``[m, d, d]`` inputs.
+        """``log det(L L^T + weight * v v^T)`` for triangular ``L = factor``.
 
-        ``prior`` is SPD and ``scatter`` PSD in exact arithmetic. Matrix
-        determinant lemma: ``log det(B) + log1p(weight * v^T B^{-1} v)`` with
-        ``B = prior + scatter``; forming the full sum first would cancel when
-        the rank-one term dwarfs ``B`` (data far from the prior mean).
-
-        A scatter computed from sums can come out slightly indefinite when a
-        segment is far from the global shift (e.g. a constant regime at 1e8
-        next to one at 0). For the segments where the Cholesky factorization
-        of ``B`` then fails, the scatter is projected onto the PSD cone
-        (negative eigenvalues set to 0) before retrying.
+        Shapes ``[m, d, d]``, ``[m]`` and ``[m, d]``. Matrix determinant
+        lemma: ``log det(L L^T) + log1p(weight * |L^{-1} v|^2)``. Forming the
+        full sum first would cancel when the rank-one term dwarfs ``L L^T``
+        (data far from the prior mean).
         """
-        base = prior + scatter
-        L, info = torch.linalg.cholesky_ex(base)
-        if bool((info != 0).any()):
-            failed = info != 0
-            eigenvalues, eigenvectors = torch.linalg.eigh(scatter[failed])
-            psd = (eigenvectors * eigenvalues.clamp(min=0.0).unsqueeze(-2)) @ (
-                eigenvectors.transpose(-1, -2)
-            )
-            base = base.clone()
-            base[failed] = prior.expand_as(base)[failed] + psd
-            L, info = torch.linalg.cholesky_ex(base)
-        logdet_base = 2.0 * torch.log(torch.diagonal(L, dim1=-2, dim2=-1)).sum(-1)
-        z = torch.linalg.solve_triangular(L, vector.unsqueeze(-1), upper=False)
+        diagonal = torch.diagonal(factor, dim1=-2, dim2=-1)
+        z = torch.linalg.solve_triangular(factor, vector.unsqueeze(-1), upper=False)
         quadratic = (z.squeeze(-1) ** 2).sum(-1)
-        logdet = logdet_base + torch.log1p(weight * quadratic)
-        if bool((info != 0).any()):
-            # Still not positive definite (a scatter of condition ~1e16, e.g.
-            # identical dimensions far from the shift): fall back to the
-            # direct log-determinant, as before the lemma was used.
-            still = info != 0
-            full = (
-                prior.expand_as(base)
-                + scatter
-                + weight.reshape(-1, 1, 1) * torch.einsum("mi,mj->mij", vector, vector)
-            )
-            logdet = torch.where(still, torch.linalg.slogdet(full)[1], logdet)
-        return logdet
+        return 2.0 * torch.log(diagonal.abs()).sum(-1) + torch.log1p(weight * quadratic)
 
 
 class StudentT(_CumsumLikelihood):
@@ -336,22 +329,14 @@ class StudentT(_CumsumLikelihood):
         self.kappa0 = kappa0
         self.mu0 = mu0
 
-    def _log_marginal(
-        self,
-        lengths: torch.Tensor,
-        sum_x: torch.Tensor,
-        sum_x2: torch.Tensor,
-    ) -> torch.Tensor:
-        """Exact per-dimension log marginal likelihood, summed over dimensions.
-
-        lengths: [m], sum_x/sum_x2: [m, d]  ->  returns [m].
-        """
+    def _log_marginal(self, data: torch.Tensor, t: int, s_hi: int) -> torch.Tensor:
+        """Exact per-dimension log marginal likelihood of ``data[t:s]`` for
+        ``s = t+1 .. s_hi``, summed over dimensions. Returns ``[m]``."""
+        lengths, mean, steps = self._row_moments(data, t, s_hi)
         n = lengths.unsqueeze(-1)  # [m, 1]
-        mean = sum_x / n  # segment mean minus the shift
-        # sum of squared deviations; clamp guards tiny negative rounding error
-        ss = torch.clamp(sum_x2 - sum_x**2 / n, min=0.0)
-        # (shift - mu0) first: exact when both are large and close.
-        deviation = mean + (self._shift - self.mu0)
+        ss = torch.cumsum(steps**2, dim=0)  # sum of squared deviations
+        # (first - mu0) first: exact when both are large and close.
+        deviation = mean + (data[t] - self.mu0)
 
         kappa_n = self.kappa0 + n
         alpha_n = self.alpha0 + n / 2.0
@@ -371,9 +356,7 @@ class StudentT(_CumsumLikelihood):
 
     def pdf_rows(self, data: torch.Tensor, t: int) -> torch.Tensor:
         data = self.setup(data)
-        n = data.shape[0]
-        lengths, sum_x, sum_x2 = self._segment_moments(t, n)
-        return self._log_marginal(lengths, sum_x, sum_x2)
+        return self._log_marginal(data, t, data.shape[0])
 
     def pdf(self, data: torch.Tensor, t: int, s: int) -> float:
         """
@@ -395,18 +378,16 @@ class StudentT(_CumsumLikelihood):
         """
         if s <= t:
             return 0.0
-        data = self.setup(data)
-        lengths, sum_x, sum_x2 = self._segment_moments(t, s)
-        return self._log_marginal(lengths[-1:], sum_x[-1:], sum_x2[-1:]).item()
+        return self._log_marginal(self.setup(data), t, s)[-1].item()
 
 
 class IndependentFeaturesLikelihood(_CumsumLikelihood):
     """
     Independent features likelihood for multivariate data.
 
-    Assumes features are independent with unknown means and variances,
-    following section 3.1 of Xuan & Murphy (2007). The math matches the
-    original NumPy implementation of this package exactly.
+    Assumes features are independent, each Normal with mean zero and an
+    unknown variance, following section 3.1 of Xuan & Murphy (2007). The
+    math matches the original NumPy implementation of this package exactly.
 
     Parameters
     ----------
@@ -424,18 +405,14 @@ class IndependentFeaturesLikelihood(_CumsumLikelihood):
     >>> log_prob = likelihood.pdf(data, 10, 50)
     """
 
-    def _log_marginal(
-        self,
-        lengths: torch.Tensor,
-        sum_x: torch.Tensor,
-        sum_x2: torch.Tensor,
-    ) -> torch.Tensor:
-        m, d = sum_x.shape
-        n = lengths  # [m]
+    def _log_marginal(self, data: torch.Tensor, t: int, s_hi: int) -> torch.Tensor:
+        n, mean, steps = self._row_moments(data, t, s_hi)  # [m], [m, d], [m, d]
+        d = mean.shape[1]
+        scatter = torch.cumsum(steps**2, dim=0)
         # Weakest proper prior: N0 = d, V0 = variance of the flattened segment
         # (population variance over all n*d entries), exactly as in the
         # original implementation.
-        v0 = self._flat_variance(lengths, sum_x, sum_x2)  # [m]
+        v0 = self._flat_variance(n, data[t], mean, scatter)  # [m]
         # A length-one univariate segment (or any constant segment) has zero
         # variance; without a floor, log(v0) is -inf and poisons Q. Same
         # floor as before.
@@ -443,10 +420,8 @@ class IndependentFeaturesLikelihood(_CumsumLikelihood):
 
         n0 = float(d)
         # The model uses raw second moments sum(x_j^2) = scatter_j + n xbar_j^2,
-        # rebuilt from centered sums as a sum of non-negative terms.
-        mean = sum_x / n.unsqueeze(-1)
-        scatter = torch.clamp(sum_x2 - sum_x * mean, min=0.0)
-        raw_sq = scatter + n.unsqueeze(-1) * (mean + self._shift) ** 2
+        # a sum of non-negative terms.
+        raw_sq = scatter + n.unsqueeze(-1) * (mean + data[t]) ** 2
         vn = v0.unsqueeze(-1) + raw_sq  # [m, d]
 
         return d * (
@@ -458,9 +433,7 @@ class IndependentFeaturesLikelihood(_CumsumLikelihood):
 
     def pdf_rows(self, data: torch.Tensor, t: int) -> torch.Tensor:
         data = self.setup(data)
-        n = data.shape[0]
-        lengths, sum_x, sum_x2 = self._segment_moments(t, n)
-        return self._log_marginal(lengths, sum_x, sum_x2)
+        return self._log_marginal(data, t, data.shape[0])
 
     def pdf(self, data: torch.Tensor, t: int, s: int) -> float:
         """
@@ -483,9 +456,7 @@ class IndependentFeaturesLikelihood(_CumsumLikelihood):
         """
         if s <= t:
             return 0.0
-        data = self.setup(data)
-        lengths, sum_x, sum_x2 = self._segment_moments(t, s)
-        return self._log_marginal(lengths[-1:], sum_x[-1:], sum_x2[-1:]).item()
+        return self._log_marginal(self.setup(data), t, s)[-1].item()
 
 
 class FullCovarianceLikelihood(_CumsumLikelihood):
@@ -512,44 +483,30 @@ class FullCovarianceLikelihood(_CumsumLikelihood):
     >>> log_prob = likelihood.pdf(data, 10, 50)
     """
 
-    def _compute_stats(self, data: torch.Tensor) -> None:
-        super()._compute_stats(data)
-        n, d = data.shape
-        y = data - self._shift
-        outer = torch.einsum("ni,nj->nij", y, y)
-        zero = torch.zeros(1, d, d, dtype=data.dtype, device=data.device)
-        # C[k] = sum of outer products of y[:k]  (shape [n+1, d, d])
-        self._C = torch.cat([zero, torch.cumsum(outer, dim=0)])
-
-    def _log_marginal(
-        self,
-        lengths: torch.Tensor,
-        sum_x: torch.Tensor,
-        sum_x2: torch.Tensor,
-        sum_outer: torch.Tensor,
-    ) -> torch.Tensor:
-        m, d = sum_x.shape
-        n = lengths
+    def _log_marginal(self, data: torch.Tensor, t: int, s_hi: int) -> torch.Tensor:
+        n, mean, steps = self._row_moments(data, t, s_hi)  # [m], [m, d], [m, d]
+        d = mean.shape[1]
+        scatter = torch.cumsum(torch.einsum("mi,mj->mij", steps, steps), dim=0)
         # Weakest proper prior: N0 = d, V0 = var(flattened segment) * I.
-        v0 = self._flat_variance(lengths, sum_x, sum_x2)  # [m]
+        v0 = self._flat_variance(
+            n, data[t], mean, torch.diagonal(scatter, dim1=-2, dim2=-1)
+        )  # [m]
         # A length-one univariate segment (or any constant segment) has zero
         # variance; without a floor, log(v0) is -inf and poisons Q. Same
         # floor as before.
         v0 = torch.clamp(v0, min=_V0_FLOOR)
 
         n0 = float(d)
-        eye = torch.eye(d, dtype=sum_x.dtype, device=sum_x.device)
+        eye = torch.eye(d, dtype=mean.dtype, device=mean.device)
         # V_n = V0 + sum(x x^T) = (v0 I + S) + n xbar xbar^T with S the scatter
         # around the segment mean; the rank-one part goes through the
-        # determinant lemma so it cannot swamp S far from zero.
-        mean = sum_x / n.unsqueeze(-1)  # minus the shift
-        scatter = sum_outer - n.unsqueeze(-1).unsqueeze(-1) * torch.einsum(
-            "mi,mj->mij", mean, mean
-        )
-        prior = v0.unsqueeze(-1).unsqueeze(-1) * eye  # [m, d, d]
+        # determinant lemma so it cannot swamp S far from zero. v0 is at
+        # least trace(S) / (n d), so the condition number of v0 I + S is at
+        # most n d + 1 and the Cholesky factor exists.
+        factor = torch.linalg.cholesky(v0.unsqueeze(-1).unsqueeze(-1) * eye + scatter)
 
         logdet_v0 = d * torch.log(v0)
-        logdet_vn = self._logdet_plus_rank_one(prior, scatter, n, mean + self._shift)
+        logdet_vn = self._logdet_plus_rank_one(factor, n, mean + data[t])
 
         mg0 = _multigammaln(torch.full_like(n, n0 / 2.0), d)
         mgn = _multigammaln((n0 + n) / 2.0, d)
@@ -564,10 +521,7 @@ class FullCovarianceLikelihood(_CumsumLikelihood):
 
     def pdf_rows(self, data: torch.Tensor, t: int) -> torch.Tensor:
         data = self.setup(data)
-        n = data.shape[0]
-        lengths, sum_x, sum_x2 = self._segment_moments(t, n)
-        sum_outer = self._C[t + 1 : n + 1] - self._C[t]
-        return self._log_marginal(lengths, sum_x, sum_x2, sum_outer)
+        return self._log_marginal(data, t, data.shape[0])
 
     def pdf(self, data: torch.Tensor, t: int, s: int) -> float:
         """
@@ -590,12 +544,7 @@ class FullCovarianceLikelihood(_CumsumLikelihood):
         """
         if s <= t:
             return 0.0
-        data = self.setup(data)
-        lengths, sum_x, sum_x2 = self._segment_moments(t, s)
-        sum_outer = self._C[s : s + 1] - self._C[t]
-        return self._log_marginal(
-            lengths[-1:], sum_x[-1:], sum_x2[-1:], sum_outer
-        ).item()
+        return self._log_marginal(self.setup(data), t, s)[-1].item()
 
 
 class MultivariateT(_CumsumLikelihood):
@@ -676,42 +625,58 @@ class MultivariateT(_CumsumLikelihood):
             psi0 = ensure_tensor(self.Psi0, device=data.device).to(data.dtype)
         return dof0, mu0, psi0
 
-    def _compute_stats(self, data: torch.Tensor) -> None:
-        super()._compute_stats(data)
-        n, d = data.shape
-        y = data - self._shift
-        outer = torch.einsum("ni,nj->nij", y, y)
-        zero = torch.zeros(1, d, d, dtype=data.dtype, device=data.device)
-        self._C = torch.cat([zero, torch.cumsum(outer, dim=0)])
-
-    def _log_marginal(
-        self,
-        data: torch.Tensor,
-        lengths: torch.Tensor,
-        sum_x: torch.Tensor,
-        sum_outer: torch.Tensor,
+    @staticmethod
+    def _scale_factors(
+        psi0: torch.Tensor, steps: torch.Tensor, dof_n: torch.Tensor
     ) -> torch.Tensor:
-        m, d = sum_x.shape
-        dof0, mu0, psi0 = self._resolved_params(data)
-        n = lengths
+        """Lower-triangular ``L[k]`` with ``L[k] L[k]^T = Psi0 + S_k``, where
+        ``S_k`` is the sum of the outer products of ``steps[:k+1]``.
 
-        mean = sum_x / n.unsqueeze(-1)  # [m, d], minus the shift
-        # Scatter matrix around the segment mean (centered sums, so it does
-        # not cancel far from zero): S = sum(y y^T) - n * mean mean^T
-        scatter = sum_outer - n.unsqueeze(-1).unsqueeze(-1) * torch.einsum(
-            "mi,mj->mij", mean, mean
-        )
+        A Cholesky decomposition of the sums serves while it is well
+        conditioned. It is not when a segment holds a level shift much
+        larger than its noise in several dimensions at once: the sum then
+        rounds away the directions across the shift. Such a row is factored
+        again without forming the sums. The factor of a stack of rows is
+        the ``R`` of its QR decomposition, and the ``R`` of two stacks
+        joined is the ``R`` of their two factors stacked, so doubling
+        spans give every prefix in ``log2(m)`` batched decompositions.
+        That keeps half the digits where the sum keeps none.
+        """
+        base = psi0 + torch.cumsum(torch.einsum("mi,mj->mij", steps, steps), dim=0)
+        factor, info = torch.linalg.cholesky_ex(base)
+        pivots = torch.diagonal(factor, dim1=-2, dim2=-1) ** 2
+        kept = pivots / torch.diagonal(base, dim1=-2, dim2=-1)
+        floor = (_PIVOT_FLOOR_PER_DOF * dof_n).unsqueeze(-1)
+        if not bool((info != 0).any()) and bool((kept >= floor).all()):
+            return factor
+        m, d = steps.shape
+        upper = torch.zeros(m, d, d, dtype=steps.dtype, device=steps.device)
+        upper[:, 0, :] = steps
+        upper[0] = torch.linalg.cholesky(psi0).T  # steps[0] is zero
+        span = 1
+        while span < m:
+            stacked = torch.cat([upper[:-span], upper[span:]], dim=-2)
+            joined = torch.linalg.qr(stacked, mode="r").R
+            upper = torch.cat([upper[:span], joined])
+            span *= 2
+        return upper.transpose(-1, -2)
+
+    def _log_marginal(self, data: torch.Tensor, t: int, s_hi: int) -> torch.Tensor:
+        dof0, mu0, psi0 = self._resolved_params(data)
+        n, mean, steps = self._row_moments(data, t, s_hi)  # [m], [m, d], [m, d]
+        d = mean.shape[1]
 
         kappa_n = self.kappa0 + n
         dof_n = dof0 + n
-        # (shift - mu0) first: exact when both are large and close.
-        diff = mean + (self._shift - mu0)
-        # Psi_n = Psi0 + S + (kappa0 n / kappa_n) diff diff^T; the rank-one
-        # part goes through the determinant lemma so that a prior mean far
-        # from the data cannot swamp Psi0 + S.
+        # (first - mu0) first: exact when both are large and close.
+        diff = mean + (data[t] - mu0)
+        # Psi_n = Psi0 + S + (kappa0 n / kappa_n) diff diff^T with S the
+        # scatter around the segment mean; the rank-one part goes through
+        # the determinant lemma so that a prior mean far from the data
+        # cannot swamp Psi0 + S.
         logdet_psi0 = torch.linalg.slogdet(psi0)[1]
         logdet_psi_n = self._logdet_plus_rank_one(
-            psi0.expand_as(scatter), scatter, self.kappa0 * n / kappa_n, diff
+            self._scale_factors(psi0, steps, dof_n), self.kappa0 * n / kappa_n, diff
         )
 
         return (
@@ -725,10 +690,7 @@ class MultivariateT(_CumsumLikelihood):
 
     def pdf_rows(self, data: torch.Tensor, t: int) -> torch.Tensor:
         data = self.setup(data)
-        n = data.shape[0]
-        lengths, sum_x, _ = self._segment_moments(t, n)
-        sum_outer = self._C[t + 1 : n + 1] - self._C[t]
-        return self._log_marginal(data, lengths, sum_x, sum_outer)
+        return self._log_marginal(data, t, data.shape[0])
 
     def pdf(self, data: torch.Tensor, t: int, s: int) -> float:
         """
@@ -751,10 +713,7 @@ class MultivariateT(_CumsumLikelihood):
         """
         if s <= t:
             return 0.0
-        data = self.setup(data)
-        lengths, sum_x, _ = self._segment_moments(t, s)
-        sum_outer = self._C[s : s + 1] - self._C[t]
-        return self._log_marginal(data, lengths[-1:], sum_x[-1:], sum_outer).item()
+        return self._log_marginal(self.setup(data), t, s)[-1].item()
 
 
 def _check_counts(data: torch.Tensor) -> None:
@@ -763,7 +722,7 @@ def _check_counts(data: torch.Tensor) -> None:
         raise ValueError("Poisson likelihood needs non-negative integer counts")
 
 
-class Poisson(_CumsumLikelihood):
+class Poisson(BaseLikelihood):
     """
     Poisson (Gamma-Poisson) marginal likelihood for offline detection of
     changes in the rate of count data.
@@ -776,6 +735,15 @@ class Poisson(_CumsumLikelihood):
 
     ``log p = lgamma(alpha0 + S) - lgamma(alpha0) + alpha0 log(beta0)
     - (alpha0 + S) log(beta0 + n) - sum_i lgamma(x_i + 1)``.
+
+    With a large ``alpha0`` two pairs of these terms are large and their
+    differences are not, so each difference is taken without the
+    cancellation, as ``libbcpd/core/src/segment_poisson.rs`` does:
+    ``alpha0 log(beta0) - (alpha0 + S) log(beta0 + n)`` as
+    ``-alpha0 log1p(n / beta0) - S log(beta0 + n)``, and
+    ``lgamma(alpha0 + S) - lgamma(alpha0)`` from the difference of two
+    Stirling series when ``alpha0`` is at least 1000 (Abramowitz and Stegun
+    1964, equation 6.1.41, whose first omitted term is then below 3e-12).
 
     Multivariate input is treated as independent Poisson dimensions, as
     ``StudentT`` does, and their log marginals are summed.
@@ -806,9 +774,6 @@ class Poisson(_CumsumLikelihood):
     >>> log_marginal = likelihood.pdf(counts, 10, 50)
     """
 
-    # The marginal needs the raw count total of each segment.
-    _centered = False
-
     def __init__(
         self,
         device: Optional[Union[str, torch.device]] = None,
@@ -827,21 +792,35 @@ class Poisson(_CumsumLikelihood):
 
     def _compute_stats(self, data: torch.Tensor) -> None:
         _check_counts(data)
-        super()._compute_stats(data)
         zero = torch.zeros(1, data.shape[1], dtype=data.dtype, device=data.device)
-        # L[k] = sum of lgamma(x + 1) = log(x!) over data[:k]
+        # The marginal needs the count total of each segment, so the counts
+        # are not centered. S1[k] = sum of data[:k], and L[k] = sum of
+        # lgamma(x + 1) = log(x!) over data[:k].
+        self._S1 = torch.cat([zero, torch.cumsum(data, dim=0)])
         self._L = torch.cat([zero, torch.cumsum(torch.lgamma(data + 1), dim=0)])
 
+    def _log_rising(self, total: torch.Tensor) -> torch.Tensor:
+        """``lgamma(alpha0 + total) - lgamma(alpha0)``."""
+        shape = self.alpha0
+        if shape < _STIRLING_SHAPE:
+            return torch.lgamma(shape + total) - math.lgamma(shape)
+        end = shape + total
+        return (
+            (shape - 0.5) * torch.log1p(total / shape)
+            + total * (torch.log(end) - 1.0)
+            + (1.0 / end - 1.0 / shape) / 12.0
+        )
+
     def _log_marginal(self, t: int, s_hi: int) -> torch.Tensor:
-        lengths, sum_x, _ = self._segment_moments(t, s_hi)
+        total = self._S1[t + 1 : s_hi + 1] - self._S1[t]  # [m, d]
         log_factorials = self._L[t + 1 : s_hi + 1] - self._L[t]
-        alpha_n = self.alpha0 + sum_x  # [m, d]
-        beta_n = self.beta0 + lengths.unsqueeze(-1)  # [m, 1]
+        lengths = torch.arange(
+            1, s_hi - t + 1, dtype=total.dtype, device=total.device
+        ).unsqueeze(-1)  # [m, 1]
         log_marginal = (
-            torch.lgamma(alpha_n)
-            - math.lgamma(self.alpha0)
-            + self.alpha0 * math.log(self.beta0)
-            - alpha_n * torch.log(beta_n)
+            self._log_rising(total)
+            - self.alpha0 * torch.log1p(lengths / self.beta0)
+            - total * torch.log(self.beta0 + lengths)
             - log_factorials
         )
         return log_marginal.sum(dim=-1)
@@ -939,19 +918,16 @@ class NormalKnownVariance(_CumsumLikelihood):
         self.mu0 = mu0
         self.prior_variance = prior_variance
 
-    def _log_marginal(self, t: int, s_hi: int) -> torch.Tensor:
-        # Centered sums; the shift cancels in the scatter and is added back
-        # to the segment mean.
-        lengths, sum_x, sum_x2 = self._segment_moments(t, s_hi)
+    def _log_marginal(self, data: torch.Tensor, t: int, s_hi: int) -> torch.Tensor:
+        lengths, mean, steps = self._row_moments(data, t, s_hi)
         n = lengths.unsqueeze(-1)  # [m, 1]
-        mean = sum_x / n  # segment mean minus the shift
-        scatter = torch.clamp(sum_x2 - sum_x * mean, min=0.0)
+        scatter = torch.cumsum(steps**2, dim=0)
         c = self.variance + n * self.prior_variance
         # sum (x - mu0)^2 - prior_variance (sum (x - mu0))^2 / c
         #   = scatter + n (mean - mu0)^2 variance / c, so
-        # (shift - mu0) first: exact when both are large and close, where
-        # (mean + shift) would round to the grid of the large value.
-        deviation = mean + (self._shift - self.mu0)
+        # (first - mu0) first: exact when both are large and close, where
+        # (mean + first) would round to the grid of the large value.
+        deviation = mean + (data[t] - self.mu0)
         quadratic = scatter / self.variance + n * deviation**2 / c
         log_marginal = (
             -0.5 * n * _LOG_2PI
@@ -963,7 +939,7 @@ class NormalKnownVariance(_CumsumLikelihood):
 
     def pdf_rows(self, data: torch.Tensor, t: int) -> torch.Tensor:
         data = self.setup(data)
-        return self._log_marginal(t, data.shape[0])
+        return self._log_marginal(data, t, data.shape[0])
 
     def pdf(self, data: torch.Tensor, t: int, s: int) -> float:
         """
@@ -985,5 +961,4 @@ class NormalKnownVariance(_CumsumLikelihood):
         """
         if s <= t:
             return 0.0
-        data = self.setup(data)
-        return self._log_marginal(t, s)[-1].item()
+        return self._log_marginal(self.setup(data), t, s)[-1].item()

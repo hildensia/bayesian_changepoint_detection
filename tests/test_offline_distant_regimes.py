@@ -13,7 +13,7 @@ backends.
 Up to 1.3.1 the Torch backend took the scatter of a segment as a difference
 of prefix sums of the data minus the mean of the series. On the series of
 ``distant_regimes`` with noise its log marginals were off by up to 0.65 nats
-(``StudentT``), 11 (``NormalKnownVariance``), 51 (``MultivariateT``),
+(``StudentT``), 14 (``NormalKnownVariance``), 51 (``MultivariateT``),
 61 (``IndependentFeaturesLikelihood``) and 130
 (``FullCovarianceLikelihood``).
 """

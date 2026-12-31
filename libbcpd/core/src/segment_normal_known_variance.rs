@@ -30,12 +30,13 @@ struct LengthConstants {
 /// ```
 ///
 /// `xbar` and `ss` come from prefix sums of the data minus their mean, and
-/// the distance to `mu` is `(xbar - shift) + (shift - mu)`, as in the Python
-/// class. So data near `1e10` keep the precision of data near 0.
+/// the distance to `mu` is `(xbar - shift) + (shift - mu)`. So a series near
+/// `1e10` keeps the precision of one near 0. The Python class takes both
+/// relative to the first observation of the segment, which also keeps a
+/// segment far from the mean of the series.
 ///
-/// The one departure from the Python computation is that the terms that
-/// depend on `m` only are in a table by length, computed once. The Python
-/// class computes them for every segment.
+/// The terms that depend on `m` only are in a table by length, computed
+/// once. The Python class computes them for every segment.
 #[derive(Debug, Clone)]
 pub struct SegmentNormalKnownVariance {
     variance: f64,

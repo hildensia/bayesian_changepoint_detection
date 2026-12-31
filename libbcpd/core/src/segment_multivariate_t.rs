@@ -53,18 +53,15 @@ const LN_PI: f64 = 1.144_729_885_849_400_2;
 ///
 /// A prior mean far from the data then cannot swamp `Psi + S`.
 ///
-/// The Python class takes `S` as a difference of prefix sums of outer
-/// products. That difference can come out indefinite to rounding, for
-/// example in a constant regime at `1e8` next to one at 0, and the class
-/// then projects it onto the positive semi-definite matrices. Here `S` is a
-/// sum of positive semi-definite terms and is never formed by a
-/// subtraction, so the factor keeps a positive diagonal and the model needs
-/// no such fallback.
+/// `S` is a sum of positive semi-definite terms and is never formed by a
+/// subtraction, so the factor keeps a positive diagonal. The Python class
+/// sums the same terms along the row and factors the sum per segment. Where
+/// that factor has lost digits, it joins the factors of the terms with QR
+/// decompositions.
 ///
 /// A row takes every observation minus the first one of its segments, and
-/// `xbar` is relative to that one: data near `1e10` keep the precision of
-/// data near 0. The Python class subtracts the mean of the whole series for
-/// that, which rounds a regime far from that mean to its spacing of floats.
+/// `xbar` is relative to that one, as in the Python class: data near `1e10`
+/// keep the precision of data near 0.
 #[derive(Debug, Clone)]
 pub struct SegmentMultivariateT {
     dims: usize,
