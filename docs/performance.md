@@ -53,7 +53,8 @@ says what limits each detector.
 ### Rust backend against Torch
 
 `backend="rust"` runs the `StudentT`, `MultivariateT`, `NormalKnownVariance`
-and `Poisson` detectors, online and offline, in a compiled extension. It is
+and `Poisson` detectors, online and offline, in a compiled extension. Offline
+it also runs `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`. It is
 experimental, and [Usage](usage.md#rust-backend-experimental) describes it.
 Medians of 7 runs on an Intel i5-5257U with 1 thread, on
 the code after 1.3.1, with the two backends alternating in new processes:
@@ -121,6 +122,29 @@ code after that:
 | `Poisson` | Offline marginals, 1,000 points | 194 ms | 47.9 ms | 4.0 |
 | `Poisson` | Offline marginals, 4,000 points | 1.33 s | 0.619 s | 2.2 |
 
+The offline `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood` on
+5 dimensions, and the offline `StudentT`, `NormalKnownVariance` and `Poisson` on
+5 dimensions, measured the same way on the code after that:
+
+| Model | Workload | Torch | Rust | Speedup |
+|---|---|---|---|---|
+| `IndependentFeaturesLikelihood` | Offline table, 1,000 points | 696 ms | 128 ms | 5.5 |
+| `IndependentFeaturesLikelihood` | Offline marginals, 1,000 points | 441 ms | 140 ms | 3.1 |
+| `FullCovarianceLikelihood` | Offline table, 1,000 points | 1.52 s | 0.228 s | 6.6 |
+| `FullCovarianceLikelihood` | Offline marginals, 1,000 points | 1.19 s | 0.324 s | 3.7 |
+| `StudentT` | Offline table, 1,000 points | 619 ms | 115 ms | 5.4 |
+| `StudentT` | Offline table, 2,000 points | 1.85 s | 0.462 s | 3.9 |
+| `StudentT` | Offline marginals, 1,000 points | 347 ms | 103 ms | 3.4 |
+| `StudentT` | Offline marginals, 4,000 points | 3.04 s | 1.50 s | 2.0 |
+| `NormalKnownVariance` | Offline table, 1,000 points | 607 ms | 99.4 ms | 6.1 |
+| `NormalKnownVariance` | Offline table, 2,000 points | 1.75 s | 0.375 s | 4.7 |
+| `NormalKnownVariance` | Offline marginals, 1,000 points | 272 ms | 48.6 ms | 5.6 |
+| `NormalKnownVariance` | Offline marginals, 4,000 points | 2.13 s | 0.655 s | 3.3 |
+| `Poisson` | Offline table, 1,000 points | 1.29 s | 0.294 s | 4.4 |
+| `Poisson` | Offline table, 2,000 points | 5.35 s | 1.26 s | 4.2 |
+| `Poisson` | Offline marginals, 1,000 points | 299 ms | 126 ms | 2.3 |
+| `Poisson` | Offline marginals, 4,000 points | 3.03 s | 1.88 s | 1.6 |
+
 The speedup is the median of the ratios within each round.
 
 - **Detections.** Both backends report the same changepoints in every run.
@@ -151,11 +175,13 @@ have the ranges, the agreement between the backends and what limits each one.
 The reports for the
 [online `MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-multivariate.md),
 the
-[offline `MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md)
+[offline `MultivariateT`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md),
 the
-[online `NormalKnownVariance` and `Poisson`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md)
+[online `NormalKnownVariance` and `Poisson`](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-scalar.md),
+the
+[offline ones](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md),
 and the
-[offline ones](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md)
+[offline models on 5 dimensions](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md)
 have the same.
 
 ### Offline, probability at each position only
