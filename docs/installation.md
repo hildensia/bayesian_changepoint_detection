@@ -7,6 +7,12 @@ pip install bayesian-changepoint
 With [uv](https://docs.astral.sh/uv/), run `uv add bayesian-changepoint`. The
 import name is `bayesian_changepoint_detection`.
 
+From 1.4.0 you can also `import bcpd`. Both names give the same package, so
+`bcpd.offline_likelihoods` and `bayesian_changepoint_detection.offline_likelihoods`
+are one module, and an object pickled under one name loads under the other. The
+examples of this site write `import bayesian_changepoint_detection as bcpd`,
+which also runs on 1.3.1 and earlier.
+
 You need Python 3.9 or later and PyTorch 2.0 or later. `pip` installs PyTorch
 for you. The example scripts and notebooks also need the `plot` extra:
 `pip install "bayesian-changepoint[plot]"`.

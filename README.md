@@ -39,7 +39,8 @@ pip install bayesian-changepoint
 ```
 
 The import name is `bayesian_changepoint_detection`. The examples import it as
-`bcpd`, after the acronym. You need Python 3.9 or later.
+`bcpd`, after the acronym. From 1.4.0 you can also write `import bcpd`, which
+gives the same package. You need Python 3.9 or later.
 
 ```python
 from functools import partial

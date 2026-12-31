@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `bcpd` is a second import name of the package. `import bcpd` gives the
+  package `bayesian_changepoint_detection` itself, and `bcpd.<submodule>` is
+  the same module object as `bayesian_changepoint_detection.<submodule>`.
+  Neither name warns. The wheel and the sdist ship both.
 - `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` accepts `offline_likelihoods.MultivariateT`
   (experimental). `bcpd` gains `SegmentMultivariateT`, the Normal-Wishart

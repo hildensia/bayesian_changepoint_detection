@@ -192,9 +192,10 @@ jobs:
   wheels:
     # One release wheel of the distribution per platform, uploaded as a
     # workflow artifact and published nowhere. The wheel holds the Python
-    # package and its compiled module `_native`. The module is abi3, so the
-    # one file serves CPython 3.9 and later, except the free-threaded builds,
-    # which cannot load an abi3 module. Each leg also runs the tests of bcpd
+    # package, its compiled module `_native`, and `bcpd`, the second import
+    # name of the package. The module is abi3, so the one file serves CPython
+    # 3.9 and later, except the free-threaded builds, which cannot load an
+    # abi3 module. Each leg also runs the tests of bcpd
     # on its platform, then installs the wheel into a clean environment on
     # Python 3.9, the oldest that the wheel accepts, and runs both backends
     # once. The test-wheel job tests these same files.
@@ -240,14 +241,15 @@ jobs:
           args: --release --out dist
           manylinux: "2014"
       - name: Check the tag and the contents of the wheel
-        # abi3, the compiled module inside the package, and nothing but the
-        # package and its metadata.
+        # abi3, the compiled module inside the package, the second import
+        # name `bcpd`, and nothing but the two packages and the metadata.
         run: |
           ls -l dist/ && ls dist/bayesian_changepoint-*-cp39-abi3-*.whl
           python -m zipfile -l dist/*.whl | tee contents.txt
-          grep -q "bayesian_changepoint_detection/_native\." contents.txt
-          if grep -Ev "^File Name|bayesian_changepoint_detection/|\.dist-info/" contents.txt; then
-            echo "::error::the wheel holds files outside the package"
+          grep -q "^bayesian_changepoint_detection/_native\." contents.txt
+          grep -q "^bcpd/__init__\.py " contents.txt
+          if grep -Ev "^File Name|^(bayesian_changepoint_detection|bcpd)/|\.dist-info/" contents.txt; then
+            echo "::error::the wheel holds files outside the two packages"
             exit 1
           fi
       - name: Run the wheel in a clean environment
@@ -274,9 +276,12 @@ jobs:
           import numpy as np
           import torch
 
-          import bayesian_changepoint_detection as bcpd
-          from bayesian_changepoint_detection import _native, offline_likelihoods
+          import bayesian_changepoint_detection
+          import bcpd
+          from bcpd import _native, offline_likelihoods
 
+          assert bcpd is bayesian_changepoint_detection
+          assert _native is bayesian_changepoint_detection._native
           assert _native.BUILD_PROFILE == "release", _native.BUILD_PROFILE
           # A level shift after 40 of 80 observations.
           data = torch.cat([torch.zeros(40), torch.full((40,), 5.0)]) + torch.sin(torch.arange(80.0))
@@ -311,8 +316,9 @@ jobs:
 
   test-wheel:
     # Install the wheel that the wheels job built for the platform and run
-    # the Python tests against it. The step that removes the package from the
-    # checkout makes the tests import the installed wheel. Linux x86-64 runs
+    # the Python tests against it. The step that removes the two packages
+    # from the checkout makes the tests import the installed wheel. Linux
+    # x86-64 runs
     # the whole suite but one test, on the oldest and the newest Python of
     # the test matrix. The other platforms run the tests that reach the compiled
     # module. `-k` selects the modules test_rust_*.py, the `rust` case of
@@ -378,20 +384,24 @@ jobs:
             pip install torch
           fi
           pip install wheels/*.whl pytest scipy
-      - name: Remove the package from the checkout
+      - name: Remove the two packages from the checkout
         # pytest puts the checkout first on sys.path, and the source tree
         # there has no compiled module.
         run: |
-          rm -r bayesian_changepoint_detection
+          rm -r bayesian_changepoint_detection bcpd
           python - <<'PY'
           import sysconfig
+          from importlib.machinery import PathFinder
           from pathlib import Path
 
-          import bayesian_changepoint_detection as bcpd
-          from bayesian_changepoint_detection import _native
+          import bcpd
+          from bcpd import _native
 
           installed = Path(sysconfig.get_paths()["purelib"]).resolve()
           assert installed in Path(bcpd.__file__).resolve().parents, bcpd.__file__
+          # `bcpd` is now the package itself, so ask for the file of the alias.
+          alias = PathFinder.find_spec("bcpd").origin
+          assert installed in Path(alias).resolve().parents, alias
           assert _native.BUILD_PROFILE == "release", _native.BUILD_PROFILE
           PY
       - name: Run tests
@@ -443,8 +453,8 @@ jobs:
 
           import torch
 
-          import bayesian_changepoint_detection as bcpd
-          from bayesian_changepoint_detection import _native, offline_likelihoods
+          import bcpd
+          from bcpd import _native, offline_likelihoods
 
           print("bayesian-changepoint", bcpd.__version__, _native.BUILD_PROFILE)
           assert _native.BUILD_PROFILE == "release"
