@@ -254,7 +254,10 @@ All notable changes to this project are documented here. The format follows
   marginal changepoint probabilities move by at most 6.5e-13 and no detected
   changepoint moves. `pdf(data, t, s)` of these classes now costs
   `O(s - t)`, where it cost `O(1)`. The detectors call `pdf_rows`, whose
-  cost per row does not change. The Rust `StudentT` and `NormalKnownVariance`
+  cost per row does not change. `MultivariateT` raises `ValueError` for a
+  `Psi0` that is not positive definite, where it returned a number without
+  meaning, and `pdf` of the five classes raises `ValueError` for a segment
+  that ends past the data. The Rust `StudentT` and `NormalKnownVariance`
   still take prefix sums and are off by up to 0.65 and 12 nats on those
   series (`tests/test_offline_distant_regimes.py`).
 - The offline `Poisson` of the Torch backend lost digits with a large

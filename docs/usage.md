@@ -261,8 +261,9 @@ The backends differ in these ways:
   likelihoods of those segments are off by at most 8.5e-8 nats on Rust, which is
   1.8e-10 of their value, and by at most 1.1e-6 nats on PyTorch, which is 1.3e-9.
   Inside one regime, both are within 2.0e-13 nats.
-- For `MultivariateT`, Rust also rejects a `dof0` at or below `dims - 1` and a
-  `Psi0` that is not symmetric and positive definite. It takes a `mu0` of one
+- For `MultivariateT`, both backends reject a `Psi0` that is not positive
+  definite. Rust also rejects a `dof0` at or below `dims - 1` and a `Psi0` that
+  is not symmetric. It takes a `mu0` of one
   value or of `dims` values and a `Psi0` of shape `[dims, dims]`, where PyTorch
   broadcasts other shapes.
 - With `NormalKnownVariance` the first two differences are 2.0e-11, on 2,000

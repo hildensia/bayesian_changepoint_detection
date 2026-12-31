@@ -903,7 +903,8 @@ def offline_torch_fixtures():
     entries.update({f"loglik.{a}": P[a, a:].numpy() for a in starts})
     entries.update({f"pcp.{j}": Pcp[j].numpy() for j in rows})
     # The marginal likelihoods of the same segments from exact sums, to tell
-    # which side a difference comes from: the prefix sums lose digits here.
+    # which side a difference comes from: the prefix sums of the crate lose
+    # digits here.
     values = data.tolist()
     for a in starts[1:]:
         entries[f"exact.{a}"] = [

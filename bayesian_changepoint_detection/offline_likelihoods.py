@@ -223,6 +223,10 @@ class _CumsumLikelihood(BaseLikelihood):
         length ``k + 1`` is the sum of the outer products of ``steps[j]``
         with itself over ``j <= k``.
         """
+        if s_hi > data.shape[0]:
+            raise ValueError(
+                f"the segment ends at {s_hi}, past the {data.shape[0]} observations"
+            )
         y = data[t:s_hi] - data[t]
         lengths = self._lengths[: y.shape[0]]
         mean = torch.cumsum(y, dim=0) / lengths.unsqueeze(-1)
@@ -647,12 +651,15 @@ class MultivariateT(_CumsumLikelihood):
         pivots = torch.diagonal(factor, dim1=-2, dim2=-1) ** 2
         kept = pivots / torch.diagonal(base, dim1=-2, dim2=-1)
         floor = (_PIVOT_FLOOR_PER_DOF * dof_n).unsqueeze(-1)
+        if int(info[0]) != 0:
+            # Row 0 is Psi0 alone: steps[0] is zero.
+            raise ValueError("Psi0 must be symmetric and positive definite")
         if not bool((info != 0).any()) and bool((kept >= floor).all()):
             return factor
         m, d = steps.shape
         upper = torch.zeros(m, d, d, dtype=steps.dtype, device=steps.device)
         upper[:, 0, :] = steps
-        upper[0] = torch.linalg.cholesky(psi0).T  # steps[0] is zero
+        upper[0] = factor[0].T
         span = 1
         while span < m:
             stacked = torch.cat([upper[:-span], upper[span:]], dim=-2)

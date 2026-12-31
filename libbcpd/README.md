@@ -187,10 +187,11 @@ The offline functions match in these ways:
 - The sum over segment ends is exact. There is no `truncate`.
 - The same entries are finite, including those below `exp(-745)`, and a suffix
   with zero evidence gives `-inf` and never NaN.
-- `SegmentStudentT` and `SegmentNormalKnownVariance` take prefix sums on the
-  data minus their mean, and `SegmentMultivariateT` takes every observation
-  minus the first one of its row. So data near `1e10` keep their marginal
-  likelihoods.
+- Data near `1e10` keep their marginal likelihoods. `SegmentStudentT` and
+  `SegmentNormalKnownVariance` take prefix sums on the data minus their mean,
+  and `SegmentMultivariateT` takes every observation minus the first one of
+  its row. A regime far from the mean of the series is under "What differs
+  from the Python detectors".
 - `SegmentPoisson` takes prefix sums of the raw counts and of the logarithms
   of their factorials, as the Python class does, and the factorials are part
   of the value. Both take `lgamma(alpha + S) - lgamma(alpha)` and
@@ -458,8 +459,9 @@ The offline recursions are `f64` only:
 | Enumeration in log space, entries below `exp(-745)` | independent math | 4.5e-13 |
 | Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 5.6e-9 |
 
-The Torch tables of the last row are from version 1.3.1, whose prefix sums
-lost digits on that series as those of the crate do. Against exact sums, the
+The Torch tables of the last row in the committed fixture are from version
+1.3.1, whose prefix sums lost digits on that series as those of the crate do.
+`make_fixtures.py` now writes them from a Torch that does not. Against exact sums, the
 segment log likelihoods of both were off by up to 1.6e-8 over a sample of the
 table (every 7th start, every 11th end). The Python class is now within
 2.3e-12.
