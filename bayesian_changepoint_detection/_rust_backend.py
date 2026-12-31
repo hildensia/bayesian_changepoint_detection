@@ -76,7 +76,7 @@ def _offline_student_t(
 ) -> tuple:
     if data.dim() == 2 and data.shape[1] != 1:
         raise ValueError(
-            'backend="rust" runs bcpd.offline_likelihoods.StudentT on univariate '
+            'backend="rust" runs offline_likelihoods.StudentT on univariate '
             f"data, of shape [T] or [T, 1], got shape {list(data.shape)}"
         )
     prior = (model.alpha0, model.beta0, model.kappa0, model.mu0)
@@ -160,7 +160,7 @@ def parse_model(
     kind = type(likelihood_model)
     if kind not in _ONLINE_LIKELIHOODS:
         supported = ", ".join(
-            f"bcpd.online_likelihoods.{model.__name__}" for model in _ONLINE_LIKELIHOODS
+            f"online_likelihoods.{model.__name__}" for model in _ONLINE_LIKELIHOODS
         )
         raise ValueError(
             f'backend="rust" supports {supported}, got '
@@ -202,8 +202,8 @@ def parse_offline_model(
     kind = type(likelihood_model)
     if kind not in _OFFLINE_LIKELIHOODS:
         raise ValueError(
-            'backend="rust" supports bcpd.offline_likelihoods.StudentT and '
-            "bcpd.offline_likelihoods.MultivariateT, got "
+            'backend="rust" supports offline_likelihoods.StudentT and '
+            "offline_likelihoods.MultivariateT, got "
             f"{kind.__module__}.{kind.__qualname__}"
         )
     return functools.partial(_OFFLINE_LIKELIHOODS[kind], likelihood_model)
@@ -225,8 +225,8 @@ def _constant_hazard_lam(hazard_function: Callable) -> float:
         hazard_function(torch.zeros(1))
         return float(hazard_function.args[0])
     raise ValueError(
-        'backend="rust" supports one hazard, '
-        f"functools.partial(bcpd.constant_hazard, lam), got {hazard_function!r}"
+        'backend="rust" supports one hazard, functools.partial(constant_hazard, '
+        f"lam), got {hazard_function!r}"
     )
 
 

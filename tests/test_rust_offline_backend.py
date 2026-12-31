@@ -322,7 +322,7 @@ UNSUPPORTED = {
 @pytest.mark.parametrize("case", UNSUPPORTED)
 def test_an_unsupported_likelihood_names_what_is_supported(case, run):
     # Rejected before the extension is loaded, so this runs without it.
-    supported = r"bcpd\.offline_likelihoods\.StudentT and bcpd\.offline_likelihoods\.MultivariateT"
+    supported = r"offline_likelihoods\.StudentT and offline_likelihoods\.MultivariateT"
     with pytest.raises(ValueError, match=supported + ", got"):
         run(torch.zeros(5), PRIORS["const"](5), UNSUPPORTED[case]())
 

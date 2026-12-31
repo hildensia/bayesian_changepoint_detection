@@ -1137,7 +1137,7 @@ def get_map_changepoints(
     if threshold is not None:
         warnings.warn(
             "get_map_changepoints(threshold=...) is ignored: R[0, :] is not a "
-            "changepoint probability. Use bcpd.changepoint_probabilities(R, lag) "
+            "changepoint probability. Use changepoint_probabilities(R, lag) "
             "for a thresholded detector.",
             DeprecationWarning,
             stacklevel=2,

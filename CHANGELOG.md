@@ -108,9 +108,7 @@ All notable changes to this project are documented here. The format follows
 - The examples in `README.md`, `docs/`, the docstrings and `examples/` import
   the library as `import bayesian_changepoint_detection as bcpd` and call
   `bcpd.online_changepoint_detection`, `bcpd.online_likelihoods.StudentT` and
-  so on. The messages of `backend="rust"` for an unsupported hazard or
-  likelihood, and the warning of `get_map_changepoints(threshold=...)`, write
-  names the same way. The API does not change.
+  so on. The API and the runtime messages do not change.
 - The Cargo workspace of the Rust core moved from `rust/` to `libbcpd/`. The
   crate `bcp-core` is now `bcpd` in `libbcpd/core`, and `bcp-py` is
   `bcpd-python` in `libbcpd/python`. Rust code that depends on the core
