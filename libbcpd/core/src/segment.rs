@@ -9,8 +9,8 @@ const LN_2PI: f64 = 1.837_877_066_409_345_3;
 /// with the parameters of the segment integrated out.
 ///
 /// The offline recursions ask for all segments with one start at a time, so
-/// an implementation prepares what it needs from the series once (prefix
-/// sums) and fills a row per call.
+/// an implementation prepares what it needs from the series once, such as
+/// prefix sums or a centered copy, and fills a row per call.
 pub trait SegmentLikelihood {
     /// The number of observations `n` of the series.
     fn observations(&self) -> usize;

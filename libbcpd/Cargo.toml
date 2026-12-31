@@ -7,8 +7,8 @@ members = ["core", "python"]
 # declares it dynamic, and Maturin reads it from the crate bcpd-python.
 version = "1.3.1"
 edition = "2021"
-# The rust-msrv job of .github/workflows/ci.yml builds and tests with this
-# toolchain.
+# The rust-msrv job of .github/workflows/ci.yml tests bcpd and compiles
+# bcpd-python with this toolchain.
 rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/hildensia/bayesian_changepoint_detection"

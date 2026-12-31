@@ -70,7 +70,7 @@ def segment_statistics(
         ``get_map_changepoints``. Index 0 may be included or not. The
         offline detector reports the *last* index of the old segment
         instead, so add 1 to its positions:
-        ``segment_statistics(data, torch.where(probs > 0.5)[0] + 1)``.
+        ``bcpd.segment_statistics(data, torch.where(probs > 0.5)[0] + 1)``.
 
     Returns
     -------

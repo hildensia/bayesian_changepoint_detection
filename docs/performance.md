@@ -1,7 +1,6 @@
 # Performance
 
-Timings across versions, and accuracy on annotated real series.
-[Devices](devices.md) covers GPUs and memory.
+For GPUs and memory, see [Devices](devices.md).
 
 ## Speed
 
@@ -26,14 +25,13 @@ the original NumPy code, and 1.0.0 is the first PyTorch release.
 (a) This version also misses changes or reports wrong ones on this series.
 
 The 1.2.2 column comes from a later run, so compare it with the others only
-roughly. The offline code did not change between 1.2.0 and 1.2.2. The streaming
-row of that column works out to 144 µs per observation.
+roughly.
 
 ### 1.3.1 against 1.3.0
 
-The table above stops at 1.2.2. Version 1.3.0 changes nothing that affects its
-timings. Version 1.3.1 changes the offline table from 400 points on. One run on an Intel
-i5-5257U with 2 threads times both versions:
+Version 1.3.0 changes nothing that affects the timings above. Version 1.3.1
+fills the offline table faster from 400 points on. One run on an Intel i5-5257U
+with 2 threads times both:
 
 | Workload | 1.3.1 | 1.3.0 |
 |---|---|---|
@@ -41,13 +39,11 @@ i5-5257U with 2 threads times both versions:
 | Offline `StudentT`, 2,000 points | 1.6 s | 8.1 s |
 | Offline `MultivariateT`, 5-D, 1,000 points | 1.9 s | 2.6 s |
 
-Detections are the same in both. The online and streaming code did not change,
-so the differences between the two versions in their times, up to 1.8 times,
-are noise from that one run.
+Detections are the same in both, and the online and streaming code did not
+change. The noise of that run is large: the online and streaming times of the
+two versions differ by up to 1.8 times.
 
-The [benchmark README](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/README.md#results)
-lists the other runs on that Intel machine. The
-[profile report](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-profile.md)
+The [profile report](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-profile.md)
 says what limits each detector.
 
 ### Rust backend against Torch
@@ -118,16 +114,12 @@ The speedup is the median of the ratios within each round.
   464 MiB on Torch. The online and streaming peaks are within 6 MiB of each
   other, except `update_many` (245 MiB on Rust, 272 MiB on Torch).
 - **Import.** The package still imports PyTorch. It loads in 3.5 s without the
-  extension and 3.6 s with it, and the ranges overlap.
+  extension and 3.6 s with it.
 
 Part of the speedup is less arithmetic, not a faster language. The Rust code
 computes the Student-t constant of each run length once, where Torch computes
 it at every step, and the offline table skips the half of the transition
-matrix that is zero. The profile report put upper bounds on a native core at
-the same arithmetic: 6 to 7 times for streaming, 8 to 9 and about 3 times
-online at 1,000 and 5,000 points, 2.7 times for the offline table at 1,000
-points and about 9 times for its marginals. Only the marginals stay below
-their bound.
+matrix that is zero.
 
 The reports for the
 [online detectors](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend.md)
@@ -146,7 +138,7 @@ have the same.
 
 `offline_changepoint_marginals` returns what `torch.exp(Pcp).sum(0)` gives,
 without the changepoint table. Measured on an Intel i5-5257U with 2 threads and
-PyTorch 2.15, `StudentT` and `const_prior(p=1 / (T + 1))`:
+PyTorch 2.15, `StudentT` and `partial(bcpd.const_prior, p=1 / (T + 1))`:
 
 | Series | `offline_changepoint_detection` | `offline_changepoint_marginals` |
 |---|---|---|
@@ -175,9 +167,7 @@ default settings.
 | This library, online, `get_map_changepoints` | 0.571 | 0.566 |
 | This library, offline | **0.739** | **0.664** |
 
-`offline_changepoint_marginals` gives the offline row exactly. On each of the 31
-series that the offline detector runs on, it reports the same changepoints, with
-probabilities within 3.2e-12 of those of `offline_changepoint_detection`.
+`offline_changepoint_marginals` gives the offline row exactly.
 
 For a finished series, use the offline detector. `get_map_changepoints` reports
 changes as the data arrive. Without hindsight, trends and slow drifts restart

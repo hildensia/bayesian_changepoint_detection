@@ -43,7 +43,7 @@ pub enum Error {
     },
     /// The likelihood given to a new detector has absorbed observations.
     UsedLikelihood,
-    /// The batch function received no observation.
+    /// A series has no observation.
     EmptyData,
     /// An observation is NaN or infinite.
     NonFiniteObservation {
@@ -68,9 +68,10 @@ pub enum Error {
     },
     /// No run length that the detector keeps has a finite, positive
     /// probability after an observation. Two things cause it. The squared
-    /// distance to the mean, divided by `beta`, overflows the state type for
-    /// every run length (in `f32` with `beta = 0.1`, a distance of about
-    /// `1e19`). Or the hazard is 0, so the run length only grows, and it passes
+    /// distance to the mean, in units of the scale of the model, overflows the
+    /// state type for every run length (for `StudentT` in `f32` with
+    /// `beta = 0.1`, a distance of about `1e19`, and less with a smaller
+    /// `beta`). Or the hazard is 0, so the run length only grows, and it passes
     /// `max_run_length`. A density below the smallest `f32` does not cause it.
     DegeneratePosterior {
         /// Position of the observation, as in `NonFiniteObservation`.
@@ -112,11 +113,11 @@ pub enum Error {
     /// A constant of the row products of the offline changepoint table is
     /// outside its domain.
     InvalidProductSettings,
-    /// An output buffer has the wrong length.
+    /// A slice, of a parameter or for output, has the wrong length.
     BufferLength {
-        /// The buffer, by the name of its parameter.
+        /// The slice, by the name of its parameter.
         name: &'static str,
-        /// The length the series needs.
+        /// The length it needs.
         expected: usize,
         /// The length it has.
         got: usize,

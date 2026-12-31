@@ -13,7 +13,7 @@ Run from the repository root::
 
     python benchmarks/performance.py                       # full suite, all versions
     python benchmarks/performance.py --versions current    # this checkout only
-    python benchmarks/performance.py --suite quick         # seconds; CI smoke run
+    python benchmarks/performance.py --suite quick         # CI runs it, about 30 s with --repeats 1
     python benchmarks/performance.py --report benchmarks/results/<file>.json
     python benchmarks/performance.py --rerun benchmarks/results/<file>.json
 

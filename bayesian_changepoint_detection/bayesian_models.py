@@ -398,7 +398,8 @@ def offline_changepoint_detection(
         rule also saves no work. Kept only so old results can be reproduced.
     device : str, torch.device, or None, optional
         Device to place tensors on; defaults to the likelihood's device
-        (the CPU unless the likelihood was built elsewhere).
+        (the CPU unless the likelihood was built elsewhere). MPS has no
+        float64, so it falls back to the CPU with a warning.
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
@@ -416,10 +417,8 @@ def offline_changepoint_detection(
     Pcp : torch.Tensor
         Log probability of j-th changepoint at time t. Shape: [T-1, T-1].
         Row ``j`` sums to the probability that there are more than ``j``
-        changepoints. Once a row's sum falls below ``exp(-1000)``, far under
-        the smallest positive float64, the rows after it are left ``-inf``
-        without being computed: their true values are smaller still, and 0
-        in probability space either way.
+        changepoints. The rows after the first one that sums to less than
+        ``exp(-1000)``, 0 in float64, are left ``-inf`` (see Notes).
 
     Examples
     --------
@@ -440,10 +439,9 @@ def offline_changepoint_detection(
     -----
     The backward recursion for ``Q`` and ``P`` takes O(T^2) time and memory.
     The changepoint table ``Pcp`` takes O(J T^2) time, where ``J`` is the
-    number of rows computed: every row ``j`` holds the probability that
-    there are more than ``j`` changepoints, which can only decrease with
-    ``j``, and the rows after it drops below ``exp(-1000)`` are skipped. ``J``
-    is about the largest plausible number of changepoints plus a margin (for
+    number of rows computed. The sum of a row can only decrease with ``j``,
+    so the rows after it drops below ``exp(-1000)`` are skipped. ``J`` is
+    about the largest plausible number of changepoints plus a margin (for
     three clear changes, about 190 rows whatever ``T``), and at most ``T - 1``.
     From 400 observations a row is a product with the transition matrix of
     the changepoints, taken in probability space wherever float64 can hold
@@ -453,8 +451,9 @@ def offline_changepoint_detection(
     units in the last place of ``|Q[0]|`` (log values within 2e-11 on
     standardized data with ``|Q|`` in the thousands). A row whose total is
     within rounding of ``exp(-1000)``, where the table stops, could in
-    principle be kept by one loop and skipped by the other. Shorter series, a series that requires a gradient
-    and the legacy ``truncate`` rule keep one ``logsumexp`` per row.
+    principle be kept by one loop and skipped by the other. Shorter series, a
+    series that requires a gradient and the legacy ``truncate`` rule keep one
+    ``logsumexp`` per row.
 
     Model (Fearnhead 2006, section 2): segment lengths are i.i.d. with mass
     function ``g``, except the last segment, whose length is only known to be
@@ -688,7 +687,8 @@ def offline_changepoint_marginals(
         Likelihood model for computing segment probabilities.
     device : str, torch.device, or None, optional
         Device to place tensors on; defaults to the likelihood's device
-        (the CPU unless the likelihood was built elsewhere).
+        (the CPU unless the likelihood was built elsewhere). MPS has no
+        float64, so it falls back to the CPU with a warning.
     backend : {"torch", "rust"}, optional
         ``"torch"`` (default) runs the two passes on Torch tensors.
         ``"rust"`` (experimental) runs them in the extension module
@@ -1082,9 +1082,19 @@ def changepoint_probabilities(R: torch.Tensor, lag: int = 10) -> torch.Tensor:
 
     Examples
     --------
+    >>> import torch
+    >>> from functools import partial
     >>> import bayesian_changepoint_detection as bcpd
+    >>> _ = torch.manual_seed(0)
+    >>> data = torch.cat([torch.randn(80), torch.randn(80) + 5])
+    >>> R, _ = bcpd.online_changepoint_detection(
+    ...     data,
+    ...     partial(bcpd.constant_hazard, 100),
+    ...     bcpd.online_likelihoods.StudentT(),
+    ... )
     >>> probs = bcpd.changepoint_probabilities(R, lag=10)
-    >>> detected = torch.where(probs > 0.5)[0]
+    >>> torch.where(probs[1:] > 0.5)[0] + 1  # position 0 always starts a segment
+    tensor([80])
     """
     if lag < 0 or lag >= R.shape[0]:
         raise ValueError(f"lag must be in [0, {R.shape[0] - 1}], got {lag}")
@@ -1128,11 +1138,18 @@ def get_map_changepoints(
 
     Examples
     --------
+    >>> import torch
+    >>> from functools import partial
     >>> import bayesian_changepoint_detection as bcpd
-    >>> R, map_run_lengths = bcpd.online_changepoint_detection(
-    ...     data, hazard_func, likelihood
+    >>> _ = torch.manual_seed(0)
+    >>> data = torch.cat([torch.randn(80), torch.randn(80) + 5])
+    >>> R, _ = bcpd.online_changepoint_detection(
+    ...     data,
+    ...     partial(bcpd.constant_hazard, 100),
+    ...     bcpd.online_likelihoods.StudentT(),
     ... )
-    >>> bcpd.get_map_changepoints(R)
+    >>> bcpd.get_map_changepoints(R, min_separation=10)
+    tensor([80])
     """
     if threshold is not None:
         warnings.warn(
@@ -1191,10 +1208,16 @@ def compute_run_length_posterior(
 
     Examples
     --------
+    >>> import torch
+    >>> from functools import partial
     >>> import bayesian_changepoint_detection as bcpd
-    >>> posterior = bcpd.compute_run_length_posterior(data, hazard_func, likelihood)
-    >>> # Most likely run length at each time
-    >>> map_run_lengths = torch.argmax(posterior, dim=0)
+    >>> R = bcpd.compute_run_length_posterior(
+    ...     torch.randn(50),
+    ...     partial(bcpd.constant_hazard, 100),
+    ...     bcpd.online_likelihoods.StudentT(),
+    ... )
+    >>> R.shape
+    torch.Size([51, 51])
     """
     R, _ = online_changepoint_detection(data, hazard_function, likelihood_model, device)
     return R

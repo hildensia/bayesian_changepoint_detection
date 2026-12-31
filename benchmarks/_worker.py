@@ -103,7 +103,7 @@ def _runner(version, workload, device, n_obs, dims, clock_ns):
 
     import torch
 
-    import bayesian_changepoint_detection as bcd
+    import bayesian_changepoint_detection as bcpd
     from bayesian_changepoint_detection import offline_likelihoods as offl
     from bayesian_changepoint_detection import online_likelihoods as onl
 
@@ -117,8 +117,8 @@ def _runner(version, workload, device, n_obs, dims, clock_ns):
             likelihood = offl.StudentT(device=device)
         else:
             likelihood = offl.MultivariateT(dims=dims, device=device)
-        prior = partial(bcd.const_prior, p=1.0 / (len(data) + 1))
-        _, _, Pcp = bcd.offline_changepoint_detection(
+        prior = partial(bcpd.const_prior, p=1.0 / (len(data) + 1))
+        _, _, Pcp = bcpd.offline_changepoint_detection(
             x, prior, likelihood, device=device
         )
         return offline_starts(torch.exp(Pcp).sum(0).cpu().numpy())
@@ -126,8 +126,8 @@ def _runner(version, workload, device, n_obs, dims, clock_ns):
     def marginals(data):
         x = torch.as_tensor(data, dtype=dtype)
         likelihood = offl.StudentT(device=device)
-        prior = partial(bcd.const_prior, p=1.0 / (len(data) + 1))
-        log_marginals = bcd.offline_changepoint_marginals(
+        prior = partial(bcpd.const_prior, p=1.0 / (len(data) + 1))
+        log_marginals = bcpd.offline_changepoint_marginals(
             x, prior, likelihood, device=device
         )
         return offline_starts(torch.exp(log_marginals).cpu().numpy())
@@ -140,8 +140,8 @@ def _runner(version, workload, device, n_obs, dims, clock_ns):
             )
         else:
             likelihood = onl.MultivariateT(dims=dims, device=device)
-        hazard = partial(bcd.constant_hazard, n_obs / 4)
-        R, _ = bcd.online_changepoint_detection(x, hazard, likelihood, device=device)
+        hazard = partial(bcpd.constant_hazard, n_obs / 4)
+        R, _ = bcpd.online_changepoint_detection(x, hazard, likelihood, device=device)
         return online_starts(R.cpu().numpy())
 
     def streaming(data):
@@ -150,8 +150,8 @@ def _runner(version, workload, device, n_obs, dims, clock_ns):
         # so the streaming series has segments (250) well below it (1000).
         x = torch.as_tensor(data, dtype=dtype)
         likelihood = onl.StudentT(alpha=0.1, beta=0.1, kappa=1.0, mu=0.0, device=device)
-        detector = bcd.OnlineChangepointDetector(
-            partial(bcd.constant_hazard, STREAMING_SEGMENT),
+        detector = bcpd.OnlineChangepointDetector(
+            partial(bcpd.constant_hazard, STREAMING_SEGMENT),
             likelihood,
             max_run_length=1000,
             device=device,

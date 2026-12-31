@@ -10,7 +10,7 @@
 
 Find the points where a time series changes regime. This library computes the
 posterior probability of a change at each position, for univariate and
-multivariate series. It runs on PyTorch and has no other dependency.
+multivariate series. It runs on PyTorch.
 
 <!-- --8<-- [end:intro] -->
 
@@ -19,14 +19,13 @@ multivariate series. It runs on PyTorch and has no other dependency.
 <!-- --8<-- [start:features] -->
 
 - **Online detection** (Adams & MacKay 2007) updates its answer after every
-  observation. Use it for streams.
+  observation, in bounded memory if you need it. Use it for streams.
 - **Offline detection** (Fearnhead 2006) reads the whole series at once. Use it
   for a finished series, where it is usually more accurate.
-- **Streaming** in bounded memory, one observation at a time.
 - **Likelihoods** for real values, counts, and vectors.
 - **CPU, CUDA, or Apple MPS** through one `device` argument.
-- **Tested mathematics**: the closed forms are checked against `scipy` and
-  against exhaustive enumeration.
+- **Tested mathematics.** The tests check the closed forms against `scipy` and
+  exhaustive enumeration.
 
 <!-- --8<-- [end:features] -->
 
@@ -38,8 +37,7 @@ multivariate series. It runs on PyTorch and has no other dependency.
 pip install bayesian-changepoint
 ```
 
-The import name is `bayesian_changepoint_detection`. The examples import it as
-`bcpd`, after the acronym. You need Python 3.9 or later.
+The examples import `bayesian_changepoint_detection` as `bcpd`.
 
 ```python
 from functools import partial
@@ -74,26 +72,21 @@ old one.
 
 ## 📖 Documentation
 
-- [Installation](https://estcarisimo.github.io/bayesian_changepoint_detection/installation/) covers CUDA wheels, the `plot` extra, and
-  replacing the older `bayescd` package.
-- [Usage](https://estcarisimo.github.io/bayesian_changepoint_detection/usage/) covers both detectors, streaming, multivariate data, and the
-  experimental Rust backend.
-- [FAQ](https://estcarisimo.github.io/bayesian_changepoint_detection/faq/) explains how to choose a likelihood and tune it to your data.
-- [Devices](https://estcarisimo.github.io/bayesian_changepoint_detection/devices/) says when a GPU helps and how much memory you need.
-- [Performance](https://estcarisimo.github.io/bayesian_changepoint_detection/performance/) has timings and accuracy on real series.
-- [API reference](https://estcarisimo.github.io/bayesian_changepoint_detection/api/detectors/) lists every function and class.
-- [Changelog](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/CHANGELOG.md) records every release.
-
-The [`examples/`](https://github.com/hildensia/bayesian_changepoint_detection/tree/master/examples)
-folder has scripts and notebooks. They need the `plot` extra:
-`pip install "bayesian-changepoint[plot]"`.
+- [Installation](https://estcarisimo.github.io/bayesian_changepoint_detection/installation/): CUDA wheels, source builds, and the older `bayescd` package.
+- [Usage](https://estcarisimo.github.io/bayesian_changepoint_detection/usage/): both detectors, streaming, multivariate data, and the experimental Rust backend.
+- [FAQ](https://estcarisimo.github.io/bayesian_changepoint_detection/faq/): how to choose a likelihood and tune it to your data.
+- [Devices](https://estcarisimo.github.io/bayesian_changepoint_detection/devices/): when a GPU helps and how much memory you need.
+- [Performance](https://estcarisimo.github.io/bayesian_changepoint_detection/performance/): timings, and accuracy on real series.
+- [API reference](https://estcarisimo.github.io/bayesian_changepoint_detection/api/detectors/)
+- [Changelog](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/CHANGELOG.md)
+- [`examples/`](https://github.com/hildensia/bayesian_changepoint_detection/tree/master/examples): scripts and notebooks. Install `"bayesian-changepoint[plot]"` to run them.
 
 ## 🤝 Contributing
 
-Read [CONTRIBUTING.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/CONTRIBUTING.md)
-for the development setup and the review process. Coding agents should also read
-[AGENTS.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/AGENTS.md).
-Report vulnerabilities as [SECURITY.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/SECURITY.md)
+Read [CONTRIBUTING.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/CONTRIBUTING.md),
+and [AGENTS.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/AGENTS.md)
+if you are a coding agent. Report vulnerabilities as
+[SECURITY.md](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/SECURITY.md)
 describes.
 
 ## 📝 Citation
