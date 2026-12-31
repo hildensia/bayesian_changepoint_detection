@@ -61,7 +61,10 @@ x86-64. `wheels` builds the distribution as one `abi3` wheel per platform
 the installed wheel: the whole suite on Linux x86-64, the tests that reach
 the extension on the other three. `build` builds the sdist and a wheel from
 it. `rust-msrv` builds with the `rust-version` of `libbcpd/Cargo.toml`. The
-wheels are workflow artifacts, and no job publishes them. The table is in
+wheels are workflow artifacts, and no job of CI publishes them. `cd.yml`
+calls `ci.yml` on a GitHub release and uploads the sdist of `build` and the
+wheels of `wheels` to PyPI, so the artifact names `sdist` and
+`wheel-<platform>` are an interface between the two workflows. The table is in
 "What CI checks" of `libbcpd/README.md`.
 
 The tests of `backend="rust"` skip themselves when the package has no

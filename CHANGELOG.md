@@ -126,6 +126,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The release workflow `cd.yml` publishes the sdist and one wheel per
+  platform: Linux x86-64, Linux ARM64, macOS ARM64, and Windows x86-64. It
+  calls `ci.yml` on the tagged commit, checks that the five files have the
+  version of the tag, and uploads them. A manual run with `target=none`
+  builds and checks the files and uploads nothing, and `none` is now the
+  default target.
 - The examples in `README.md`, `docs/`, the docstrings and `examples/` import
   the library as `import bayesian_changepoint_detection as bcpd` and call
   `bcpd.online_changepoint_detection`, `bcpd.online_likelihoods.StudentT` and

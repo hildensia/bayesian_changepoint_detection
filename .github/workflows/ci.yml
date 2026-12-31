@@ -5,6 +5,10 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  # cd.yml calls this workflow and publishes the artifacts of the `build`
+  # and `wheels` jobs, so their names (`sdist`, `wheel-<platform>`) and the
+  # contents of each are an interface.
+  workflow_call:
 
 # No job writes to the repository. Without this block the token of a push to
 # master can, and the third-party actions below receive it.

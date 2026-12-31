@@ -132,10 +132,6 @@ PyPI credentials, and review settings need the repository owner.
 
 ## Releasing
 
-The `CD` workflow stops at its first step for now, so steps 6 and 7 upload
-nothing. It does not build the compiled wheel of each platform yet, and it must
-before the next release.
-
 1. Bump `version` under `[workspace.package]` in `libbcpd/Cargo.toml`, the only
    place the version lives, and run `cargo check` in `libbcpd/` so that
    `Cargo.lock` follows. The crates and the Python distribution share it. Write
@@ -149,20 +145,36 @@ before the next release.
    `benchmarks/performance.py --versions current`, as `benchmarks/README.md`
    describes.
 5. Open a PR with these changes and merge it.
-6. To rehearse, which is optional, run `gh workflow run cd.yml -f target=testpypi`
-   and install the result from TestPyPI in a clean environment.
+6. Rehearse. `gh workflow run cd.yml -f target=none -f version=X.Y.Z` builds
+   and checks the files and uploads nothing. `version` is the version in the
+   sdist name, so write `1.4.0rc1` for the pre-release `1.4.0-rc.1`. With `-f target=testpypi` the
+   workflow also uploads them to TestPyPI, and you can install the result in a
+   clean environment. TestPyPI accepts a version once.
 7. Tag and create the GitHub release on the upstream repository, not on a fork.
    The PyPI publisher is bound to `hildensia/bayesian_changepoint_detection`.
+   The tag is `v` and the version of the sdist name, so the tag of the
+   pre-release `1.4.0-rc.1` is `v1.4.0rc1`.
 
     ```bash
     git tag vX.Y.Z && git push <upstream-remote> vX.Y.Z
     gh release create vX.Y.Z --repo hildensia/bayesian_changepoint_detection --generate-notes
     ```
 
-The release starts the `CD` workflow. It builds the sdist and the wheel, runs
-`twine check --strict`, and stops if the version of the wheel does not
-match the tag. Then it uploads to PyPI with Trusted Publishing, which needs no
-stored token, and attaches both files to the GitHub release.
+The release starts the `CD` workflow, which runs these steps in order.
+
+1. It calls the `CI` workflow on the tagged commit. A CI job that fails stops
+   the release before any upload.
+2. It collects the sdist of the `build` job and the four wheels of the
+   `wheels` job: Linux x86-64, Linux ARM64, macOS ARM64, and Windows x86-64.
+3. It stops unless it has exactly those five files, all of the version in the
+   sdist name, and that version equals the tag without the `v`. It also runs
+   `twine check --strict`.
+4. It uploads the five files to PyPI with Trusted Publishing, which needs no
+   stored token.
+5. It attaches the five files to the GitHub release.
+
+On a platform without a wheel, `pip` builds the sdist, which needs a Rust
+toolchain. The install also needs a Torch wheel for that platform.
 
 The PyPI publisher of `bayesian-changepoint` is configured for this repository
 and the `cd.yml` workflow, with the environment left blank. The upload job runs
