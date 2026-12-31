@@ -107,6 +107,12 @@ the other in `online_likelihoods`. They are unrelated and their interfaces are
 incompatible. Always import them module-qualified
 (`offline_likelihoods.StudentT`), never bare into a shared namespace.
 
+**Examples import the library as `bcpd`.** Examples in docs, docstrings and
+`examples/` import the library as `import bayesian_changepoint_detection as
+bcpd` and keep likelihood classes module-qualified
+(`bcpd.offline_likelihoods.StudentT`). Runtime messages do not use the
+alias: a caller may not have defined it.
+
 **The offline and online likelihood interfaces differ:**
 
 - Offline: `pdf(data, t, s)` returns the log likelihood of the *segment*
