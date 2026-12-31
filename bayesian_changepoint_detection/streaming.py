@@ -50,7 +50,7 @@ class OnlineChangepointDetector:
     ----------
     hazard_function : callable
         Maps a tensor of run lengths to hazard probabilities, e.g.
-        ``partial(constant_hazard, 250)``.
+        ``partial(bcpd.constant_hazard, 250)``.
     likelihood_model : online_likelihoods.BaseLikelihood
         A fresh online likelihood (``StudentT``, ``MultivariateT``). It is
         updated in place and owned by the detector from now on; do not share
@@ -82,8 +82,11 @@ class OnlineChangepointDetector:
     Examples
     --------
     >>> from functools import partial
-    >>> detector = OnlineChangepointDetector(
-    ...     partial(constant_hazard, 250), StudentT(), max_run_length=500
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> detector = bcpd.OnlineChangepointDetector(
+    ...     partial(bcpd.constant_hazard, 250),
+    ...     bcpd.online_likelihoods.StudentT(),
+    ...     max_run_length=500,
     ... )
     >>> for x in stream:
     ...     detector.update(x)

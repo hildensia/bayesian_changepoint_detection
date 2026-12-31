@@ -303,7 +303,8 @@ class StudentT(_CumsumLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = StudentT()
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.offline_likelihoods.StudentT()
     >>> data = torch.randn(100)
     >>> log_prob = likelihood.pdf(data, 10, 50)  # Segment from 10 to 50
 
@@ -417,7 +418,8 @@ class IndependentFeaturesLikelihood(_CumsumLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = IndependentFeaturesLikelihood()
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.offline_likelihoods.IndependentFeaturesLikelihood()
     >>> data = torch.randn(100, 5)  # 100 time points, 5 dimensions
     >>> log_prob = likelihood.pdf(data, 10, 50)
     """
@@ -504,7 +506,8 @@ class FullCovarianceLikelihood(_CumsumLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = FullCovarianceLikelihood()
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.offline_likelihoods.FullCovarianceLikelihood()
     >>> data = torch.randn(100, 3)  # 100 time points, 3 dimensions
     >>> log_prob = likelihood.pdf(data, 10, 50)
     """
@@ -628,7 +631,8 @@ class MultivariateT(_CumsumLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = MultivariateT(dims=3)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.offline_likelihoods.MultivariateT(dims=3)
     >>> data = torch.randn(100, 3)
     >>> log_prob = likelihood.pdf(data, 10, 50)
     """
@@ -796,7 +800,8 @@ class Poisson(_CumsumLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = Poisson(alpha0=1.0, beta0=0.1)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.offline_likelihoods.Poisson(alpha0=1.0, beta0=0.1)
     >>> counts = torch.poisson(torch.full((100,), 4.0))
     >>> log_marginal = likelihood.pdf(counts, 10, 50)
     """
@@ -907,7 +912,10 @@ class NormalKnownVariance(_CumsumLikelihood):
     Examples
     --------
     >>> import torch
-    >>> likelihood = NormalKnownVariance(variance=0.25, prior_variance=100.0)
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> likelihood = bcpd.offline_likelihoods.NormalKnownVariance(
+    ...     variance=0.25, prior_variance=100.0
+    ... )
     >>> data = torch.cat([torch.randn(50) * 0.5, torch.randn(50) * 0.5 + 2])
     >>> log_marginal = likelihood.pdf(data, 0, 50)
     """

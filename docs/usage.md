@@ -1,7 +1,7 @@
 # Usage
 
 Run the examples on this page in order. Later ones reuse names from earlier
-ones.
+ones. They import the library as `bcpd`.
 
 ## Online detection
 
@@ -14,22 +14,16 @@ from functools import partial
 
 import torch
 
-from bayesian_changepoint_detection import (
-    changepoint_probabilities,
-    constant_hazard,
-    get_map_changepoints,
-    online_changepoint_detection,
-    online_likelihoods,
-)
+import bayesian_changepoint_detection as bcpd
 
 # 150 points. The mean moves to 3 at index 50 and back to 0 at index 100.
 torch.manual_seed(42)
 data = torch.cat([torch.randn(50), torch.randn(50) + 3, torch.randn(50)])
 
-hazard = partial(constant_hazard, 250)  # expect a change about every 250 points
-likelihood = online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
+hazard = partial(bcpd.constant_hazard, 250)  # expect a change about every 250 points
+likelihood = bcpd.online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
 
-R, map_run_lengths = online_changepoint_detection(data, hazard, likelihood)
+R, map_run_lengths = bcpd.online_changepoint_detection(data, hazard, likelihood)
 ```
 
 `R[r, t]` is the probability that the run length is `r` after `t` observations.
@@ -43,19 +37,17 @@ cannot use it twice.
 You have three ways to get changepoints:
 
 ```python
-from bayesian_changepoint_detection import viterbi_changepoints
-
 # 1. Follow the most probable run length, and merge starts closer than 10 points.
-print(get_map_changepoints(R, min_separation=10))  # tensor([ 50, 100])
+print(bcpd.get_map_changepoints(R, min_separation=10))  # tensor([ 50, 100])
 
 # 2. probs[t] is the probability that a segment started at t, computed 10
 # observations later. Skip position 0, which always starts a segment.
-probs = changepoint_probabilities(R, lag=10)
+probs = bcpd.changepoint_probabilities(R, lag=10)
 print(torch.where(probs[1:] > 0.5)[0] + 1)  # tensor([ 50, 100])
 
 # 3. Find the single most probable segmentation of the whole series.
-likelihood = online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
-_, starts = viterbi_changepoints(data, hazard, likelihood)
+likelihood = bcpd.online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
+_, starts = bcpd.viterbi_changepoints(data, hazard, likelihood)
 print(starts)  # tensor([ 50, 100])
 ```
 
@@ -77,10 +69,8 @@ detector scores best.
 takes one observation at a time and keeps only the current probabilities.
 
 ```python
-from bayesian_changepoint_detection import OnlineChangepointDetector
-
-likelihood = online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
-detector = OnlineChangepointDetector(hazard, likelihood, max_run_length=500)
+likelihood = bcpd.online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
+detector = bcpd.OnlineChangepointDetector(hazard, likelihood, max_run_length=500)
 
 starts = []
 for x in data:  # any iterable, such as a socket or a file
@@ -110,19 +100,21 @@ Until one does, [install from source](installation.md#install-from-source).
 
 ```python
 def prior():
-    return online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
+    return bcpd.online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
 
 
-R_rust, _ = online_changepoint_detection(data, hazard, prior(), backend="rust")
-print(get_map_changepoints(R_rust, min_separation=10))  # tensor([ 50, 100])
+R_rust, _ = bcpd.online_changepoint_detection(data, hazard, prior(), backend="rust")
+print(bcpd.get_map_changepoints(R_rust, min_separation=10))  # tensor([ 50, 100])
 
-detector = OnlineChangepointDetector(hazard, prior(), max_run_length=500, backend="rust")
+detector = bcpd.OnlineChangepointDetector(
+    hazard, prior(), max_run_length=500, backend="rust"
+)
 map_run_lengths = detector.update_many(data)  # or detector.update(x), as above
 ```
 
 The results are CPU tensors with the types and shapes of the PyTorch ones, so
 `get_map_changepoints` and `changepoint_probabilities` accept them. The extension
-supports `functools.partial(constant_hazard, lam)` with
+supports `functools.partial(bcpd.constant_hazard, lam)` with
 `online_likelihoods.StudentT`, `online_likelihoods.NormalKnownVariance`,
 `online_likelihoods.Poisson`, or `online_likelihoods.MultivariateT`. Anything
 else raises `ValueError`.
@@ -188,14 +180,9 @@ stream is longer than `max_run_length`.
 The offline detector uses the data on both sides of each position.
 
 ```python
-from bayesian_changepoint_detection import (
-    const_prior,
-    offline_changepoint_detection,
-    offline_likelihoods,
-)
-
-prior = partial(const_prior, p=1 / (len(data) + 1))  # flat over segment lengths
-Q, P, log_probs = offline_changepoint_detection(data, prior, offline_likelihoods.StudentT())
+prior = partial(bcpd.const_prior, p=1 / (len(data) + 1))  # flat over segment lengths
+likelihood = bcpd.offline_likelihoods.StudentT()
+Q, P, log_probs = bcpd.offline_changepoint_detection(data, prior, likelihood)
 
 probs = torch.exp(log_probs).sum(0)  # probs[t] = P(a segment ends at t)
 print(torch.where(probs > 0.5)[0])  # tensor([49, 99])
@@ -215,9 +202,8 @@ directly. It is the same posterior, computed without the tables `P` and
 depends on how many changes the data hold.
 
 ```python
-from bayesian_changepoint_detection import offline_changepoint_marginals
-
-log_marginals = offline_changepoint_marginals(data, prior, offline_likelihoods.StudentT())
+likelihood = bcpd.offline_likelihoods.StudentT()
+log_marginals = bcpd.offline_changepoint_marginals(data, prior, likelihood)
 
 print(torch.where(log_marginals.exp() > 0.5)[0])  # tensor([49, 99])
 print(torch.allclose(log_marginals.exp(), probs, atol=1e-9))  # True
@@ -232,11 +218,13 @@ Both offline functions take `backend="rust"` (experimental).
 [Rust backend](#rust-backend-experimental) says which install has it.
 
 ```python
-likelihood = offline_likelihoods.StudentT()
-Q_rust, P_rust, log_probs_rust = offline_changepoint_detection(
+likelihood = bcpd.offline_likelihoods.StudentT()
+Q_rust, P_rust, log_probs_rust = bcpd.offline_changepoint_detection(
     data, prior, likelihood, backend="rust"
 )
-log_marginals_rust = offline_changepoint_marginals(data, prior, likelihood, backend="rust")
+log_marginals_rust = bcpd.offline_changepoint_marginals(
+    data, prior, likelihood, backend="rust"
+)
 
 print(torch.allclose(log_marginals_rust, log_marginals, atol=1e-9))  # True
 ```
@@ -307,9 +295,7 @@ Add 1 to an offline position to get the online one.
 deviation of each segment, the change in mean, and a Welch z-score.
 
 ```python
-from bayesian_changepoint_detection import segment_statistics
-
-stats = segment_statistics(data, get_map_changepoints(R, min_separation=10))
+stats = bcpd.segment_statistics(data, bcpd.get_map_changepoints(R, min_separation=10))
 print(stats.means.tolist())  # about [0.096, 3.173, -0.165]
 print(stats.mean_changes.tolist())  # about [3.078, -3.339], up and then down
 ```
@@ -330,10 +316,10 @@ mv_data = torch.cat([
     torch.randn(50, dims),
 ])
 
-R, _ = online_changepoint_detection(
-    mv_data, hazard, online_likelihoods.MultivariateT(dims=dims)
+R, _ = bcpd.online_changepoint_detection(
+    mv_data, hazard, bcpd.online_likelihoods.MultivariateT(dims=dims)
 )
-print(get_map_changepoints(R, min_separation=10))  # tensor([ 48, 100])
+print(bcpd.get_map_changepoints(R, min_separation=10))  # tensor([ 48, 100])
 ```
 
 The first start is two points early on this series. `changepoint_probabilities`
