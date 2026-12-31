@@ -121,6 +121,8 @@ ignore = ["E501"]
 # Regression tests import after an importorskip / path setup on purpose.
 "tests/test_regression_vs_numpy.py" = ["E402"]
 "tests/test_studentt_exactness.py" = ["E402"]
+# The stubs of `bcpd` re-export a module of the package, whatever it holds.
+"bcpd/*.pyi" = ["F403"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["bayesian_changepoint_detection", "bcpd"]

@@ -7,6 +7,7 @@ import pickle
 import pkgutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -50,6 +51,15 @@ def test_every_submodule_on_disk_has_one_module_object(submodule):
     assert module.__name__ == f"{LONG_NAME}.{submodule}"
 
 
+@pytest.mark.parametrize(
+    "submodule", [name for name in SUBMODULES if not name.startswith("_")]
+)
+def test_every_public_submodule_has_a_type_stub(submodule):
+    """A type checker reads ``bcpd/<submodule>.pyi``: the alias is dynamic."""
+    stub = Path(__file__).parent.parent / "bcpd" / f"{submodule}.pyi"
+    assert stub.read_text() == f"from {LONG_NAME}.{submodule} import *\n"
+
+
 def test_missing_submodule_raises_under_the_bcpd_name():
     with pytest.raises(ModuleNotFoundError, match="bcpd.no_such_module"):
         importlib.import_module("bcpd.no_such_module")
@@ -77,13 +87,13 @@ def test_python_m_runs_a_submodule_under_both_names(name):
     code = (
         "import runpy\n"
         f"namespace = runpy.run_module('{name}.generate_data', run_name='__main__')\n"
-        "print(namespace['__file__'], namespace['__package__'])\n"
+        "print(namespace['__file__'], namespace['__package__'], sep='\\n')\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == [
+    assert result.stdout.splitlines() == [
         bayesian_changepoint_detection.generate_data.__file__,
         name,
     ]

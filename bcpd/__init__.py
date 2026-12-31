@@ -6,6 +6,9 @@ and ``bcpd.<submodule>`` is the same module object as
 ``bayesian_changepoint_detection.<submodule>``. A class therefore has one
 identity under both names, and a pickle written under one name loads under
 the other.
+
+A type checker cannot follow the alias, so it reads the stubs next to this
+file: ``__init__.pyi`` and one ``<submodule>.pyi`` per public submodule.
 """
 
 import importlib
