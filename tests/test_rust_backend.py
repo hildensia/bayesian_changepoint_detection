@@ -376,7 +376,7 @@ def test_a_partial_that_torch_cannot_call_raises_what_torch_raises(
         run(hazard_function, online_likelihoods.StudentT(device="cpu"))
 
 
-# --- the extension is optional -----------------------------------------------
+# --- a source tree without the extension ------------------------------------
 
 
 @pytest.mark.behavior
