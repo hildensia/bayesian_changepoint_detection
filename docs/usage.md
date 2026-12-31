@@ -242,7 +242,9 @@ On a 2-core Intel laptop with one thread, the Rust backend took 1/7 of the time
 of PyTorch for the tables of 1,000 points and 1/5 for 2,000 points. For the
 marginals, it took 1/6 and 1/4. The
 [measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md)
-say how.
+say how. With `MultivariateT` on 5 dimensions and 1,000 points it took 1/10 of
+the time for the tables and 1/7 for the marginals
+([measurements](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-30-intel-i5-5257u-rust-backend-offline-multivariate.md)).
 
 The backends differ in these ways:
 
