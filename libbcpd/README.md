@@ -469,7 +469,8 @@ uploads these wheels and the sdist of `build` to PyPI. "Releasing" in
 `manylinux2014` container, so they need glibc 2.17 or later.
 
 CI does not check macOS on Intel, Windows on ARM64, or Linux with musl, and a
-release has no wheel for them. `pip` builds the sdist there.
+release has no wheel for them. `pip` builds the sdist there, where Torch has
+a wheel for the platform.
 
 ## Regenerate the fixtures
 

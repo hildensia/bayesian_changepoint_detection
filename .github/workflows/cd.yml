@@ -80,9 +80,10 @@ jobs:
           version="$(basename "$sdist" .tar.gz)"
           version="${version#bayesian_changepoint-}"
           echo "version of the sdist: $version"
-          for platform in manylinux2014_x86_64 manylinux2014_aarch64 macosx_*_arm64 win_amd64; do
-            # $platform is unquoted so that its `*` matches the macOS version.
-            if ! ls "dist/bayesian_changepoint-$version-cp39-abi3-"*$platform.whl; then
+          # Maturin gives a Linux wheel two tags, such as
+          # manylinux2014_x86_64.manylinux_2_17_x86_64.
+          for platform in manylinux2014_x86_64 manylinux2014_aarch64 macosx_11_0_arm64 win_amd64; do
+            if ! ls "dist/bayesian_changepoint-$version-cp39-abi3-"*"$platform"*.whl; then
               echo "::error::no wheel of version $version for $platform"
               exit 1
             fi
@@ -150,7 +151,8 @@ jobs:
   attach:
     # Runs after the upload, so a failure here means the release IS already on
     # PyPI (uploads cannot be undone) and only the release assets are missing.
-    # Re-running this job alone is safe.
+    # Re-running this job alone is safe: --clobber replaces an asset that an
+    # earlier attempt uploaded.
     name: Attach the files to the release
     needs: pypi
     if: github.event_name == 'release'
@@ -167,4 +169,4 @@ jobs:
       - name: Upload the sdist and the wheels as release assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"

@@ -16,7 +16,8 @@ for you. The example scripts and notebooks also need the `plot` extra:
 After 1.3.1 the package has a compiled module, written in Rust, that runs
 `backend="rust"`. From 1.4.0, PyPI has a wheel with the module for Linux on
 x86-64 and ARM64 with glibc 2.17 or later, macOS on ARM64, and Windows on
-x86-64. On another platform, `pip` builds the source distribution.
+x86-64. On another platform, `pip` builds the source distribution. PyTorch
+must have a wheel for that platform too.
 
 To build the package from a checkout or from the source
 distribution, install a [Rust toolchain](https://rustup.rs), 1.85 or later.

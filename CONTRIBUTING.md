@@ -146,7 +146,8 @@ PyPI credentials, and review settings need the repository owner.
    describes.
 5. Open a PR with these changes and merge it.
 6. Rehearse. `gh workflow run cd.yml -f target=none -f version=X.Y.Z` builds
-   and checks the files and uploads nothing. With `-f target=testpypi` the
+   and checks the files and uploads nothing. `version` is the version in the
+   sdist name, so write `1.4.0rc1` for the pre-release `1.4.0-rc.1`. With `-f target=testpypi` the
    workflow also uploads them to TestPyPI, and you can install the result in a
    clean environment. TestPyPI accepts a version once.
 7. Tag and create the GitHub release on the upstream repository, not on a fork.
@@ -173,7 +174,7 @@ The release starts the `CD` workflow, which runs these steps in order.
 5. It attaches the five files to the GitHub release.
 
 On a platform without a wheel, `pip` builds the sdist, which needs a Rust
-toolchain.
+toolchain. The install also needs a Torch wheel for that platform.
 
 The PyPI publisher of `bayesian-changepoint` is configured for this repository
 and the `cd.yml` workflow, with the environment left blank. The upload job runs
