@@ -12,8 +12,10 @@ is not ``partial(constant_hazard, lam)`` stays a callable, and
 ``truncate``.
 """
 
+import contextlib
 import functools
 import sys
+import threading
 from typing import Callable, NamedTuple, Optional, Union
 
 import torch
@@ -268,6 +270,12 @@ def _read_hazard(hazard_function: Callable) -> Union[float, Callable]:
         # a partial that cannot take a run length or has an invalid `lam`.
         hazard_function(torch.zeros(1))
         return float(hazard_function.args[0])
+    if not callable(hazard_function):
+        # What the first call of the Torch recursion raises.
+        raise TypeError(
+            f"{type(hazard_function).__name__!r} object is not callable: "
+            "hazard_function must map run lengths to probabilities"
+        )
     return hazard_function
 
 
@@ -280,7 +288,7 @@ def _hazard_table(hazard_function: Callable, start: int, stop: int):
     before each observation, so the two backends agree only for a function
     whose value at a run length depends on nothing else.
     """
-    run_lengths = torch.arange(stop, dtype=torch.float32)
+    run_lengths = torch.arange(stop, dtype=torch.float32, device="cpu")
     # as_tensor also accepts a Python float or a NumPy array, as in Torch.
     hazard = torch.as_tensor(
         hazard_function(run_lengths), dtype=torch.float32, device="cpu"
@@ -414,6 +422,9 @@ class RustDetector:
         self._covered = 0
         hazard = model.hazard
         self._hazard_function = None if isinstance(hazard, float) else hazard
+        # Held from the growth of the table to the end of the update that
+        # needs it. The extension rejects a second thread only while it runs.
+        self._updating = threading.Lock()
         if self._hazard_function is not None:
             self._covered = self._bounded(_HAZARD_BLOCK)
             hazard = _hazard_table(self._hazard_function, 0, self._covered)
@@ -456,12 +467,27 @@ class RustDetector:
                 x = x.item()
             else:
                 x = x.to(torch.float64).numpy(force=True)
-        if self._hazard_function is not None:
-            self._cover(1)
-        return torch.from_numpy(self._detector.update(x))
+        if self._hazard_function is None:
+            return torch.from_numpy(self._detector.update(x))
+        with self._covered_for(1):
+            return torch.from_numpy(self._detector.update(x))
 
     def update_many(self, data: torch.Tensor) -> torch.Tensor:
         rows = _rows(data, self._dims)
-        if self._hazard_function is not None:
-            self._cover(len(rows))
-        return torch.from_numpy(self._detector.update_many(rows))
+        if self._hazard_function is None:
+            return torch.from_numpy(self._detector.update_many(rows))
+        with self._covered_for(len(rows)):
+            return torch.from_numpy(self._detector.update_many(rows))
+
+    @contextlib.contextmanager
+    def _covered_for(self, observations: int):
+        """The table of hazards extended for that many more observations,
+        with other threads kept out until the update is done. Two threads
+        that extended it at once would append the same values twice."""
+        if not self._updating.acquire(blocking=False):
+            raise RuntimeError("the detector is already in use by another thread")
+        try:
+            self._cover(observations)
+            yield
+        finally:
+            self._updating.release()

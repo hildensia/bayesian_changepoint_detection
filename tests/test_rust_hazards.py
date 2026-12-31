@@ -10,6 +10,7 @@ compare the two backends call by call, and pin when the hazard function is
 called and what an invalid one raises.
 """
 
+import threading
 from functools import partial
 
 import numpy as np
@@ -395,3 +396,56 @@ def test_the_extension_reads_one_value_as_a_table():
     constant = native.OnlineDetector(40.0, likelihood)
     with pytest.raises(ValueError, match="takes no table"):
         constant.extend_hazard(np.full(1, 0.1))
+
+
+@needs_rust
+@pytest.mark.behavior
+def test_a_second_thread_cannot_extend_the_table(monkeypatch):
+    # Both threads would append the values of the same run lengths.
+    monkeypatch.setattr(_rust_backend, "_HAZARD_BLOCK", 4)
+    inside, release = threading.Event(), threading.Event()
+
+    def slow(r):
+        if len(r) > 4:
+            inside.set()
+            release.wait(10)
+        return (r + 1) / 400
+
+    data = torch.tensor(series(100))
+    detector = streaming(slow)
+    detector.update_many(data[:4])
+    first = threading.Thread(target=detector.update, args=(data[4],))
+    first.start()
+    assert inside.wait(10)
+    with pytest.raises(RuntimeError, match="in use by another thread"):
+        detector.update(data[4])
+    release.set()
+    first.join()
+    detector.update_many(data[5:])
+    alone = streaming(lambda r: (r + 1) / 400)
+    alone.update_many(data)
+    assert torch.equal(detector.run_length_posterior, alone.run_length_posterior)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("hazard_function", [250.0, np.float64(250), None])
+def test_a_hazard_that_is_no_function_is_rejected(hazard_function, backend):
+    with pytest.raises(TypeError, match="not callable"):
+        batch(hazard_function, torch.zeros(5), backend=backend)
+    with pytest.raises(TypeError, match="not callable"):
+        streaming(hazard_function, backend=backend).update(0.1)
+
+
+@needs_rust
+@pytest.mark.behavior
+def test_a_bounded_detector_checks_its_first_table_when_created():
+    def broken(r):
+        return torch.where(r == 40, 1.5, 0.1)
+
+    with pytest.raises(ValueError, match="hazard at run length 40"):
+        streaming(broken, max_run_length=100)
+    streaming(broken, max_run_length=39).update_many(torch.zeros(60))
+    detector = streaming(broken)
+    detector.update_many(torch.zeros(40))
+    with pytest.raises(ValueError, match="hazard at run length 40"):
+        detector.update(0.0)
