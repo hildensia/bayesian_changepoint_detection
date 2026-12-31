@@ -41,7 +41,9 @@ The fixtures of the offline recursions have `offline` in their name, and
 those of the offline multivariate model `offline_mv`, with the scale matrix
 `Psi0` under `scale_inv`. Those of the offline Normal model with known
 variance and of the offline Poisson model have `offline_normal` and
-`offline_poisson`. A row
+`offline_poisson`. Those of the two offline models of Xuan and Murphy have
+`offline_independent` and `offline_full`, and those of a scalar offline model
+on several dimensions `offline_columns`. A row
 of segment log likelihoods is stored under `loglik.<a>` (the segments
 `data[a:b]` for `b = a + 1 .. n`), the log prior mass of the segment lengths
 `1 .. n` under `log_prior`, and a row of the changepoint table under
@@ -77,6 +79,12 @@ from tests.test_offline_transition_rows import (
     _log_space_enumeration,
     _wide_table,
 )
+from tests.test_offline_xuan_murphy_likelihoods import (
+    full_covariance_log_marginal,
+    independent_features_log_marginal,
+    segment_log_marginals,
+)
+from tests.test_offline_xuan_murphy_likelihoods import series as correlated_series
 from tests.test_offline_zero_evidence import MASSES, brute_force_table
 from tests.test_studentt_exactness import sequential_log_marginal
 
@@ -1068,6 +1076,126 @@ def offline_scalar_fixtures():
     write("math_offline_poisson_exact_large_alpha", entries)
 
 
+def offline_xuan_murphy_fixtures():
+    # The two models of Xuan and Murphy (2007), whose prior scale is the
+    # variance of the segment. References, per model: the chain rule of
+    # scipy one-step predictives (tests/test_offline_xuan_murphy_likelihoods.py)
+    # and exact rational sufficient statistics (tests/_exact_marginals.py).
+    models = {
+        "independent": (
+            independent_features_log_marginal,
+            _exact_marginals.independent_features,
+        ),
+        "full": (full_covariance_log_marginal, _exact_marginals.full_covariance),
+    }
+
+    def exact_rows(data, exact, starts):
+        entries = {"dims": data.shape[1], "data": data.ravel(), "starts": starts}
+        for a in starts:
+            entries[f"loglik.{a}"] = [
+                exact(data[a:b].tolist()) for b in range(a + 1, len(data) + 1)
+            ]
+        return entries
+
+    def torch_series(dims, seed):
+        generator = torch.Generator().manual_seed(seed)
+        return torch.randn((60, dims), generator=generator, dtype=torch.float64).numpy()
+
+    for model, (chain_rule, exact) in models.items():
+        # With one dimension every segment of one observation has the floor
+        # of the prior variance.
+        for label, dims in (("segments", 3), ("segments_one_dimension", 1)):
+            x = correlated_series(20, dims, seed=31)
+            loglik = segment_log_marginals(x, chain_rule)
+            entries = {
+                "dims": dims,
+                "data": x.ravel(),
+                **loglik_entries(len(x), loglik),
+            }
+            write(f"math_offline_{model}_{label}", entries)
+
+        # The series, offsets and starts of tests/test_offline_large_offsets.py.
+        base = torch_series(*((3, 2) if model == "independent" else (2, 3)))
+        for offset in (1e4, 1e6, 1e8, 1e10):
+            name = f"math_offline_{model}_exact_{offset:.0e}".replace("+", "")
+            write(name, exact_rows(base + offset, exact, [0, 10, 55]))
+        # Dimensions at very different locations.
+        data = torch_series(3, 4)[:40] + np.array([1e8, -1e8, 5.0])
+        write(
+            f"math_offline_{model}_exact_dimension_offsets",
+            exact_rows(data, exact, [0, 5]),
+        )
+        # A regime at 1e8 next to one at 0, and a constant one, whose prior
+        # variance is the floor.
+        rng = np.random.default_rng(32)
+        for label, noise in (("constant", 0.0), ("quiet", 1e-3), ("noisy", 1.0)):
+            data = noise * rng.standard_normal((40, 2))
+            data[20:] += 1e8
+            write(
+                f"math_offline_{model}_exact_regimes_{label}",
+                exact_rows(data, exact, [0, 15, 20, 39]),
+            )
+
+        # The whole posterior by enumeration of all segmentations of 9
+        # points, with the chain-rule likelihoods.
+        x = correlated_series(9, 2, seed=7)
+        n = len(x)
+        loglik = segment_log_marginals(x, chain_rule)
+        for prior_name, make_mass in MASSES.items():
+            mass = make_mass(n)
+            table, evidence = brute_force_table(n, loglik, mass)
+            entries = {
+                "dims": 2,
+                "data": x.ravel(),
+                "log_prior": log_prior_entries(mass, n),
+                "log_evidence": math.log(evidence),
+            }
+            entries.update({f"pcp.{j}": row for j, row in enumerate(table)})
+            write(f"math_offline_{model}_enumeration_{prior_name}", entries)
+
+
+def offline_column_fixtures():
+    # A scalar model on 3 dimensions: the sum of the chain-rule likelihoods
+    # of the dimensions, each from the scipy one-step predictives above.
+    rng = np.random.default_rng(43)
+    n, dims = 20, 3
+    levels = rng.normal(0.3, 1.0, (n, dims))
+    levels[n // 2 :] += rng.normal(3.0, 1.0, dims)
+    counts = rng.poisson(np.where(np.arange(n)[:, None] < n // 2, 0.7, 9.0), (n, dims))
+    cases = {
+        "student_t": (
+            levels,
+            ODD_PRIOR,
+            ("alpha", "beta", "kappa", "mu"),
+            log_predictive,
+        ),
+        "normal": (
+            levels,
+            NORMAL_ODD_PRIOR,
+            ("variance", "mu", "prior_variance"),
+            normal_log_predictive,
+        ),
+        "poisson": (
+            counts.astype(float),
+            POISSON_ODD_PRIOR,
+            ("alpha", "beta"),
+            poisson_log_predictive,
+        ),
+    }
+    for model, (x, prior, names, predictive) in cases.items():
+        loglik = {
+            (a, b): sum(
+                predictive(x[i, k], x[a:i, k], prior)
+                for i in range(a, b)
+                for k in range(dims)
+            )
+            for a in range(n)
+            for b in range(a + 1, n + 1)
+        }
+        entries = {**dict(zip(names, prior)), "dims": dims, "data": x.ravel()}
+        write(f"math_offline_columns_{model}", {**entries, **loglik_entries(n, loglik)})
+
+
 def main():
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for stale in FIXTURES.glob("*.txt"):
@@ -1081,6 +1209,8 @@ def main():
     offline_torch_fixtures()
     offline_multivariate_fixtures()
     offline_scalar_fixtures()
+    offline_xuan_murphy_fixtures()
+    offline_column_fixtures()
     files = sorted(FIXTURES.glob("*.txt"))
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} fixtures, {total / 1024:.0f} KiB, to {FIXTURES}")
