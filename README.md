@@ -37,7 +37,8 @@ multivariate series. It runs on PyTorch.
 pip install bayesian-changepoint
 ```
 
-The examples import `bayesian_changepoint_detection` as `bcpd`.
+The examples import `bayesian_changepoint_detection` as `bcpd`. From 1.4.0,
+`import bcpd` gives the same package.
 
 ```python
 from functools import partial

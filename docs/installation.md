@@ -4,15 +4,29 @@
 pip install bayesian-changepoint
 ```
 
-The import name is `bayesian_changepoint_detection`. You need Python 3.9 or
-later. `pip` installs PyTorch, 2.0 or later, and NumPy. The example scripts and
-notebooks also need the `plot` extra:
+The import name is `bayesian_changepoint_detection`. From 1.4.0, `import bcpd`
+gives the same package. Both names share their modules, so an object pickled
+under one name loads under the other. The examples write
+`import bayesian_changepoint_detection as bcpd`, which also runs on 1.3.1 and
+earlier.
+
+You need Python 3.9 or later. `pip` installs PyTorch, 2.0 or later, and NumPy.
+The example scripts and notebooks also need the `plot` extra:
 `pip install "bayesian-changepoint[plot]"`.
 
 ## Install from source
 
 After 1.3.1 the package has a compiled Rust module that runs `backend="rust"`.
-To build it from a checkout or from the source distribution, install a
+From 1.4.0, PyPI has a wheel with the module for these platforms:
+
+- Linux on x86-64 and ARM64, with glibc 2.17 or later
+- macOS on ARM64
+- Windows on x86-64
+
+On another platform, `pip` builds the source distribution, and PyTorch must
+have a wheel for that platform.
+
+To build the package from a checkout or from the source distribution, install a
 [Rust toolchain](https://rustup.rs), 1.85 or later. Then run:
 
 ```bash

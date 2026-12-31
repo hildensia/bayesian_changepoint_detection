@@ -61,7 +61,10 @@ x86-64. `wheels` builds the distribution as one `abi3` wheel per platform
 the installed wheel: the whole suite on Linux x86-64, the tests that reach
 the extension on the other three. `build` builds the sdist and a wheel from
 it. `rust-msrv` builds with the `rust-version` of `libbcpd/Cargo.toml`. The
-wheels are workflow artifacts, and no job publishes them. The table is in
+wheels are workflow artifacts, and no job of CI publishes them. `cd.yml`
+calls `ci.yml` on a GitHub release and uploads the sdist of `build` and the
+wheels of `wheels` to PyPI, so the artifact names `sdist` and
+`wheel-<platform>` are an interface between the two workflows. The table is in
 "What CI checks" of `libbcpd/README.md`.
 
 The tests of `backend="rust"` skip themselves when the package has no
@@ -103,6 +106,7 @@ Two things that surprise people:
 | `bayesian_changepoint_detection/hazard_functions.py` | Hazard functions (online) |
 | `bayesian_changepoint_detection/device.py` | Device selection and tensor coercion |
 | `bayesian_changepoint_detection/generate_data.py` | Synthetic series for tests and examples |
+| `bcpd/__init__.py` | `bcpd`, the second import name of the package since 1.4.0: a finder that resolves `bcpd.<submodule>` to the module of the long name. It holds no library code |
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`), protocols in its README; `backend="rust"` against Torch (`rust_backend.py`), protocol in its docstring; results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
@@ -122,7 +126,9 @@ incompatible. Always import them module-qualified
 bcpd` and keep likelihood classes module-qualified
 (`bcpd.offline_likelihoods.StudentT`). Inline code in prose that shows a call
 uses the alias too, as in `partial(bcpd.constant_hazard, 250)`. Runtime
-messages do not use the alias: a caller may not have defined it.
+messages do not use the alias: a caller may not have defined it. Examples do
+not write `import bcpd` before 2.0, because they must also run on 1.3.1, which
+has no such package.
 
 **The offline and online likelihood interfaces differ:**
 

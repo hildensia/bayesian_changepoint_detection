@@ -440,10 +440,15 @@ module. No test checks there that Ctrl-C interrupts a native call, because the
 two that do need POSIX timers.
 
 `wheels` uploads one wheel per platform as the workflow artifact
-`wheel-<platform>`. No job publishes a wheel. The Linux wheels are built
-in the `manylinux2014` container, so they need glibc 2.17 or later.
+`wheel-<platform>`. No job of CI publishes a wheel. The `CD` workflow
+(`.github/workflows/cd.yml`) calls CI when a GitHub release is created, and
+uploads these wheels and the sdist of `build` to PyPI. "Releasing" in
+`CONTRIBUTING.md` has the steps. The Linux wheels are built in the
+`manylinux2014` container, so they need glibc 2.17 or later.
 
-CI does not check macOS on Intel, Windows on ARM64, or Linux with musl.
+CI does not check macOS on Intel, Windows on ARM64, or Linux with musl, and a
+release has no wheel for them. `pip` builds the sdist there, where Torch has
+a wheel for the platform.
 
 ## Regenerate the fixtures
 

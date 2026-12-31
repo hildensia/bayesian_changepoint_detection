@@ -91,7 +91,7 @@ PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
 neither backend falls back to the other. The offline functions take
 [the same argument](#on-the-rust-backend).
 
-No release has the module yet. Until one does,
+The first release with the module is 1.4.0. Until it is on PyPI,
 [install from source](installation.md#install-from-source).
 
 ```python

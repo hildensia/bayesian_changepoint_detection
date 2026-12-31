@@ -1,0 +1,2 @@
+from bayesian_changepoint_detection import *
+from bayesian_changepoint_detection import __version__ as __version__

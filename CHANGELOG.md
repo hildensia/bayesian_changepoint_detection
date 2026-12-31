@@ -8,10 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `bcpd` is a second import name of the Python package. `import bcpd` gives
+  the package `bayesian_changepoint_detection` itself, and `bcpd.<submodule>`
+  is the same module object as `bayesian_changepoint_detection.<submodule>`.
+  Neither name warns. The wheel and the sdist ship both, with type stubs for
+  `bcpd`. The Rust crate of the same name is a different thing.
 - `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` accepts
   `offline_likelihoods.NormalKnownVariance` and `offline_likelihoods.Poisson`
-  on univariate data (experimental). `bcpd` gains
+  on univariate data (experimental). The crate `bcpd` gains
   `SegmentNormalKnownVariance`, the Normal-Normal marginal likelihood of
   Murphy (2007), eq. 42, and `SegmentPoisson`, the Gamma-Poisson marginal
   likelihood of Gelman et al. (2013), section 2.6. Their tests compare them
@@ -28,7 +33,7 @@ All notable changes to this project are documented here. The format follows
   `marginals_normal`, `offline_poisson` and `marginals_poisson`.
 - `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` accepts `offline_likelihoods.MultivariateT`
-  (experimental). `bcpd` gains `SegmentMultivariateT`, the Normal-Wishart
+  (experimental). The crate `bcpd` gains `SegmentMultivariateT`, the Normal-Wishart
   marginal likelihood of Murphy (2007), eq. 266, which Xuan and Murphy (2007)
   use for segments. A row of segments keeps the Cholesky factor of the scale
   matrix and adds one term of rank one per observation, so the model takes no
@@ -43,7 +48,7 @@ All notable changes to this project are documented here. The format follows
   `marginals_mv`, on 5 dimensions.
 - `backend="rust"` on both online detectors accepts
   `online_likelihoods.NormalKnownVariance` and `online_likelihoods.Poisson`
-  (experimental). `bcpd` gains `NormalKnownVariance`, the Normal-Normal
+  (experimental). The crate `bcpd` gains `NormalKnownVariance`, the Normal-Normal
   model of Murphy (2007), eq. 20, 24 and 36, and `Poisson`, the Gamma-Poisson
   model with the negative-binomial predictive of Gelman et al. (2013),
   section 2.6. `Poisson` computes its density in float64, and a value that is
@@ -62,7 +67,7 @@ All notable changes to this project are documented here. The format follows
   `update_many` with the suffixes `_normal` and `_poisson`, and
   `benchmarks/workloads.py` gains `make_counts`.
 - `backend="rust"` on both online detectors accepts
-  `online_likelihoods.MultivariateT` (experimental). `bcpd` gains
+  `online_likelihoods.MultivariateT` (experimental). The crate `bcpd` gains
   `MultivariateT`, the Normal-Wishart model with the multivariate Student-t
   predictive of Murphy (2007), eq. 258. Each run length keeps the Cholesky
   factor of its inverse scale matrix and updates it with plane rotations. Its
@@ -91,7 +96,7 @@ All notable changes to this project are documented here. The format follows
   differences, and
   `benchmarks/results/2026-12-29-intel-i5-5257u-rust-backend-offline.md` has the
   timings.
-- `bcpd` gains the offline recursions: `offline_changepoint_detection`,
+- The crate `bcpd` gains the offline recursions: `offline_changepoint_detection`,
   `offline_changepoint_marginals`, the trait `SegmentLikelihood` with
   `SegmentStudentT`, and `LengthPrior`. Its tests compare them with `scipy`,
   with exact rational sums, with an enumeration of all segmentations and with
@@ -121,6 +126,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The release workflow `cd.yml` publishes the sdist and one wheel per
+  platform: Linux x86-64, Linux ARM64, macOS ARM64, and Windows x86-64. It
+  calls `ci.yml` on the tagged commit, checks that the five files have the
+  version of the tag, and uploads them. A manual run with `target=none`
+  builds and checks the files and uploads nothing, and `none` is now the
+  default target.
 - The examples in `README.md`, `docs/`, the docstrings and `examples/` import
   the library as `import bayesian_changepoint_detection as bcpd` and call
   `bcpd.online_changepoint_detection`, `bcpd.online_likelihoods.StudentT` and
