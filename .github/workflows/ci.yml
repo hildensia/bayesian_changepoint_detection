@@ -45,9 +45,15 @@ jobs:
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install package and test requirements
-        # numpy/scipy are listed explicitly: the test suite uses them even
-        # though the library itself only needs torch.
-        run: pip install -e . pytest pytest-cov numpy scipy
+        # The editable install compiles the module `_native` with the Rust
+        # toolchain of the runner. scipy is listed explicitly: the test
+        # suite uses it and the library does not.
+        run: pip install -e . pytest pytest-cov scipy
+
+      - name: Check that the compiled module loads
+        # The tests of backend="rust" skip themselves without it, so its
+        # absence must fail here.
+        run: python -c "from bayesian_changepoint_detection import _native"
 
       - name: Run tests
         # Coverage is measured on every version; the run fails if it drops
@@ -137,9 +143,9 @@ jobs:
   rust:
     # The crates in libbcpd/: formatting, lints and the tests of bcpd, which
     # read the fixtures committed in libbcpd/core/tests/fixtures. PyO3 only
-    # needs some Python to compile the bindings. The rust-wheels job runs the
-    # tests of bcpd on the other platforms, and the rust-backend job runs
-    # the bindings.
+    # needs some Python to compile the bindings. The wheels job runs the
+    # tests of bcpd on the other platforms, and the test and test-wheel jobs
+    # run the bindings.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -183,15 +189,16 @@ jobs:
       - name: Compile bcpd-python
         run: cargo check --locked -p bcpd-python
 
-  rust-wheels:
-    # One release wheel of the extension module per platform, uploaded as a
-    # workflow artifact and published nowhere. The wheel is abi3, so the one
-    # file serves CPython 3.9 and later, except the free-threaded builds,
-    # which cannot load an abi3 module. Each leg also runs the
-    # tests of bcpd on its platform, then installs the wheel into a clean
-    # environment on Python 3.9, the oldest that the wheel accepts, and runs
-    # the module once. The rust-backend job tests these same files.
-    name: rust-wheels (${{ matrix.platform }})
+  wheels:
+    # One release wheel of the distribution per platform, uploaded as a
+    # workflow artifact and published nowhere. The wheel holds the Python
+    # package and its compiled module `_native`. The module is abi3, so the
+    # one file serves CPython 3.9 and later, except the free-threaded builds,
+    # which cannot load an abi3 module. Each leg also runs the tests of bcpd
+    # on its platform, then installs the wheel into a clean environment on
+    # Python 3.9, the oldest that the wheel accepts, and runs both backends
+    # once. The test-wheel job tests these same files.
+    name: wheels (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -224,63 +231,93 @@ jobs:
         working-directory: libbcpd
         run: cargo test --locked -p bcpd
       - name: Build the wheel
-        # On Linux the build runs in the manylinux2014 container, so the
-        # wheel loads on any distribution with glibc 2.17 or later.
+        # The root pyproject.toml names the crate and the module. On Linux
+        # the build runs in the manylinux2014 container, so the wheel loads
+        # on any distribution with glibc 2.17 or later.
         uses: PyO3/maturin-action@v1
         with:
           command: build
-          args: --release --locked --manifest-path libbcpd/python/Cargo.toml --out dist
+          args: --release --out dist
           manylinux: "2014"
-      - name: Check that the wheel is abi3
-        run: ls -l dist/ && ls dist/bayesian_changepoint_rust-*-cp39-abi3-*.whl
+      - name: Check the tag and the contents of the wheel
+        # abi3, the compiled module inside the package, and nothing but the
+        # package and its metadata.
+        run: |
+          ls -l dist/ && ls dist/bayesian_changepoint-*-cp39-abi3-*.whl
+          python -m zipfile -l dist/*.whl | tee contents.txt
+          grep -q "bayesian_changepoint_detection/_native\." contents.txt
+          if grep -Ev "^File Name|bayesian_changepoint_detection/|\.dist-info/" contents.txt; then
+            echo "::error::the wheel holds files outside the package"
+            exit 1
+          fi
       - name: Run the wheel in a clean environment
-        # No checkout on sys.path and no Torch: only the wheel and the NumPy
-        # that it depends on. A debug build or a module that does not load
-        # fails here.
+        # No checkout on sys.path: only the wheel, its dependency NumPy, and
+        # the CPU build of Torch. A debug build or a module that does not
+        # load fails here.
         run: |
           python -m venv "$RUNNER_TEMP/clean"
           clean="$RUNNER_TEMP/clean/bin/python"
           [ -x "$clean" ] || clean="$RUNNER_TEMP/clean/Scripts/python.exe"
+          if [ "$RUNNER_OS" = Linux ]; then
+            "$clean" -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          else
+            "$clean" -m pip install --quiet torch
+          fi
           "$clean" -m pip install --quiet --only-binary :all: dist/*.whl
           cd "$RUNNER_TEMP"
           "$clean" - <<'PY'
-          import numpy as np
-          import bayesian_changepoint_rust as rust
+          from functools import partial
 
-          assert rust.BUILD_PROFILE == "release", rust.BUILD_PROFILE
+          import numpy as np
+          import torch
+
+          import bayesian_changepoint_detection as bcpd
+          from bayesian_changepoint_detection import _native, offline_likelihoods
+
+          assert _native.BUILD_PROFILE == "release", _native.BUILD_PROFILE
           # A level shift after 40 of 80 observations.
-          data = np.concatenate([np.zeros(40), np.full(40, 5.0)]) + np.sin(np.arange(80.0))
-          R = np.empty((81, 81), dtype=np.float32)
-          run_lengths = rust.online_changepoint_detection(
-              data.reshape(-1, 1), R, 50.0, ("student_t", 0.1, 0.01, 1.0, 0.0)
-          )
-          log_prior = np.full(80, -np.log(81.0))
-          marginals = rust.offline_changepoint_marginals(
-              data.reshape(-1, 1), log_prior, ("student_t", 1.0, 1.0, 1.0, 0.0)
-          )
-          print("numpy", np.__version__, "online", int(run_lengths[-1]), "offline", int(marginals.argmax()) + 1)
-          assert abs(R.sum(axis=0) - 1).max() < 1e-5
-          assert run_lengths[-1] == 40, run_lengths
-          assert marginals.argmax() + 1 == 40, marginals
+          data = torch.cat([torch.zeros(40), torch.full((40,), 5.0)]) + torch.sin(torch.arange(80.0))
+          for backend in ("torch", "rust"):
+              R, run_lengths = bcpd.online_changepoint_detection(
+                  data,
+                  partial(bcpd.constant_hazard, 50),
+                  bcpd.StudentT(0.1, 0.01, 1.0, 0.0, device="cpu"),
+                  device="cpu",
+                  backend=backend,
+              )
+              marginals = bcpd.offline_changepoint_marginals(
+                  data,
+                  partial(bcpd.const_prior, p=1 / 81),
+                  offline_likelihoods.StudentT(device="cpu"),
+                  device="cpu",
+                  backend=backend,
+              )
+              print(
+                  bcpd.__version__, "numpy", np.__version__, "torch", torch.__version__,
+                  backend, "online", int(run_lengths[-1]), "offline", int(marginals.argmax()) + 1,
+              )
+              assert float((R.sum(0) - 1).abs().max()) < 1e-5
+              assert int(run_lengths[-1]) == 40, run_lengths
+              assert int(marginals.argmax()) + 1 == 40, marginals
           PY
       - uses: actions/upload-artifact@v7
         with:
-          name: rust-wheel-${{ matrix.platform }}
+          name: wheel-${{ matrix.platform }}
           path: dist/*.whl
           if-no-files-found: error
 
-  rust-backend:
-    # Install the wheel that rust-wheels built for the platform and run the
-    # Python tests with it. Linux x86-64 runs the whole suite, on the oldest
-    # and the newest Python of the test matrix. The other platforms run the
-    # tests that reach the extension. `-k` selects the modules
-    # test_rust_*.py, the `rust` case of every test that takes the `backend`
-    # fixture, and the code blocks of the documentation, which include the
-    # `backend="rust"` examples. The Torch-only tests stay on Linux, as in
-    # the test job. The other jobs run without the extension, as users of the
-    # published package do, and skip the tests that need it.
-    name: rust-backend (${{ matrix.platform }}, ${{ matrix.python-version }})
-    needs: rust-wheels
+  test-wheel:
+    # Install the wheel that the wheels job built for the platform and run
+    # the Python tests against it. The step that removes the package from the
+    # checkout makes the tests import the installed wheel. Linux x86-64 runs
+    # the whole suite but one test, on the oldest and the newest Python of
+    # the test matrix. The other platforms run the tests that reach the compiled
+    # module. `-k` selects the modules test_rust_*.py, the `rust` case of
+    # every test that takes the `backend` fixture, and the code blocks of
+    # the documentation, which include the `backend="rust"` examples. The
+    # Torch-only tests stay on Linux, as in the test job.
+    name: test-wheel (${{ matrix.platform }}, ${{ matrix.python-version }})
+    needs: wheels
     # A platform whose wheel failed must not skip the other platforms. Its
     # own leg then fails at the download.
     if: ${{ !cancelled() }}
@@ -290,14 +327,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The deselected test times the package of the checkout, which
+          # this job removes. The test job runs it.
           - platform: linux-x86_64
             runner: ubuntu-24.04
             python-version: "3.9"
-            select: ""
+            select: "--deselect tests/test_benchmark_performance.py::test_case_records_import_latency_and_threads"
           - platform: linux-x86_64
             runner: ubuntu-24.04
             python-version: "3.13"
-            select: ""
+            select: "--deselect tests/test_benchmark_performance.py::test_case_records_import_latency_and_threads"
           - platform: linux-aarch64
             runner: ubuntu-24.04-arm
             python-version: "3.13"
@@ -311,7 +350,7 @@ jobs:
             python-version: "3.13"
             # The benchmark scripts read the peak memory from `resource`,
             # which Windows does not have, so their test module cannot be
-            # imported there. It has no test of the extension.
+            # imported there. It has no test of the compiled module.
             select: '-k "rust or docs_code_blocks" --ignore=tests/test_benchmark_performance.py'
     defaults:
       run:
@@ -324,9 +363,9 @@ jobs:
           cache: pip
       - uses: actions/download-artifact@v8
         with:
-          name: rust-wheel-${{ matrix.platform }}
+          name: wheel-${{ matrix.platform }}
           path: wheels/
-      - name: Install PyTorch (CPU), the package and test requirements
+      - name: Install PyTorch (CPU), the wheel and test requirements
         # On Linux the default wheel of PyPI bundles CUDA. On macOS and
         # Windows it is the CPU build.
         run: |
@@ -335,21 +374,33 @@ jobs:
           else
             pip install torch
           fi
-          pip install -e . pytest numpy scipy
-      - name: Install the extension
-        run: pip install wheels/*.whl
-      - name: Check that the extension loads
-        # The tests skip themselves without it, so its absence must fail here.
-        run: python -c "import bayesian_changepoint_rust as m; assert m.BUILD_PROFILE == 'release'"
+          pip install wheels/*.whl pytest scipy
+      - name: Remove the package from the checkout
+        # pytest puts the checkout first on sys.path, and the source tree
+        # there has no compiled module.
+        run: |
+          rm -r bayesian_changepoint_detection
+          python - <<'PY'
+          import sysconfig
+          from pathlib import Path
+
+          import bayesian_changepoint_detection as bcpd
+          from bayesian_changepoint_detection import _native
+
+          installed = Path(sysconfig.get_paths()["purelib"]).resolve()
+          assert installed in Path(bcpd.__file__).resolve().parents, bcpd.__file__
+          assert _native.BUILD_PROFILE == "release", _native.BUILD_PROFILE
+          PY
       - name: Run tests
         # -rs lists every skipped test with its reason.
         run: pytest tests/ -q -rs ${{ matrix.select }}
 
   build:
-    # Build the sdist and wheel, check their metadata, then install the wheel
-    # into a clean environment (no repository checkout on sys.path) and run
-    # the two detectors once. This is what a `pip install bayesian-changepoint`
-    # user gets.
+    # Build the sdist and check its metadata. Then, outside the checkout,
+    # run the tests of bcpd from the unpacked sdist, build a wheel from the
+    # sdist, install that wheel into a clean environment and run both
+    # backends once. This is what `pip install bayesian-changepoint` does on
+    # a platform that has no wheel on PyPI.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -359,48 +410,67 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build distributions
+      - name: Build the sdist
         run: |
           python -m pip install --upgrade pip build twine
-          python -m build
+          python -m build --sdist
           twine check --strict dist/*
+
+      - name: Run the tests of bcpd from the sdist
+        # The sdist has to carry the whole Cargo workspace, Cargo.lock and
+        # the fixtures that the tests read.
+        run: |
+          mkdir /tmp/sdist && tar -xzf dist/*.tar.gz -C /tmp/sdist --strip-components=1
+          cd /tmp/sdist/libbcpd && cargo test --locked -p bcpd
+
+      - name: Build a wheel from the sdist
+        run: |
+          cd /tmp
+          python -m pip wheel --no-deps --wheel-dir /tmp/from-sdist "$GITHUB_WORKSPACE"/dist/*.tar.gz
+          twine check --strict /tmp/from-sdist/*.whl
 
       - name: Smoke-test the wheel in a clean environment
         run: |
           python -m venv /tmp/smoke
           /tmp/smoke/bin/pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
-          /tmp/smoke/bin/pip install --quiet dist/*.whl
+          /tmp/smoke/bin/pip install --quiet /tmp/from-sdist/*.whl
           cd /tmp
           /tmp/smoke/bin/python - <<'PY'
           from functools import partial
-          import torch
-          import bayesian_changepoint_detection as bcd
-          from bayesian_changepoint_detection import (
-              offline_changepoint_detection, online_changepoint_detection,
-              get_map_changepoints, constant_hazard, const_prior, StudentT,
-          )
-          from bayesian_changepoint_detection.offline_likelihoods import StudentT as OfflineStudentT
 
-          print("bayesian-changepoint", bcd.__version__)
+          import torch
+
+          import bayesian_changepoint_detection as bcpd
+          from bayesian_changepoint_detection import _native, offline_likelihoods
+
+          print("bayesian-changepoint", bcpd.__version__, _native.BUILD_PROFILE)
+          assert _native.BUILD_PROFILE == "release"
           torch.manual_seed(0)
           data = torch.cat([torch.randn(40), torch.randn(40) + 5])
-          R, _ = online_changepoint_detection(
-              data, partial(constant_hazard, 50, device="cpu"),
-              StudentT(0.1, 0.01, 1.0, 0.0, device="cpu"), device="cpu",
-          )
-          online = get_map_changepoints(R, min_separation=5).tolist()
-          Q, P, Pcp = offline_changepoint_detection(
-              data, partial(const_prior, p=1 / (len(data) + 1)),
-              OfflineStudentT(device="cpu"), device="cpu",
-          )
-          offline = int(torch.argmax(torch.exp(Pcp).sum(0))) + 1
-          print("online", online, "offline", offline)
-          assert len(online) == 1 and abs(online[0] - 40) <= 1, online
-          assert abs(offline - 40) <= 1, offline
+          for backend in ("torch", "rust"):
+              R, _ = bcpd.online_changepoint_detection(
+                  data,
+                  partial(bcpd.constant_hazard, 50, device="cpu"),
+                  bcpd.StudentT(0.1, 0.01, 1.0, 0.0, device="cpu"),
+                  device="cpu",
+                  backend=backend,
+              )
+              online = bcpd.get_map_changepoints(R, min_separation=5).tolist()
+              Q, P, Pcp = bcpd.offline_changepoint_detection(
+                  data,
+                  partial(bcpd.const_prior, p=1 / (len(data) + 1)),
+                  offline_likelihoods.StudentT(device="cpu"),
+                  device="cpu",
+                  backend=backend,
+              )
+              offline = int(torch.argmax(torch.exp(Pcp).sum(0))) + 1
+              print(backend, "online", online, "offline", offline)
+              assert len(online) == 1 and abs(online[0] - 40) <= 1, online
+              assert abs(offline - 40) <= 1, offline
           PY
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dist
+          name: sdist
           path: dist/
           if-no-files-found: error

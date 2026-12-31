@@ -390,9 +390,8 @@ def test_a_partial_that_torch_cannot_call_raises_what_torch_raises(
     ],
 )
 def test_a_missing_extension_says_how_to_build_it(run, likelihood, monkeypatch):
-    # None makes the import system raise ModuleNotFoundError for this name.
-    monkeypatch.setitem(sys.modules, "bayesian_changepoint_rust", None)
-    with pytest.raises(ImportError, match=r"pip install \./libbcpd/python"):
+    monkeypatch.setattr(_rust_backend, "_native", None)
+    with pytest.raises(ImportError, match=r"pip install -e \."):
         run(hazard(50), likelihood(device="cpu"))
     # The default backend does not need it.
     online_changepoint_detection(
@@ -404,11 +403,32 @@ def test_a_missing_extension_says_how_to_build_it(run, likelihood, monkeypatch):
 
 
 @pytest.mark.behavior
-def test_importing_the_package_does_not_import_the_extension():
-    script = (
-        "import sys, bayesian_changepoint_detection; "
-        "sys.exit('bayesian_changepoint_rust' in sys.modules)"
+def test_the_package_imports_without_the_extension():
+    # A checkout that was never built. None makes the import system raise
+    # ModuleNotFoundError for this name.
+    script = """
+import sys
+sys.modules["bayesian_changepoint_detection._native"] = None
+import torch
+import bayesian_changepoint_detection as bcpd
+from functools import partial
+
+def run(**backend):
+    return bcpd.online_changepoint_detection(
+        torch.zeros(5),
+        partial(bcpd.constant_hazard, 50),
+        bcpd.StudentT(device="cpu"),
+        device="cpu",
+        **backend,
     )
+
+run()
+try:
+    run(backend="rust")
+except ImportError as error:
+    sys.exit("pip install -e ." not in str(error))
+sys.exit(1)
+"""
     assert subprocess.run([sys.executable, "-c", script]).returncode == 0
 
 
