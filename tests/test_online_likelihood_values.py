@@ -125,7 +125,7 @@ def test_default_multivariate_prior_has_unit_covariance():
 @pytest.mark.parametrize("n,dims,sd", [(600, 2, 1.0), (1500, 3, 0.1)])
 def test_multivariate_t_long_run_predictive_does_not_drift(n, dims, sd):
     """The predictive after a long run must match the closed-form
-    Normal-Wishart posterior (Murphy 2007, eqs. 255-258) computed in float64
+    Normal-Wishart posterior (Murphy 2007, eqs. 251-254, 258) computed in float64
     from the batch sufficient statistics. Versions up to 1.1.0 kept W and
     added 1e-6 I to it before every inversion; on a shrinking W that bias
     compounds (7.6% in the posterior scale after 500 points, 67% after 3000)

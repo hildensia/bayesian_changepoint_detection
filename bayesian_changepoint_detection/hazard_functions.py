@@ -127,7 +127,7 @@ def negative_binomial_hazard(
     """
     Hazard of a negative binomial segment-length distribution.
 
-    The online counterpart of ``priors.negative_binomial_prior(t, k, p)``:
+    The online counterpart of ``bcpd.negative_binomial_prior(t, k, p)``:
     segment lengths follow ``P(length = t) = C(t - 1, k - 1) p^k
     (1 - p)^(t - k)`` for ``t >= k`` (mean ``k / p``), and the hazard at run
     length ``r`` is the probability that a segment holding ``r`` observations
@@ -135,7 +135,7 @@ def negative_binomial_hazard(
     ``H(r) = P(length = r + 1) / P(length >= r + 1)``
     (Adams & MacKay 2007, section 2.1). With ``k = 1`` the lengths are
     geometric and the hazard is the constant ``p``, i.e.
-    ``constant_hazard(1 / p, r)``. With ``k > 1`` short segments are
+    ``bcpd.constant_hazard(1 / p, r)``. With ``k > 1`` short segments are
     unlikely: ``H(r) = 0`` for ``r + 1 < k``, and the hazard rises toward
     ``p`` as the run grows.
 

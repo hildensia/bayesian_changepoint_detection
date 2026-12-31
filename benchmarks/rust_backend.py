@@ -20,35 +20,38 @@ Needs the extension module, built with optimization (``libbcpd/README.md``), and
 the three commands that compute take the same option.
 
 Online workloads (series from ``workloads.make_data``, float64 input, float32
-state, ``StudentT(0.1, 0.1, 1, 0)``, 1 thread):
+state, ``bcpd.online_likelihoods.StudentT(0.1, 0.1, 1, 0)``, 1 thread):
 
-- ``online``: ``online_changepoint_detection``, ``constant_hazard(n / 4)``.
+- ``online``: ``online_changepoint_detection``,
+  ``partial(bcpd.constant_hazard, n / 4)``.
   The third side is version 0.4, the NumPy implementation, in float64.
   Its process imports Torch too, as this file does, so its peak RSS is not the
   memory that version 0.4 needs.
-- ``update``: ``OnlineChangepointDetector(max_run_length=1000)`` with
-  ``constant_hazard(250)``, one ``update`` and one read of ``map_run_length``
-  per observation. One latency covers both and the loop.
+- ``update``: ``bcpd.OnlineChangepointDetector`` with ``max_run_length=1000`` and
+  ``partial(bcpd.constant_hazard, 250)``, one ``update`` and one read of
+  ``map_run_length`` per observation. One latency covers both and the loop.
 - ``update_many``: the same detector, one call for the whole series.
 - ``online_mv``, ``update_mv`` and ``update_many_mv``: the same three with
-  ``make_data(n, dims=5)`` and the default ``MultivariateT(dims=5)``.
+  ``make_data(n, dims=5)`` and ``bcpd.online_likelihoods.MultivariateT(dims=5)``.
 - ``online_normal``, ``update_normal`` and ``update_many_normal``: the same
-  three with the default ``NormalKnownVariance()``.
+  three with ``bcpd.online_likelihoods.NormalKnownVariance()``.
 - ``online_poisson``, ``update_poisson`` and ``update_many_poisson``: the
-  same three with ``workloads.make_counts`` and the default ``Poisson()``.
+  same three with ``workloads.make_counts`` and
+  ``bcpd.online_likelihoods.Poisson()``.
 
 Offline workloads (the same series, float64 throughout, the default
-``offline_likelihoods.StudentT`` and ``const_prior(p=1 / (n + 1))``, 1 thread):
+``bcpd.offline_likelihoods.StudentT`` and
+``partial(bcpd.const_prior, p=1 / (n + 1))``, 1 thread):
 
 - ``offline``: ``offline_changepoint_detection``, the tables ``Q``, ``P`` and
   ``Pcp``.
 - ``marginals``: ``offline_changepoint_marginals``.
 - ``offline_mv`` and ``marginals_mv``: the same two with
-  ``make_data(n, dims=5)`` and the default ``offline_likelihoods.MultivariateT``.
+  ``make_data(n, dims=5)`` and ``bcpd.offline_likelihoods.MultivariateT(dims=5)``.
 - ``offline_normal`` and ``marginals_normal``: the same two with the default
-  ``offline_likelihoods.NormalKnownVariance``.
+  ``bcpd.offline_likelihoods.NormalKnownVariance``.
 - ``offline_poisson`` and ``marginals_poisson``: the same two with
-  ``workloads.make_counts`` and the default ``offline_likelihoods.Poisson``.
+  ``workloads.make_counts`` and ``bcpd.offline_likelihoods.Poisson()``.
 """
 
 import argparse
@@ -67,7 +70,7 @@ from statistics import median
 import numpy as np
 import torch
 
-import bayesian_changepoint_detection as bcd
+import bayesian_changepoint_detection as bcpd
 from bayesian_changepoint_detection import _native as native
 from bayesian_changepoint_detection import (
     bayesian_models,
@@ -206,7 +209,7 @@ def _split(workload):
 
 
 def _detector(backend, max_run_length=MAX_RUN_LENGTH, likelihood=_student_t):
-    return bcd.OnlineChangepointDetector(
+    return bcpd.OnlineChangepointDetector(
         partial(hazard_functions.constant_hazard, SEGMENT),
         likelihood(),
         max_run_length=max_run_length,
@@ -321,7 +324,7 @@ def worker(case):
         }
     detected = _detections(workload, output)  # after the memory was read
     result.update(detected=detected, f1=score(detected, truth)["f1"])
-    result["module_file"] = bcd.__file__
+    result["module_file"] = bcpd.__file__
     return result
 
 
@@ -676,7 +679,7 @@ def offline_multivariate_breakdown(show):
 
     def kernel(dims):
         x = make_data(n_obs, dims=dims)[0].reshape(n_obs, dims)
-        likelihood = bcd._rust_backend.parse_offline_model(
+        likelihood = bcpd._rust_backend.parse_offline_model(
             offline_likelihoods.MultivariateT(device="cpu"), torch.device("cpu")
         )(torch.as_tensor(x))
         return lambda: native.offline_changepoint_marginals(x, log_prior, likelihood)
@@ -775,7 +778,7 @@ def multivariate_breakdown(show):
     series[1] = series[1][:, None]
 
     def kernel(dims):
-        model = bcd._rust_backend.parse_model(
+        model = bcpd._rust_backend.parse_model(
             partial(hazard_functions.constant_hazard, n_obs / 4),
             _multivariate_t(dims),
             torch.device("cpu"),
@@ -825,7 +828,9 @@ def scalar_breakdown(show):
         ("Poisson", "_poisson"),
     ):
         likelihood, series = MODELS[suffix]
-        model = bcd._rust_backend.parse_model(hazard, likelihood(), torch.device("cpu"))
+        model = bcpd._rust_backend.parse_model(
+            hazard, likelihood(), torch.device("cpu")
+        )
         x = series(n_obs)[0][:, None]
         kernels[name] = lambda model=model, x=x: native.OnlineDetector(
             model.lam, model.likelihood

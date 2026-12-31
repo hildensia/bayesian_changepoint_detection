@@ -59,8 +59,7 @@
 //!
 //! The state type `T` of the online detector is [`f32`] or [`f64`] (the
 //! sealed trait [`Real`]). Observations and prior parameters are `f64` in
-//! both cases, as in the Torch backend, whose state is float32. The offline
-//! recursions are `f64` throughout, in log space.
+//! both cases. The offline recursions are `f64` throughout, in log space.
 //!
 //! # Example
 //!

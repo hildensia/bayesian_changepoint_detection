@@ -1,4 +1,5 @@
-"""The ``backend`` values that tests of the detectors run with."""
+"""Whether the extension module is installed, and the mark that skips a test
+without it."""
 
 from importlib.util import find_spec
 

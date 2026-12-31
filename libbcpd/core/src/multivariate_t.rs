@@ -35,7 +35,7 @@ struct RunConstants<T> {
 /// `mean | precision ~ Normal(mu, (kappa * precision)^-1)`. The model keeps
 /// `T = W^-1`, the inverse scale matrix. After one more observation `x` the
 /// parameters follow Murphy (2007), "Conjugate Bayesian analysis of the
-/// Gaussian distribution", equations 252 to 255, for a batch of one:
+/// Gaussian distribution", equations 251 to 254, for a batch of one:
 ///
 /// ```text
 /// kappa' = kappa + 1      mu' = mu + (x - mu) / (kappa + 1)

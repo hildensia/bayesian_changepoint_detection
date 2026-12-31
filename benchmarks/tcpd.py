@@ -22,30 +22,30 @@ licenses. Protocol, following TCPDBench:
 
 - every series is standardized (each dimension to zero mean, unit
   variance), as TCPDBench's loader does;
-- ``online``: ``online_likelihoods.StudentT(alpha=1, beta=1, kappa=1,
-  mu=0)`` and ``constant_hazard(100)``, TCPDBench's defaults for BOCPD, read
-  out two ways: ``viterbi_changepoints`` (the MAP segmentation, the
-  counterpart of the ``maxCPs`` output of the R package ``ocp`` that
-  TCPDBench scores) and ``get_map_changepoints(R)`` (where the filtered MAP
+- ``online``: ``bcpd.online_likelihoods.StudentT(alpha=1, beta=1, kappa=1,
+  mu=0)`` and ``partial(bcpd.constant_hazard, 100)``, TCPDBench's defaults for
+  BOCPD, read out two ways: ``viterbi_changepoints`` (the MAP segmentation,
+  the counterpart of the ``maxCPs`` output of the R package ``ocp`` that
+  TCPDBench scores) and ``bcpd.get_map_changepoints(R)`` (where the filtered MAP
   run length moves the segment start forward, available as the stream
   arrives);
 - ``online, oracle`` (``--oracle``): the Viterbi readout over TCPDBench's grid
   (hazard 10, 50, 100, 200; alpha, beta, kappa each 0.01, 0.1, 1, 10, 100:
   500 settings), keeping the best F1 and the best cover per series
   separately, as TCPDBench does;
-- ``offline, default``: ``offline_likelihoods.StudentT()`` and
-  ``const_prior(p=1 / (n + 1))``; changepoints are the peaks of the runs where
-  the marginal changepoint probability exceeds 0.5 (not part of TCPDBench,
-  which has no Fearnhead-style offline method). The probability is read
+- ``offline, default``: ``bcpd.offline_likelihoods.StudentT()`` and
+  ``partial(bcpd.const_prior, p=1 / (n + 1))``; changepoints are the peaks of
+  the runs where the marginal changepoint probability exceeds 0.5 (not part of
+  TCPDBench, which has no Fearnhead-style offline method). The probability is read
   twice, from the changepoint table (``exp(Pcp).sum(0)`` of
   ``offline_changepoint_detection``) and from
   ``offline_changepoint_marginals``, and each readout is scored; the report
   lists, per series, their largest difference, whether the detections are
   the same and the time of each call;
 - ``zero``: no changepoints, TCPDBench's baseline;
-- multivariate series use ``MultivariateT(dims=d)`` with its default prior
-  (the oracle varies only the hazard for them: alpha, beta and kappa are
-  univariate parameters);
+- multivariate series use ``MultivariateT`` with its default prior, online and
+  offline (the oracle varies only the hazard for them: alpha, beta and kappa
+  are univariate parameters);
 - as in TCPDBench, reported locations 0 and past ``n - 2`` are dropped
   before scoring (none of this library's readouts produced one here);
 - series with missing values are skipped (TCPDBench's BOCPD also has no
@@ -72,7 +72,7 @@ sys.path.insert(0, HERE)
 from metrics import covering, f_measure  # noqa: E402
 from workloads import offline_starts  # noqa: E402
 
-import bayesian_changepoint_detection as bcd  # noqa: E402
+import bayesian_changepoint_detection as bcpd  # noqa: E402
 from bayesian_changepoint_detection import (  # noqa: E402
     offline_likelihoods,
     online_likelihoods,
@@ -162,20 +162,20 @@ def _series_tensor(data):
 
 def online_cps(data, lam=100, alpha=1.0, beta=1.0, kappa=1.0):
     """Filtering readout: forward moves of the MAP-implied segment start."""
-    R, _ = bcd.online_changepoint_detection(
+    R, _ = bcpd.online_changepoint_detection(
         _series_tensor(data),
-        partial(bcd.constant_hazard, lam),
+        partial(bcpd.constant_hazard, lam),
         _online_likelihood(data.shape[1], alpha, beta, kappa),
         device="cpu",
     )
-    return [int(c) for c in bcd.get_map_changepoints(R)]
+    return [int(c) for c in bcpd.get_map_changepoints(R)]
 
 
 def viterbi_cps(data, lam=100, alpha=1.0, beta=1.0, kappa=1.0):
     """MAP segmentation under the same model."""
-    _, changepoints = bcd.viterbi_changepoints(
+    _, changepoints = bcpd.viterbi_changepoints(
         _series_tensor(data),
-        partial(bcd.constant_hazard, lam),
+        partial(bcpd.constant_hazard, lam),
         _online_likelihood(data.shape[1], alpha, beta, kappa),
         device="cpu",
     )
@@ -189,7 +189,7 @@ def _offline_model(data):
         likelihood = offline_likelihoods.StudentT(device="cpu")
     else:
         likelihood = offline_likelihoods.MultivariateT(dims=dims, device="cpu")
-    return x, partial(bcd.const_prior, p=1.0 / (n_obs + 1)), likelihood
+    return x, partial(bcpd.const_prior, p=1.0 / (n_obs + 1)), likelihood
 
 
 def offline_probabilities(data, readout="table"):
@@ -202,12 +202,12 @@ def offline_probabilities(data, readout="table"):
     x, prior, likelihood = _offline_model(data)
     start = time.perf_counter()
     if readout == "table":
-        _, _, Pcp = bcd.offline_changepoint_detection(
+        _, _, Pcp = bcpd.offline_changepoint_detection(
             x, prior, likelihood, device="cpu"
         )
         probs = torch.exp(Pcp).sum(0)
     elif readout == "marginals":
-        probs = bcd.offline_changepoint_marginals(
+        probs = bcpd.offline_changepoint_marginals(
             x, prior, likelihood, device="cpu"
         ).exp()
     else:
@@ -307,7 +307,7 @@ def run(oracle):
             "platform": platform.platform(),
             "python": platform.python_version(),
             "torch": torch.__version__,
-            "library": bcd.__version__,
+            "library": bcpd.__version__,
             "library_commit": _library_commit(),
             "tcpd_commit": TCPD_COMMIT,
             "oracle": oracle,
@@ -324,7 +324,7 @@ def _library_commit():
             [
                 "git",
                 "-C",
-                os.path.dirname(bcd.__file__),
+                os.path.dirname(bcpd.__file__),
                 "describe",
                 "--always",
                 "--dirty",

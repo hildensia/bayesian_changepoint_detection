@@ -16,7 +16,7 @@ All notable changes to this project are documented here. The format follows
 - `backend="rust"` on `offline_changepoint_detection` and
   `offline_changepoint_marginals` accepts
   `offline_likelihoods.NormalKnownVariance` and `offline_likelihoods.Poisson`
-  on univariate data (experimental). `bcpd` gains
+  on univariate data (experimental). The crate `bcpd` gains
   `SegmentNormalKnownVariance`, the Normal-Normal marginal likelihood of
   Murphy (2007), eq. 42, and `SegmentPoisson`, the Gamma-Poisson marginal
   likelihood of Gelman et al. (2013), section 2.6. Their tests compare them

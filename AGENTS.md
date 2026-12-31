@@ -124,9 +124,11 @@ incompatible. Always import them module-qualified
 **Examples import the library as `bcpd`.** Examples in docs, docstrings and
 `examples/` import the library as `import bayesian_changepoint_detection as
 bcpd` and keep likelihood classes module-qualified
-(`bcpd.offline_likelihoods.StudentT`). Runtime messages do not use the
-alias: a caller may not have defined it. Examples do not write `import bcpd`
-before 2.0, because they must also run on 1.3.1, which has no such package.
+(`bcpd.offline_likelihoods.StudentT`). Inline code in prose that shows a call
+uses the alias too, as in `partial(bcpd.constant_hazard, 250)`. Runtime
+messages do not use the alias: a caller may not have defined it. Examples do
+not write `import bcpd` before 2.0, because they must also run on 1.3.1, which
+has no such package.
 
 **The offline and online likelihood interfaces differ:**
 

@@ -4,7 +4,7 @@ Everything runs on the CPU by default. Use a GPU only for long series, and time
 it first. On the hardware we measured:
 
 - **Apple MPS** was slower than the CPU in every online run. The offline detector
-  cannot use it and runs on the CPU instead.
+  cannot use it.
 - **CUDA** speeds up the offline detector from about 1,000 points. It speeds up
   the online detector from 2,000 to 5,000 points in five dimensions and from
   about 10,000 in one. It never helps the streaming detector.
@@ -34,11 +34,10 @@ print(bcpd.get_map_changepoints(R).cpu())
 
 - `device="auto"` picks the first available of CUDA, MPS, and the CPU.
 - A `device` argument on the detector overrides the likelihood's device. The
-  detector moves the data, the likelihood, and the output of the hazard there.
+  detector moves the data and the likelihood there.
 - The offline detector needs float64, which MPS does not have. If you select
   MPS, it warns and runs on the CPU.
-- `backend="rust"` runs on the CPU only. It raises `ValueError` for another
-  device.
+- `backend="rust"` raises `ValueError` for a device other than the CPU.
 - If CUDA fails with "no kernel image is available", install
   [the wheel for your card](installation.md#use-a-cuda-gpu).
 
@@ -67,12 +66,8 @@ NVIDIA TITAN Xp against a six-core Intel i7-8700, PyTorch 2.14:
 | Streaming, `max_run_length=1000` | never | 2.6x slower at 50,000 |
 
 The [full tables](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-11-05-titan-xp-cuda.md)
-have every size and the protocol.
-
-The GPU and the CPU both date from 2017. A newer GPU would probably win at
-shorter lengths, but we have not measured one. If you have timings from other
-hardware, open an issue with the GPU, the PyTorch version, the series length,
-and the dimension.
+have every size and the protocol. The GPU and the CPU both date from 2017, and we
+have not measured newer ones.
 
 On that CPU, the online detector was faster with one thread than with twelve at
 nearly every size. Try `torch.set_num_threads(1)`.
@@ -110,8 +105,7 @@ if torch.cuda.is_available():
 
 ## Memory
 
-The online and offline detectors keep tables that grow with the square of the
-series length `T`, on every device. The streaming detector does not.
+For a series of length `T`, on every device:
 
 | Detector | Bytes | 10,000 points | 50,000 points |
 |---|---|---|---|

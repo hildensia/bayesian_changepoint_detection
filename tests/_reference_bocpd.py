@@ -8,7 +8,7 @@ from scipy.stats import multivariate_t
 
 
 def reference_mv_bocpd(X, lam, dof0, kappa0, mu0, W0, max_run_length=None):
-    """Adams & MacKay with Normal-Wishart predictive, Murphy (2007) eqs 255-258.
+    """Adams & MacKay with Normal-Wishart predictive, Murphy (2007) eqs 251-254, 258.
     Precision Lambda ~ Wishart(W, nu); posterior W_n^{-1} = W^{-1} + kappa/(kappa+1) (x-mu)(x-mu)^T.
     With ``max_run_length`` K, each column is conditioned on run length <= K
     (entries above K set to 0, the rest renormalized) and the parameters of

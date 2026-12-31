@@ -7,8 +7,7 @@ wrong, such as the two unrelated `StudentT` classes and the index conventions.
 ## Development setup
 
 Install a [Rust toolchain](https://rustup.rs), 1.85 or later. The editable
-install compiles the module `bayesian_changepoint_detection/_native` from
-`libbcpd/` with optimization. Run it again after you change Rust code.
+install compiles `libbcpd/`. Run it again after you change Rust code.
 
 ```bash
 git clone https://github.com/hildensia/bayesian_changepoint_detection.git
@@ -31,15 +30,14 @@ For a change under `libbcpd/`, also run
 
 CI also runs the scripts and notebooks in `examples/`, builds the documentation
 site, and installs the built wheel in a clean environment. It tests Python 3.9 to
-3.13 with the CPU build of PyTorch. Tool settings are in `pyproject.toml`. mypy is
-configured but not enforced.
+3.13 with the CPU build of PyTorch. mypy is configured but not enforced.
 
 To check the packaging yourself, run
 `pip install build twine && python -m build && twine check --strict dist/*`.
 
 ## Tests
 
-Tests live in `tests/`, one file per area. To run a subset:
+To run a subset of the tests:
 
 ```bash
 pytest tests/test_online_detection.py          # one file
@@ -54,11 +52,9 @@ otherwise.
 
 - `math` checks a value against an independent computation, such as `scipy`, an
   exhaustive enumeration, a closed form from a cited paper, or a derivation that
-  shares no code with the one under test. These tests fail when the mathematics
-  is wrong.
+  shares no code with the one under test.
 - `behavior` pins what the library does today, such as input validation, device
-  handling, detection on synthetic data, and values from an earlier version. These
-  tests tell you that behavior changed, not whether the change is correct.
+  handling, detection on synthetic data, and values from an earlier version.
 
 To mark a whole file, use `pytestmark = pytest.mark.math`.
 
@@ -70,22 +66,20 @@ Other rules for tests:
 - Mark a test that needs a GPU with `@pytest.mark.gpu`, and make it skip when
   there is none.
 - Register a new marker in `pyproject.toml`, or collection fails. A typo in a
-  `-m` expression raises no error and selects nothing, so check the collected
-  count.
+  `-m` expression raises no error and selects nothing.
 
-CI fails when coverage drops below 94% of statements. If your PR raises coverage,
-raise the floor in `.github/workflows/ci.yml`. Never lower it to make a PR pass.
+CI fails when coverage drops below 94% of statements. Raise that floor in
+`.github/workflows/ci.yml` when your PR raises coverage, and never lower it.
 
 ## Documentation
 
-The site is in `docs/`, and `mkdocs.yml` configures it. Each topic lives on one
-page. The README is a short front page that links to the site, so put new material
-in `docs/`.
+The site is in `docs/`. Each topic lives on one page. The README is a short front
+page that links to the site, so put new material in `docs/`.
 
-The home and citing pages include sections of `README.md`. HTML comments such as
-`--8<-- [start:intro]` mark those sections. Keep the markers when you edit the
-README. The API pages come from the docstrings. The test suite runs the Python
-blocks in `README.md` and `docs/*.md`.
+The home and citing pages include sections of `README.md`, so keep the HTML
+comments that mark them, such as `--8<-- [start:intro]`. The API pages come from
+the docstrings. The test suite runs the Python blocks in `README.md` and
+`docs/*.md`.
 
 ```bash
 pip install -e ".[docs]"
@@ -112,8 +106,8 @@ every day. Run it by hand to publish at once.
 ## Making a change
 
 Every change reaches `master` through a pull request, including those from
-maintainers and their agents. Never push to `master` directly, and never
-force-push to it. To undo something, open a PR that reverts it.
+maintainers and their agents. Never push to `master`. To undo something, open a
+PR that reverts it.
 
 1. Branch from the current `master` with `git switch -c <type>/<short-name>`. The
    types are `fix`, `feat`, `docs`, `perf`, `refactor`, `build`, `ci`, and
@@ -122,8 +116,8 @@ force-push to it. To undo something, open a PR that reverts it.
 3. Open a PR against `hildensia/bayesian_changepoint_detection:master`. Say what
    changes, why, and how you verified it. Include the numbers for a numerical
    change.
-4. Request the automated review the repository has enabled, or ask a person. Answer
-   every comment with a fix or with the reason it does not apply.
+4. Request the automated review the repository has enabled, or ask a person. Fix
+   what each comment raises, or answer why it does not apply.
 5. Merge when CI is green and the review is done. Squash a single logical change.
    Use a merge commit when the individual commits matter. Then delete the branch.
 
@@ -147,9 +141,9 @@ PyPI credentials, and review settings need the repository owner.
 5. Open a PR with these changes and merge it.
 6. Rehearse. `gh workflow run cd.yml -f target=none -f version=X.Y.Z` builds
    and checks the files and uploads nothing. `version` is the version in the
-   sdist name, so write `1.4.0rc1` for the pre-release `1.4.0-rc.1`. With `-f target=testpypi` the
-   workflow also uploads them to TestPyPI, and you can install the result in a
-   clean environment. TestPyPI accepts a version once.
+   sdist name, so write `1.4.0rc1` for the pre-release `1.4.0-rc.1`. With
+   `-f target=testpypi` the workflow also uploads them to TestPyPI, and you can
+   install the result in a clean environment. TestPyPI accepts a version once.
 7. Tag and create the GitHub release on the upstream repository, not on a fork.
    The PyPI publisher is bound to `hildensia/bayesian_changepoint_detection`.
    The tag is `v` and the version of the sdist name, so the tag of the
@@ -174,7 +168,7 @@ The release starts the `CD` workflow, which runs these steps in order.
 5. It attaches the five files to the GitHub release.
 
 On a platform without a wheel, `pip` builds the sdist, which needs a Rust
-toolchain. The install also needs a Torch wheel for that platform.
+toolchain. The install also needs a PyTorch wheel for that platform.
 
 The PyPI publisher of `bayesian-changepoint` is configured for this repository
 and the `cd.yml` workflow, with the environment left blank. The upload job runs

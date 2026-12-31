@@ -100,7 +100,7 @@ class NormalKnownVarianceReference(ArrayModel):
 
 
 class MultivariateTReference:
-    """Normal-Wishart model, Murphy (2007) eqs. 255-258, with ``W = I / dof``."""
+    """Normal-Wishart model, Murphy (2007) eqs. 251-254, 258, with ``W = I / dof``."""
 
     def __init__(self, dims, dof):
         self.dims = dims

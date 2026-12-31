@@ -2,8 +2,8 @@
 
 ## Which likelihood should I use?
 
-Pick the one that describes your data within a segment. All of them assume that
-the observations in a segment are independent draws from one distribution.
+Pick the one that describes your data within a segment. All of them assume
+independent draws from one distribution there.
 
 | Data | Likelihood | Online | Offline |
 |---|---|---|---|
@@ -15,7 +15,7 @@ the observations in a segment are independent draws from one distribution.
 | Vectors with zero mean, covariance changes | `FullCovarianceLikelihood` | no | yes |
 
 The online and offline classes share names but are different classes. Name them
-with their module, as in `online_likelihoods.StudentT`.
+with their module, as in `bcpd.online_likelihoods.StudentT`.
 
 Offline, `NormalKnownVariance` and `Poisson` also accept vectors and treat the
 dimensions as independent. `FullCovarianceLikelihood` misreads a change in mean
@@ -54,10 +54,10 @@ float64 data. A float32 value near 1e8 is already rounded to a multiple of 8.
 
 Try these in order:
 
-1. **Set the expected segment length.** `constant_hazard(lam)` expects one change
-   every `lam` points. A larger `lam` gives fewer detections and a slightly
-   longer delay. If very short segments are implausible, use
-   `negative_binomial_hazard(k, p)`, whose mean length is `k / p`.
+1. **Set the expected segment length.** `partial(bcpd.constant_hazard, lam)`
+   expects one change every `lam` points. A larger `lam` gives fewer detections
+   and a slightly longer delay. If very short segments are implausible, use
+   `partial(bcpd.negative_binomial_hazard, k, p)`, whose mean length is `k / p`.
 2. **Set how fast a new segment is accepted.** Small `kappa` and `alpha` let a few
    points establish a new segment. Larger values wait for more evidence.
 3. **Change how you read the output.** A larger `lag` in
@@ -65,8 +65,9 @@ Try these in order:
    `get_map_changepoints` drops starts that are too close together.
 
 Offline, the prior on segment length plays the role of the hazard.
-`const_prior(p=1/(T+1))` is flat, `geometric_prior(p=1/L)` expects length `L`,
-and `negative_binomial_prior` allows a peak.
+`partial(bcpd.const_prior, p=1/(T+1))` is flat,
+`partial(bcpd.geometric_prior, p=1/L)` expects length `L`, and
+`negative_binomial_prior` allows a peak.
 
 ## What if my data are not normally distributed?
 
@@ -85,12 +86,12 @@ autocorrelation, is not detected.
 
 ## Why are the two detectors one index apart?
 
-They use [different index conventions](usage.md#index-conventions).
+The offline detector reports the last point of the old segment, and the online
+one the first point of the new. See [Index conventions](usage.md#index-conventions).
 
 ## Why is it slow on my GPU?
 
 The online detector works on small tensors, and a GPU spends more time starting
-each step than computing it. See [Devices](devices.md).
-
-Versions up to 1.1.0 chose a GPU automatically. On those versions, pass
-`device="cpu"` to the likelihood and to the detector.
+each step than computing it. See [Devices](devices.md). Versions up to 1.1.0
+chose a GPU automatically. There, pass `device="cpu"` to the likelihood and to
+the detector.
