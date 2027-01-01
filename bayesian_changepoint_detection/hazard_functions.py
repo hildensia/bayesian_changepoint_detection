@@ -87,16 +87,40 @@ def constant_hazard(
     return torch.full_like(r, 1.0 / lam, dtype=torch.float32)
 
 
-@functools.lru_cache(maxsize=32)
-def _negative_binomial_hazard_table(k: int, p: float, size: int) -> torch.Tensor:
-    """Hazard for run lengths ``0 .. size-1`` (float64, CPU), cached."""
+def _negative_binomial_mode_bound(k: int, p: float) -> int:
+    """A length from which the pmf shrinks by ``_tail_ratio(p)`` per step.
+
+    ``pmf(m + 1) / pmf(m) = m (1 - p) / (m - k + 1)``, which is at most
+    ``(1 - p) / (1 - p / 2)`` for ``m >= 2 (k - 1) / p``.
+    """
+    return max(int(math.ceil(2 * (k - 1) / p)), 1)
+
+
+def _negative_binomial_tail(p: float) -> int:
+    """Lengths to sum beyond a block so that the rest is below 1e-18 of it.
+
+    Past ``_negative_binomial_mode_bound`` the pmf shrinks by at least
+    ``ratio = (1 - p) / (1 - p / 2)`` per step, so the terms beyond ``n``
+    more lengths sum to at most ``ratio^n / (1 - ratio)`` of one term of
+    the block.
+    """
     if p == 1.0:
-        tail = 1
-    else:
-        # Beyond this many extra lengths the pmf tail is below 1e-18 of the
-        # mass already counted (its terms shrink by (1 - p) per step).
-        tail = int(math.ceil(math.log(1e-18) / math.log1p(-p))) + k
-    lengths = torch.arange(1, size + tail + 1, dtype=torch.float64)
+        return 0
+    ratio = (1.0 - p) / (1.0 - p / 2)
+    return int(math.ceil(math.log(1e-18 * (1.0 - ratio)) / math.log(ratio)))
+
+
+@functools.lru_cache(maxsize=64)
+def _negative_binomial_hazard_block(k: int, p: float, lo: int, hi: int) -> torch.Tensor:
+    """Hazard for run lengths ``lo .. hi-1`` (float64, CPU), cached.
+
+    ``hi`` is at least ``_negative_binomial_mode_bound(k, p)``. The block
+    sums the pmf from length ``lo + 1`` through ``hi`` plus the tail, so
+    its values depend on ``k``, ``p`` and the block alone.
+    """
+    lengths = torch.arange(
+        lo + 1, hi + _negative_binomial_tail(p) + 1, dtype=torch.float64
+    )
     kk = torch.tensor(float(k), dtype=torch.float64)
     log_pmf = torch.full_like(lengths, float("-inf"))
     valid = lengths >= k
@@ -111,11 +135,28 @@ def _negative_binomial_hazard_table(k: int, p: float, size: int) -> torch.Tensor
     # log P(length >= m) for every m, as a reversed cumulative log-sum.
     log_survival = torch.flip(torch.logcumsumexp(torch.flip(log_pmf, [0]), 0), [0])
     # H(r) = P(length = r + 1 | length > r) = pmf(r + 1) / P(length >= r + 1)
-    log_hazard = log_pmf[:size] - log_survival[:size]
-    hazard = torch.exp(log_hazard)
+    size = hi - lo
+    hazard = torch.exp(log_pmf[:size] - log_survival[:size])
     # Beyond the support's end (p = 1 and r + 1 > k) the ratio is 0/0; a
     # segment that long cannot exist, so ending it has probability 1.
     return torch.nan_to_num(hazard, nan=1.0)
+
+
+@functools.lru_cache(maxsize=32)
+def _negative_binomial_hazard_table(k: int, p: float, size: int) -> torch.Tensor:
+    """Hazard for run lengths ``0 .. size-1`` (float64, CPU), cached.
+
+    The table is a chain of blocks whose bounds depend on ``k`` and ``p``
+    alone: one up to a power of two past the mode bound, then one per
+    doubling. A run length is in one block whatever ``size`` is, so its
+    hazard is the same number in every table.
+    """
+    hi = 1 << (_negative_binomial_mode_bound(k, p) - 1).bit_length()
+    blocks = [_negative_binomial_hazard_block(k, p, 0, hi)]
+    while hi < size:
+        blocks.append(_negative_binomial_hazard_block(k, p, hi, 2 * hi))
+        hi *= 2
+    return torch.cat(blocks)[:size]
 
 
 def negative_binomial_hazard(
@@ -137,7 +178,11 @@ def negative_binomial_hazard(
     geometric and the hazard is the constant ``p``, i.e.
     ``bcpd.constant_hazard(1 / p, r)``. With ``k > 1`` short segments are
     unlikely: ``H(r) = 0`` for ``r + 1 < k``, and the hazard rises toward
-    ``p`` as the run grows.
+    ``p`` as the run grows. With ``p = 1`` every segment has length ``k``:
+    ``H(r) = 0`` for ``r + 1 < k`` and ``H(k - 1) = 1``. A longer run has
+    probability 0 and its hazard is ``0 / 0``, for which the function
+    returns 1. The value at a run length does not depend on the other run
+    lengths of the call.
 
     Parameters
     ----------

@@ -42,6 +42,73 @@ def test_matches_scipy(k, p):
     np.testing.assert_allclose(hazard, expected, rtol=1e-6, atol=1e-9)
 
 
+@pytest.mark.math
+@pytest.mark.parametrize("k", [1, 2, 3, 5, 8])
+def test_p_one_is_a_point_mass_at_k(k):
+    # With p = 1 every segment has length k. A run of r < k - 1 observations
+    # cannot end with the next one, so H(r) = 0, and a run of k - 1 must, so
+    # H(k - 1) = 1. A longer run has probability 0, and its hazard is 0 / 0:
+    # the function returns 1 there. Up to 1.3.1 a call whose table of
+    # segment lengths stopped before k returned 1 at every run length.
+    for r in range(2 * k + 2):
+        expected = scipy_hazard(k, 1.0, r)
+        assert expected == (0.0 if r < k - 1 else 1.0)
+        one = negative_binomial_hazard(k, 1.0, torch.tensor([r]), device="cpu")
+        assert one.item() == expected
+        upto = negative_binomial_hazard(k, 1.0, r + 1, device="cpu")
+        assert upto[r].item() == expected
+
+
+@pytest.mark.math
+@pytest.mark.parametrize("k", [1, 2, 3, 5, 8])
+@pytest.mark.parametrize("p", [0.02, 0.3, 0.9, 0.999, 1.0])
+def test_a_call_on_one_run_length_matches_scipy(k, p):
+    # Run lengths up to 90: at p = 0.999 the survival function of scipy
+    # underflows to 0 near 100, where the hazard is still 0.999.
+    for r in [0, 1, 2, 3, 4, 7, 8, 15, 16, 40, 90]:
+        one = negative_binomial_hazard(k, p, torch.tensor([r]), device="cpu")
+        assert one.item() == pytest.approx(scipy_hazard(k, p, r), rel=1e-6, abs=1e-9)
+
+
+@pytest.mark.math
+@pytest.mark.parametrize("k, p", [(20, 0.02), (50, 0.05), (100, 0.05), (100, 0.01)])
+def test_a_shape_whose_mode_is_far_out_matches_scipy(k, p):
+    # The pmf rises up to length (k - 1) / p. Up to 1.3.1 the sum of the
+    # survival function could stop below it: at k = 100 and p = 0.05 a call
+    # on run length 1023 alone returned 4.1e-11 where the hazard is 1.6e-11.
+    # scipy takes the survival function from the incomplete beta function.
+    mode = int((k - 1) / p)
+    for r in [k - 1, k, mode // 4, mode // 2, mode, 2 * mode, 4 * mode]:
+        one = negative_binomial_hazard(k, p, torch.tensor([r]), device="cpu")
+        assert one.item() == pytest.approx(scipy_hazard(k, p, r), rel=1e-6, abs=1e-40)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("k, p", [(20, 0.02), (50, 0.05), (100, 0.05), (100, 0.01)])
+def test_one_hazard_per_run_length_with_a_mode_far_out(k, p):
+    whole = negative_binomial_hazard(k, p, 1 << 16, device="cpu")
+    for r in [0, k - 2, k - 1, k, 127, 1023, 4095, 8191, 40000, (1 << 16) - 1]:
+        one = negative_binomial_hazard(k, p, torch.tensor([r]), device="cpu")
+        assert one.item() == whole[r].item()
+        upto = negative_binomial_hazard(k, p, r + 1, device="cpu")
+        assert upto[r].item() == whole[r].item()
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize("k", [1, 2, 3, 5, 8])
+@pytest.mark.parametrize("p", [0.02, 0.3, 0.9, 0.999, 1.0])
+def test_a_run_length_has_one_hazard_whatever_else_is_in_the_call(k, p):
+    # The hazard is a function of the run length alone. The detectors call
+    # it on a growing range of run lengths, and the Rust backend calls it
+    # once on all of them.
+    whole = negative_binomial_hazard(k, p, 200, device="cpu")
+    for r in range(200):
+        one = negative_binomial_hazard(k, p, torch.tensor([r]), device="cpu")
+        assert one.item() == whole[r].item()
+        upto = negative_binomial_hazard(k, p, r + 1, device="cpu")
+        assert upto[r].item() == whole[r].item()
+
+
 @pytest.mark.behavior
 def test_is_the_conditional_probability_of_the_offline_prior():
     # Same closed-form pmf through a second code path (the offline prior),
