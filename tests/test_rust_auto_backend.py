@@ -11,6 +11,7 @@ run without the extension, where ``"auto"`` is always Torch.
 import warnings
 from functools import partial
 
+import numpy as np
 import pytest
 import torch
 
@@ -119,6 +120,23 @@ def test_auto_runs_rust_for_a_call_that_rust_supports(name):
     assert differ(results, run(SERIES, likelihood, "torch")) or name == "viterbi"
 
 
+@needs_rust
+def test_auto_calls_the_extension_for_the_best_path(monkeypatch):
+    # Both backends return the same path, so the results cannot show it.
+    calls = []
+    run_in_rust = _rust_backend.viterbi_changepoints
+
+    def spy(data, model):
+        calls.append(model)
+        return run_in_rust(data, model)
+
+    monkeypatch.setattr(_rust_backend, "viterbi_changepoints", spy)
+    ONLINE["viterbi"](
+        SERIES, partial(online_likelihoods.StudentT, device="cpu"), "auto"
+    )
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("name", ENTRY_POINTS)
 def test_auto_runs_torch_for_a_subclass_of_a_likelihood(name):
     run, _, subclass = ENTRY_POINTS[name]
@@ -158,17 +176,37 @@ def test_auto_runs_torch_for_data_that_require_a_gradient(name):
         # Torch broadcasts a mean per dimension and reads both halves of Psi0.
         partial(offline_likelihoods.StudentT, mu0=torch.zeros(2)),
         partial(offline_likelihoods.NormalKnownVariance, mu0=torch.zeros(2)),
+        partial(offline_likelihoods.StudentT, mu0=np.zeros(2)),
         partial(
             offline_likelihoods.MultivariateT,
             Psi0=torch.tensor([[2.0, 0.5], [0.4, 2.0]], dtype=torch.float64),
         ),
     ],
-    ids=["student-t-mu0", "normal-mu0", "asymmetric-psi0"],
+    ids=["student-t-mu0", "normal-mu0", "numpy-mu0", "asymmetric-psi0"],
 )
-def test_auto_runs_torch_for_a_prior_that_rust_cannot_hold(name, likelihood):
+def test_auto_runs_torch_for_parameters_that_rust_cannot_hold(name, likelihood):
     run = OFFLINE[name]
     assert_same(run(ROWS, likelihood, "auto"), run(ROWS, likelihood, "torch"))
     assert resolve_backend(ROWS, likelihood()) == "torch"
+
+
+@pytest.mark.parametrize("name", OFFLINE)
+def test_auto_runs_torch_for_a_parameter_that_requires_a_gradient(name):
+    mu0 = torch.tensor(0.5, dtype=torch.float64, requires_grad=True)
+    likelihood = partial(offline_likelihoods.StudentT, mu0=mu0)
+    results = OFFLINE[name](SERIES, likelihood, "auto")
+    results[0].sum().backward()
+    assert torch.isfinite(mu0.grad)
+    assert resolve_backend(SERIES, likelihood()) == "torch"
+
+
+@needs_rust
+@pytest.mark.parametrize("name", OFFLINE)
+def test_rust_rejects_a_parameter_that_requires_a_gradient(name):
+    mu0 = torch.tensor(0.5, dtype=torch.float64, requires_grad=True)
+    likelihood = partial(offline_likelihoods.StudentT, mu0=mu0)
+    with pytest.raises(ValueError, match="does not compute gradients"):
+        OFFLINE[name](SERIES, likelihood, "rust")
 
 
 @needs_rust
@@ -254,9 +292,21 @@ def test_resolve_backend_reads_the_likelihood_and_does_not_warn():
     online_changepoint_detection(SERIES, partial(constant_hazard, 50), likelihood)
 
 
-def test_resolve_backend_rejects_data_that_no_backend_takes():
+@pytest.mark.parametrize(
+    "likelihood",
+    [
+        offline_likelihoods.StudentT,
+        OfflineSubclass,
+        partial(online_likelihoods.StudentT, device="cpu"),
+    ],
+    ids=["offline", "subclass", "online"],
+)
+def test_resolve_backend_rejects_data_that_no_backend_takes(likelihood, monkeypatch):
     with pytest.raises(ValueError, match="at least one observation"):
-        resolve_backend(torch.zeros(0), offline_likelihoods.StudentT())
+        resolve_backend(torch.zeros(0), likelihood())
+    monkeypatch.setattr(_rust_backend, "_native", None)
+    with pytest.raises(ValueError, match="at least one observation"):
+        resolve_backend(torch.zeros(0), likelihood())
 
 
 def test_a_detector_names_the_backend_that_runs_it(monkeypatch):

@@ -67,10 +67,10 @@ class RustModel(NamedTuple):
 
 def _floats(*parameters) -> tuple[float, ...]:
     """The prior parameters of a scalar likelihood as floats. Torch
-    broadcasts a tensor that holds a value per dimension, and the extension
-    takes one value for every dimension."""
+    broadcasts a tensor or an array that holds a value per dimension, and
+    the extension takes one value for every dimension."""
     for parameter in parameters:
-        if isinstance(parameter, torch.Tensor) and parameter.numel() != 1:
+        if math.prod(getattr(parameter, "shape", ())) != 1:
             raise Unsupported(
                 "only one element tensors can be converted to Python scalars"
             )
@@ -292,8 +292,8 @@ def parse_offline_model(
     Raises ``Unsupported`` for a finite ``truncate`` and for a likelihood or
     a device that the extension does not support. ``device`` is the one the
     caller asked for, before the fallback of MPS to the CPU. The returned
-    function raises ``Unsupported`` for data that require a gradient, for
-    data without a value per observation and for prior parameters of a shape
+    function raises ``Unsupported`` for data or a prior parameter that
+    require a gradient, for data without a value per observation and for prior parameters of a shape
     the likelihood does not take.
     The extension checks the values of the numbers.
     """
@@ -330,7 +330,10 @@ def _read_offline_model(
             f"data must hold at least one value per observation, got shape "
             f"{list(data.shape)}"
         )
-    if data.requires_grad:
+    parameters = vars(likelihood_model).values()
+    if data.requires_grad or any(
+        isinstance(value, torch.Tensor) and value.requires_grad for value in parameters
+    ):
         raise Unsupported(
             'backend="rust" does not compute gradients; detach the data or use '
             'backend="torch"'

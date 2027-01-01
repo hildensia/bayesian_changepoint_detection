@@ -360,9 +360,10 @@ def resolve_backend(
     >>> bcpd.resolve_backend(torch.zeros(5), Mine())
     'torch'
     """
+    requested = _requested_device(device, likelihood_model)
+    _validate_data(ensure_tensor(data, device=requested), likelihood_model)
     if isinstance(likelihood_model, OnlineLikelihood):
-        device = _requested_device(device, likelihood_model)
-        call = rust_call("auto", parse_online_likelihood, likelihood_model, device)
+        call = rust_call("auto", parse_online_likelihood, likelihood_model, requested)
     else:
         call = rust_call(
             "auto", _parse_offline_call, data, likelihood_model, device, truncate
@@ -610,16 +611,17 @@ def offline_changepoint_detection(
       models that sum over dimensions give them a log likelihood of 0.
     - ``likelihood_model`` is read and not updated: no statistics are cached
       on it.
-    - A finite ``truncate``, data that require a gradient, a subclass of a
+    - A finite ``truncate``, data or a parameter of the likelihood that
+      require a gradient, a subclass of a
       likelihood and any device but the CPU raise ``ValueError``. An MPS
       request is not moved to the CPU. A missing extension raises
       ``ImportError``. Nothing falls back to Torch.
 
     **What** ``backend="auto"`` **runs.** Torch, if the extension is
     missing or cannot take the call: in the cases of the last item above,
-    for a prior parameter of a shape that only Torch broadcasts, for a
-    ``Psi0`` that is not finite and symmetric, and for data of shape
-    ``[T, 0]``. Rust for every other call. The choice reads the arguments,
+    for a parameter of the likelihood that requires a gradient or has a
+    shape that only Torch broadcasts, for a ``Psi0`` that is not finite and
+    symmetric, and for data of shape ``[T, 0]``. Rust for every other call. The choice reads the arguments,
     before the prior function is called, and ``resolve_backend`` returns it.
     Every other error in the list above reaches the caller: Torch does not
     run after Rust has rejected an input. The return values have the same

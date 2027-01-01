@@ -208,11 +208,12 @@ print(detector.backend)  # the same answer
 - The extension is not installed.
 - The likelihood is a subclass of a library class, or your own class.
 - The device is not the CPU.
-- An offline call has a finite `truncate`, data that require a gradient, or data
-  of shape `[T, 0]`.
-- An offline prior has a shape that only PyTorch takes: an `mu0` with one value
-  per dimension for `StudentT` or `NormalKnownVariance`, or a `mu0` or `Psi0`
-  that `MultivariateT` would broadcast, or a `Psi0` that is not symmetric.
+- An offline call has a finite `truncate`, data of shape `[T, 0]`, or data or a
+  likelihood parameter that require a gradient.
+- An offline likelihood has a parameter of a shape that only PyTorch takes: an
+  `mu0` with one value per dimension for `StudentT` or `NormalKnownVariance`, or
+  a `mu0` or `Psi0` that `MultivariateT` would broadcast, or a `Psi0` that is
+  not symmetric.
 
 The library chooses from the arguments, before it computes anything.
 `bcpd.resolve_backend(data, likelihood)` returns the choice for a call to one of
@@ -220,7 +221,14 @@ the four functions, and takes `truncate` and `device` if the call has them. A
 detector has the choice in `detector.backend`.
 
 `"auto"` does not run PyTorch after Rust has rejected an input. A hazard outside
-`[0, 1]` or an invalid prior raises `ValueError`, as with `backend="rust"`.
+`[0, 1]` or an invalid likelihood parameter raises `ValueError`, as with
+`backend="rust"`. Two errors do not depend on the arguments alone, so `"auto"`
+can raise them where PyTorch runs:
+
+- A streaming detector on Rust calls the hazard function on the run lengths
+  `0 .. 1023` when you create it. A function that fails there raises.
+- With `MultivariateT` and `max_run_length`, a detector on Rust raises
+  `MemoryError` if its state does not fit.
 
 The return values have the same types, dtypes, and shapes on both backends. The
 numbers and some behavior differ, as the lists on this page say. So these can
@@ -354,8 +362,8 @@ The backends differ in these ways:
   dimensions give such data a log likelihood of 0.
 - Rust raises `MemoryError` when its transition matrix of `4 n^2` bytes does not
   fit, where PyTorch raises `RuntimeError` for a table that does not fit.
-- Rust raises `ValueError` for a finite `truncate` and for data that require a
-  gradient. It does not move an MPS request to the CPU.
+- Rust raises `ValueError` for a finite `truncate` and for data or a likelihood
+  parameter that require a gradient. It does not move an MPS request to the CPU.
 - `offline_changepoint_marginals` on Rust needs memory proportional to `T` at
   every length.
 

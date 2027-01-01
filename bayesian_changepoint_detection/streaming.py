@@ -74,7 +74,10 @@ class OnlineChangepointDetector:
         two backends differ. ``"auto"`` chooses Rust if the extension is
         installed and supports the model, and Torch otherwise. The choice
         is made once, when the detector is created, and the attribute
-        ``backend`` holds it as ``"rust"`` or ``"torch"``. A detector on
+        ``backend`` holds it as ``"rust"`` or ``"torch"``. It does not
+        depend on the hazard function, so a function that fails on the run
+        lengths ``0 .. 1023`` raises on Rust where Torch runs a shorter
+        stream. A detector on
         Rust reads the prior and ``partial(constant_hazard, lam)`` once,
         when it is created, so an invalid ``lam`` raises there and not at
         the first update. It calls
