@@ -218,13 +218,30 @@ The offline functions match in these ways:
 - The sum over segment ends is exact. There is no `truncate`.
 - The same entries are finite, including those below `exp(-745)`, and a suffix
   with zero evidence gives `-inf` and never NaN.
-- `SegmentStudentT` and `SegmentNormalKnownVariance` take prefix sums on the
-  data minus their mean, and `SegmentMultivariateT` takes every observation
-  minus the first one of its row. So data near `1e10` keep their marginal
-  likelihoods.
+- Data near `1e10` keep their marginal likelihoods. `SegmentStudentT` and
+  `SegmentNormalKnownVariance` take prefix sums on the data minus their mean,
+  and `SegmentMultivariateT` takes every observation minus the first one of
+  its row. A regime far from the mean of the series is under "What differs
+  from the Python detectors".
 - `SegmentPoisson` takes prefix sums of the raw counts and of the logarithms
   of their factorials, as the Python class does, and the factorials are part
-  of the value.
+  of the value. Both take `lgamma(alpha + S) - lgamma(alpha)` and
+  `alpha ln(beta) - (alpha + S) ln(beta + m)` without the cancellation of a
+  large `alpha`. With `alpha0 = 1e6`, over every segment of a series of 60
+  counts, the crate is within 9.5e-13 nats of 60-digit arithmetic and the
+  Python class within 9.7e-13.
+- `SegmentIndependentFeatures`, `SegmentFullCovariance` and the Python
+  classes take a row relative to its first observation, and the scatter
+  around the mean grows by one non-negative term per observation. On a
+  series with level shifts of 300 standard deviations both backends stay
+  within 4.5e-11 nats of exact arithmetic. On the three series of
+  `tests/test_offline_distant_regimes.py` with a regime at `1e8` next to one
+  at 0 both stay within 4.5e-13 nats.
+- `SegmentFullCovariance` and the Python class factor `v0 I` plus the
+  scatter matrix for every segment, in `O(dims^3)` operations, because the
+  prior variance `v0` changes with the segment. `v0` is at least the trace of
+  the scatter over the number of values, so the condition number of the sum
+  is at most that number plus 1, and the factor exists.
 
 ## What differs from the Python detectors
 
@@ -355,32 +372,37 @@ classes in these ways:
   and rounds the sums.
 - Both backends reject a value that is negative or has a fractional part. The
   error of the crate, `Error::NotACount`, names its position.
+- `SegmentStudentT` and `SegmentNormalKnownVariance` take the scatter of a
+  segment as a difference of prefix sums of the data minus the mean of the
+  series. The difference cancels in a segment far from that mean. The Python
+  classes take the scatter relative to the first observation of the segment,
+  as `SegmentIndependentFeatures` does. On the series of
+  `tests/test_offline_distant_regimes.py` with a noisy regime at `1e8` next
+  to one at 0, the crate is off by up to 0.65 nats (`SegmentStudentT`) and
+  12 nats (`SegmentNormalKnownVariance`) against exact arithmetic. The
+  Python classes are within 1.1e-13 nats and within 4.2e-16 of the value.
 - `SegmentPoisson` takes `lgamma(alpha + S) - lgamma(alpha)` from the
-  `log_rising` of the online `Poisson`, and
-  `alpha ln(beta) - (alpha + S) ln(beta + m)` as
-  `-alpha ln(1 + m / beta) - S ln(beta + m)`. The Python class subtracts the
-  terms as written. With `alpha0 = 1e6` they are near `1.3e7`: over every
-  segment of a series of 60 counts the Python class is off by up to 3.0e-9
-  nats against 60-digit arithmetic, and the crate by 9.5e-13.
+  `log_rising` of the online `Poisson`, which multiplies the factors for a
+  count up to 16. The Python class takes the difference of two `lgamma`
+  values below a shape of 1,000 and Stirling's series from there.
 - With counts near `1e10` the terms of the Poisson marginal are near `1e13`
   on both backends. On the segments of `tests/test_offline_large_offsets.py`
   the crate is within 3.3e-12 of the value, relative, and the Python class
-  within 4.8e-12.
+  within 3.4e-12.
 
 `SegmentMultivariateT` differs from the Python class in these ways:
 
-- It keeps no prefix sums. A row holds the Cholesky factor of the prior scale
-  matrix plus the scatter of the segment, and each observation adds one term
-  of rank one to it, with the plane rotations of the online `MultivariateT`.
-  One segment costs `O(dims^2)` operations. The Python class takes the scatter
-  as a difference of prefix sums of outer products and factors it per segment.
-- That difference can come out indefinite to rounding, for example with a
-  regime at `1e8` next to one at 0. The Python class then sets the negative
-  eigenvalues of the scatter to 0, and falls back to `slogdet` if the
-  factorization still fails. The sum of the crate has no negative term, so it
-  needs no fallback. On the three such series of
-  `tests/test_offline_large_offsets.py` the crate stays within 4.4e-11 of the
-  exact value, relative, and the Python class is off by 30 to 51 nats.
+- A row holds the Cholesky factor of the prior scale matrix plus the scatter
+  of the segment, and each observation adds one term of rank one to it, with
+  the plane rotations of the online `MultivariateT`. One segment costs
+  `O(dims^2)` operations. The Python class sums the same terms of rank one
+  along the row and factors the sum per segment. Where a pivot of that factor
+  has lost digits, it factors the row again with QR decompositions that join
+  the factors of the terms in `log2(m)` rounds.
+- A segment that holds a regime at `1e8` and one at 0 has a scale matrix of
+  condition number near `1e16`. On the three such series of
+  `tests/test_offline_distant_regimes.py` the crate stays within 1.8e-10 of
+  the exact value, relative, and the Python class within 1.3e-9.
 - `SegmentMultivariateT::new` rejects `dof` at or below `dims - 1`, a `kappa`
   that is not positive and finite, a `mu` that is not finite and a scale
   matrix whose lower triangle has no Cholesky factor. The Python package
@@ -393,22 +415,6 @@ classes in these ways:
 Python classes `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`
 in these ways:
 
-- They keep no prefix sums. A row takes its observations relative to the
-  first one, and the scatter around the mean grows by one non-negative term
-  per observation. The Python classes take the scatter as a difference of
-  prefix sums of the data minus the mean of the series. On a series with
-  level shifts of 300 standard deviations the crate stays within 3.9e-14 nats
-  of exact arithmetic and the Python classes within 2.9e-7. On the three
-  series of `tests/test_offline_large_offsets.py` with a regime at `1e8` next
-  to one at 0 the crate stays within 4.5e-13 nats, and the Python classes
-  are off by 19 to 130 nats on the two with noise.
-- `SegmentFullCovariance` factors `v0 I` plus the scatter matrix for every
-  segment, in `O(dims^3)` operations, because the prior variance `v0` changes
-  with the segment. `v0` is at least the trace of the scatter over the number
-  of values, so the condition number of the sum is at most that number plus
-  1, and the factor exists. The Python class sets the negative eigenvalues
-  of its scatter to 0 when the factorization fails, and falls back to
-  `slogdet` if it still fails.
 - Both constructors reject a series whose squares overflow `f64`, with
   `Error::SquaresOverflow`. The Python classes return `-inf` for every
   segment.
@@ -513,9 +519,12 @@ The offline recursions are `f64` only:
 | Enumeration in log space, entries below `exp(-745)` | independent math | 4.5e-13 |
 | Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 5.6e-9 |
 
-On the series of the last row, the prefix sums of both backends lose digits.
-Against exact sums, the segment log likelihoods of both are off by up to 1.6e-8
-over a sample of the table (every 7th start, every 11th end).
+The Torch tables of the last row in the committed fixture are from version
+1.3.1, whose prefix sums lost digits on that series as those of the crate do.
+`make_fixtures.py` now writes them from a Torch that does not. Against exact sums, the
+segment log likelihoods of both were off by up to 1.6e-8 over a sample of the
+table (every 7th start, every 11th end). The Python class is now within
+2.3e-12.
 The tables of the other five models are compared with Torch in the Python
 suite only (`tests/test_rust_offline_backend.py`).
 

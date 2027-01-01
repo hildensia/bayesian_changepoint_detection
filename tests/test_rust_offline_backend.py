@@ -38,23 +38,23 @@ from tests._backends import needs_rust
 from tests.test_offline_transition_rows import _jumps
 
 # Largest difference of a log value between the backends, measured on the
-# series below: 3.4e-12 on the benchmark series, 9.2e-9 with level shifts of
-# 300 standard deviations (in P, where the prefix sums of both backends lose
-# digits), and 1.6e-12 at an offset of 1e10. With MultivariateT: 6.4e-12,
-# 1.9e-8 (in Q, where the prefix sums of Torch lose digits) and 3.3e-12.
-# With NormalKnownVariance: 3.4e-12, 1.1e-8 and 1.6e-12. With Poisson: 2.2e-11
-# on the benchmark counts, and 1.6e-9 on counts whose rate goes from 3 to
-# 3,000, where the terms of the marginal are near 5e6. With one of these
-# three models or StudentT on 5 dimensions: 3.3e-11. With
-# IndependentFeaturesLikelihood and FullCovarianceLikelihood: 3.7e-11, 7.1e-7
-# with the level shifts (Torch is off by up to 2.9e-7 from exact sums there,
-# and Rust by 3.9e-14) and 7.3e-12 at the offset.
+# series below: 4.1e-12 on the benchmark series, 6.8e-8 with level shifts of
+# 300 standard deviations (in Pcp, where the prefix sums of Rust lose digits:
+# against exact sums Rust is off by up to 1.6e-8 in P and Torch by 2.3e-12),
+# and 1.6e-12 at an offset of 1e10. With MultivariateT: 7.3e-12, 1.3e-9 (in
+# P, where Torch factors a sum that has lost digits) and 3.3e-12. With
+# NormalKnownVariance: 3.9e-12, 4.5e-8 (the prefix sums of Rust again) and
+# 1.4e-12. With Poisson: 1.5e-11 on the benchmark counts, and 1.4e-9 on
+# counts whose rate goes from 3 to 3,000, where the terms of the marginal
+# are near 5e6. With one of these three models or StudentT on 5 dimensions:
+# 2.5e-11. With IndependentFeaturesLikelihood and FullCovarianceLikelihood:
+# 3.6e-11, 4.2e-11 with the level shifts and 7.3e-12 at the offset.
 TOLERANCE = {
     "benchmark-1000": 1e-10,
     "jumps-450": 1e-7,
     "offset-1e10": 1e-10,
     "mv-benchmark-600": 1e-10,
-    "mv-jumps-450": 1e-7,
+    "mv-jumps-450": 1e-8,
     "mv-offset-1e10": 1e-10,
     "normal-benchmark-1000": 1e-10,
     "normal-jumps-450": 1e-7,
@@ -65,16 +65,16 @@ TOLERANCE = {
     "normal-columns-benchmark-600": 1e-10,
     "poisson-columns-benchmark-600": 1e-10,
     "independent-benchmark-600": 1e-10,
-    "independent-jumps-450": 1e-5,
+    "independent-jumps-450": 1e-10,
     "independent-offset-1e10": 1e-10,
     "full-benchmark-600": 1e-10,
-    "full-jumps-450": 1e-5,
+    "full-jumps-450": 1e-10,
     "full-offset-1e10": 1e-10,
 }
 
 # Largest difference of a marginal probability between the backends, where
-# it is above 1e-10. Measured: 4.3e-10, from the error of Torch above.
-SUMS_TOLERANCE = {"independent-jumps-450": 1e-8, "full-jumps-450": 1e-8}
+# it is above 1e-10. Measured: 1.1e-10, from the error of Rust above.
+SUMS_TOLERANCE = {"jumps-450": 1e-9}
 
 PRIORS = {
     "const": lambda n: partial(const_prior, p=1.0 / (n + 1)),

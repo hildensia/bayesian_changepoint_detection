@@ -3,12 +3,14 @@ Offline marginals stay exact for data far from zero (issue #55).
 
 Each offline likelihood is compared with its closed form evaluated on exact
 rational sufficient statistics (``tests/_exact_marginals.py``) at data
-offsets up to 1e10, with the prior mean at 0 and at the data. Before the
-prefix sums were centered, the errors at an offset of 1e8 were 44 nats
-(StudentT, prior mean at the data), 17 (MultivariateT), 16
-(FullCovariance) and 1.6 (IndependentFeatures). ``NormalKnownVariance``
-meets the same bound; ``Poisson`` is checked against 60-digit arithmetic
-with a bound set by the float64 rounding of its lgamma terms (see its test).
+offsets up to 1e10, with the prior mean at 0 and at the data.
+``tests/test_offline_distant_regimes.py`` has the series whose regimes sit
+at different levels. Before the prefix sums were centered, the errors at an
+offset of 1e8 were 44 nats (StudentT, prior mean at the data), 17
+(MultivariateT), 16 (FullCovariance) and 1.6 (IndependentFeatures).
+``NormalKnownVariance`` meets the same bound; ``Poisson`` is checked against
+60-digit arithmetic with a bound set by the float64 rounding of its lgamma
+terms (see its test).
 
 Every likelihood but the univariate ``StudentT`` is checked on both backends
 too, through the table ``P`` of ``offline_changepoint_detection``.
@@ -25,7 +27,6 @@ from bayesian_changepoint_detection import offline_changepoint_detection
 from bayesian_changepoint_detection import offline_likelihoods as off
 from bayesian_changepoint_detection.priors import const_prior
 from tests import _exact_marginals as exact
-from tests._backends import needs_rust
 
 pytestmark = pytest.mark.math
 
@@ -90,23 +91,6 @@ def test_multivariate_t_on_both_backends(offset, prior_at_data, backend):
         assert_close(P[t, s - 1].item(), expected)
 
 
-@needs_rust
-@pytest.mark.parametrize("noise", [0.0, 1e-3, 1.0])
-def test_multivariate_t_across_distant_regimes_on_rust(noise):
-    # A regime at 1e8 next to one at 0. The scatter matrix that Torch takes
-    # as a difference of prefix sums is indefinite to rounding here, and its
-    # log marginals are off by 30 to 51 nats on these three series. The Rust
-    # backend adds one term of rank one per observation and is off by at
-    # most 4.4e-11 of the value (3.9e-8 nats).
-    gen = torch.Generator().manual_seed(3)
-    data = noise * torch.randn(40, 2, generator=gen, dtype=torch.float64)
-    data[20:] += 1e8
-    P = segment_table(data, off.MultivariateT(device="cpu"), "rust")
-    for t, s in [(0, 20), (20, 40), (22, 35), (0, 40), (15, 25), (25, 26)]:
-        expected = exact.multivariate_t(data[t:s].tolist(), 1.0, 3.0, [0.0, 0.0], PSI0)
-        assert abs(P[t, s - 1].item() - expected) <= 1e-9 * max(1.0, abs(expected))
-
-
 @pytest.mark.parametrize("offset", OFFSETS)
 def test_independent_features(offset):
     data = series(offset, dims=3, seed=2)
@@ -161,8 +145,8 @@ def test_poisson(offset):
     # float64 formula carries their rounding: measured 5e-12 relative
     # (7e-3 nats on a log marginal of -1e9 at counts of 1e10), far below any
     # evidence difference between segmentations. The bound is set there,
-    # ten times looser than for the Normal models, whose cancellation the
-    # centered prefix sums remove.
+    # ten times looser than for the Normal models, which take their sums
+    # relative to the first observation of a segment and do not cancel.
     counts = counts_near(offset)
     model = off.Poisson(alpha0=1.0, beta0=0.1, device="cpu")
     for t, s in SEGMENTS:
@@ -173,7 +157,7 @@ def test_poisson(offset):
 
 @pytest.mark.parametrize("offset", [0.0, *OFFSETS])
 def test_poisson_on_both_backends(offset, backend):
-    # The bound of test_poisson. Measured, relative: 4.8e-12 on Torch and
+    # The bound of test_poisson. Measured, relative: 3.4e-12 on Torch and
     # 3.3e-12 on Rust.
     counts = counts_near(offset)
     P = segment_table(counts, off.Poisson(alpha0=1.0, beta0=0.1, device="cpu"), backend)
@@ -182,15 +166,15 @@ def test_poisson_on_both_backends(offset, backend):
         assert abs(P[t, s - 1].item() - expected) <= 1e-11 * max(1.0, abs(expected))
 
 
-@needs_rust
-def test_poisson_with_a_large_prior_shape_on_rust():
+def test_poisson_with_a_large_prior_shape(backend):
     # With alpha0 = 1e6 the terms lgamma(alpha0 + S) and lgamma(alpha0) are
     # near 1.3e7, and so are alpha0 log(beta0) and (alpha0 + S) log(beta0 + n).
-    # Torch subtracts them. Over every segment of this series it is off by up
-    # to 3.0e-9 nats. The Rust backend takes both differences without the
-    # cancellation and is off by at most 9.5e-13.
+    # Up to 1.3.1 Torch subtracted them, and over every segment of this
+    # series it was off by up to 3.0e-9 nats. Both backends take the two
+    # differences without the cancellation. Measured over every segment:
+    # at most 9.7e-13 nats on Torch and 9.5e-13 on Rust.
     counts = counts_near(0.0)
-    P = segment_table(counts, off.Poisson(alpha0=1e6, beta0=2e5, device="cpu"), "rust")
+    P = segment_table(counts, off.Poisson(alpha0=1e6, beta0=2e5, device="cpu"), backend)
     for t, s in [*SEGMENTS, (0, 1), (20, 21), (3, 50)]:
         expected = exact.poisson(counts[t:s].tolist(), 1e6, 2e5)
         assert abs(P[t, s - 1].item() - expected) <= 1e-10
@@ -224,32 +208,11 @@ XUAN_MURPHY = {
 }
 
 
-@needs_rust
-@pytest.mark.parametrize("noise", [0.0, 1e-3, 1.0])
-@pytest.mark.parametrize("model", XUAN_MURPHY)
-def test_xuan_murphy_models_across_distant_regimes_on_rust(model, noise):
-    # A regime at 1e8 next to one at 0. Torch takes the scatter of a segment
-    # as a difference of prefix sums of the data minus the mean of the
-    # series, 5e7 away from both regimes. With noise its log marginals are
-    # off by 19 to 130 nats on these series. The Rust backend takes the
-    # scatter relative to the first observation of the segment and is off by
-    # at most 3.5e-15 of the value (4.5e-13 nats). The constant series has
-    # the floor of the prior variance, and both backends are within 4.5e-13
-    # nats on it.
-    likelihood, reference = XUAN_MURPHY[model]
-    gen = torch.Generator().manual_seed(3)
-    data = noise * torch.randn(40, 2, generator=gen, dtype=torch.float64)
-    data[20:] += 1e8
-    P = segment_table(data, likelihood(device="cpu"), "rust")
-    for t, s in [(0, 20), (20, 40), (22, 35), (0, 40), (15, 25), (25, 26)]:
-        assert_close(P[t, s - 1].item(), reference(data[t:s].tolist()))
-
-
 @pytest.mark.parametrize("offset", OFFSETS)
 @pytest.mark.parametrize("model", ["student_t", "normal_known_variance", "poisson"])
 def test_two_dimensions_on_both_backends(model, offset, backend):
     # The log marginals of the dimensions are summed. Measured, relative:
-    # 1.9e-15 for StudentT, 4.4e-16 for NormalKnownVariance and 4.0e-12 for
+    # 1.9e-15 for StudentT, 4.4e-16 for NormalKnownVariance and 5.3e-12 for
     # Poisson, whose bound is that of test_poisson.
     if model == "poisson":
         data = torch.stack([counts_near(offset), counts_near(offset).flip(0)], dim=1)
