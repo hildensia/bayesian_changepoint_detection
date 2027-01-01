@@ -1,7 +1,7 @@
 //! The run-length recursion, one observation at a time.
 
 use crate::error::Error;
-use crate::hazard::Hazard;
+use crate::hazard::{Hazard, LogHazard};
 use crate::likelihood::Likelihood;
 use crate::real::Real;
 
@@ -52,9 +52,7 @@ pub struct OnlineDetector<T: Real, H: Hazard, L: Likelihood<T>> {
     likelihood: L,
     max_run_length: Option<usize>,
     observations: usize,
-    /// `ln H(r)` and `ln(1 - H(r))`, indexed by run length.
-    log_hazard: Vec<T>,
-    log_survival: Vec<T>,
+    log_hazard: LogHazard<T>,
     /// The state: `ln P(r)`, and `P(r)` for callers.
     log_posterior: Vec<T>,
     posterior: Vec<T>,
@@ -89,8 +87,7 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
             likelihood,
             max_run_length,
             observations: 0,
-            log_hazard: Vec::new(),
-            log_survival: Vec::new(),
+            log_hazard: LogHazard::new(),
             log_posterior: vec![T::ZERO],
             posterior: vec![T::ONE],
             map_run_length: 0,
@@ -141,7 +138,7 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
         self.likelihood.check(x).map_err(|why| why.at(index))?;
         let tracked = self.log_posterior.len();
         let kept = (tracked + 1).min(self.limit());
-        self.extend_hazard(tracked)?;
+        self.log_hazard.extend(&self.hazard, tracked)?;
         self.likelihood.reserve(kept)?;
 
         self.terms.resize(tracked, T::ZERO);
@@ -168,9 +165,9 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
         for r in 0..tracked {
             let joint = self.log_posterior[r] + self.terms[r];
             if r + 1 < kept {
-                self.next_log_posterior[r + 1] = joint + self.log_survival[r];
+                self.next_log_posterior[r + 1] = joint + self.log_hazard.survival[r];
             }
-            let term = joint + self.log_hazard[r];
+            let term = joint + self.log_hazard.end[r];
             self.terms[r] = term;
             if term > peak {
                 peak = term;
@@ -292,7 +289,8 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
         // Reading ahead only saves work in `update`, so it stops where a
         // table ends. The update that needs the next value reports it.
         let defined = self.hazard.run_lengths().unwrap_or(usize::MAX);
-        self.extend_hazard(hazard_values.min(defined))?;
+        self.log_hazard
+            .extend(&self.hazard, hazard_values.min(defined))?;
         self.likelihood.reserve(run_lengths)?;
         for buffer in [
             &mut self.log_posterior,
@@ -302,26 +300,6 @@ impl<T: Real, H: Hazard, L: Likelihood<T>> OnlineDetector<T, H, L> {
             &mut self.terms,
         ] {
             buffer.reserve(run_lengths.saturating_sub(buffer.len()));
-        }
-        Ok(())
-    }
-
-    /// Evaluates the hazard for run lengths up to `run_lengths - 1`.
-    fn extend_hazard(&mut self, run_lengths: usize) -> Result<(), Error> {
-        for run_length in self.log_hazard.len()..run_lengths {
-            if self
-                .hazard
-                .run_lengths()
-                .is_some_and(|defined| run_length >= defined)
-            {
-                return Err(Error::HazardUndefined { run_length });
-            }
-            let value = self.hazard.probability(run_length);
-            if !(0.0..=1.0).contains(&value) {
-                return Err(Error::HazardOutOfRange { run_length, value });
-            }
-            self.log_hazard.push(T::from_f64(value.ln()));
-            self.log_survival.push(T::from_f64((-value).ln_1p()));
         }
         Ok(())
     }

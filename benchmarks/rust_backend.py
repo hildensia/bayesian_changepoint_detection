@@ -41,6 +41,9 @@ state, ``bcpd.online_likelihoods.StudentT(0.1, 0.1, 1, 0)``, 1 thread):
 - ``online_nb``, ``update_nb`` and ``update_many_nb``: the first three with
   ``partial(bcpd.negative_binomial_hazard, 3, 3 / mean)`` for the same mean
   segment length, which the Rust backend takes as a table of its values.
+- ``viterbi``: ``viterbi_changepoints`` with the series, the likelihood and
+  the hazard of ``online``. The scores of Torch are float32, and those of
+  Rust are float64.
 
 Offline workloads (the same series, float64 throughout, the default
 ``bcpd.offline_likelihoods.StudentT`` and
@@ -129,6 +132,8 @@ CASES = [
     ("online_nb", 5000, ("torch", "rust")),
     ("update_nb", 10_000, ("torch", "rust")),
     ("update_many_nb", 10_000, ("torch", "rust")),
+    ("viterbi", 1000, ("torch", "rust")),
+    ("viterbi", 5000, ("torch", "rust")),
     ("offline", 500, ("torch", "rust")),
     ("offline", 1000, ("torch", "rust")),
     ("offline", 2000, ("torch", "rust")),
@@ -303,6 +308,15 @@ def _online(backend, data, likelihood=_student_t, hazard=_constant):
     )
 
 
+def _viterbi(backend, data, likelihood=_student_t, hazard=_constant):
+    return bayesian_models.viterbi_changepoints(
+        data,
+        hazard(len(data) / 4),
+        likelihood(),
+        backend=backend,
+    )
+
+
 def _online_v04(data):
     return bayesian_models.online_changepoint_detection(
         data,
@@ -339,6 +353,8 @@ def _runner(side, workload, clock):
     model = {"likelihood": likelihood, "hazard": HAZARDS.get(suffix, _constant)}
     if workload == "online":
         return partial(_online, side, **model)
+    if workload == "viterbi":
+        return partial(_viterbi, side, **model)
     if workload in OFFLINE:
         run = _offline if workload == "offline" else _marginals
         return partial(run, side, likelihood=OFFLINE_MODELS[suffix])
@@ -362,6 +378,8 @@ def _detections(workload, output):
     workload, _ = _split(workload)
     if workload == "online":
         return online_starts(np.asarray(output[0]))
+    if workload == "viterbi":
+        return output[1].tolist()
     if workload == "offline":
         return offline_starts(output[2].exp().sum(0).numpy())
     if workload == "marginals":
@@ -671,11 +689,31 @@ def offline_agreement(suffix, lengths):
         print(f"offline{suffix} {n_obs}: {line}, same detections {same}")
 
 
+def viterbi_agreement():
+    """Whether the backends return the same path on the benchmark series,
+    with every online likelihood and with both hazards."""
+    for suffix, (likelihood, series) in MODELS.items():
+        if likelihood is None:
+            continue
+        model = {"likelihood": likelihood, "hazard": HAZARDS.get(suffix, _constant)}
+        for n_obs in (1000, 5000):
+            data = torch.as_tensor(series(n_obs)[0])
+            path, changepoints = _viterbi("torch", data, **model)
+            same = path.equal(_viterbi("rust", data, **model)[0])
+            print(
+                f"viterbi{suffix} {n_obs}: same path {same}, "
+                f"changepoints {changepoints.tolist()}"
+            )
+
+
 def agreement(args):
     """The largest difference of a probability between the backends on the
     benchmark series, over every entry of ``R`` and every update."""
     torch.set_num_threads(1)
     chosen = {_split(workload) for workload in args.workloads}
+    if ("viterbi", "") in chosen:
+        viterbi_agreement()
+        chosen.remove(("viterbi", ""))
     for suffix in OFFLINE_MODELS:
         if {("offline", suffix), ("marginals", suffix)} & chosen:
             short = suffix in ("_mv", "_independent", "_full")
@@ -939,6 +977,30 @@ def scalar_breakdown(show):
         )
 
 
+def viterbi_breakdown(show):
+    """The kernel of ``viterbi_changepoints`` and the public function above
+    it, next to the kernel of the online detector, which scores the same
+    pairs of an observation and a run length in float32."""
+    prior = ("student_t", 0.1, 0.1, 1.0, 0.0)
+    for n_obs in (1000, 5000):
+        x = make_data(n_obs)[0][:, None]
+        data = torch.as_tensor(x[:, 0])
+        print(f"viterbi {n_obs}")
+        show(
+            "ms",
+            1e3,
+            {
+                "kernel": lambda x=x, n=n_obs: native.viterbi_changepoints(
+                    x, n / 4, prior
+                ),
+                "the public function": lambda data=data: _viterbi("rust", data),
+                "kernel of the online detector (no matrix)": lambda x=x, n=n_obs: (
+                    native.OnlineDetector(n / 4, prior).update_many(x)
+                ),
+            },
+        )
+
+
 def breakdown(args):
     """Times the layers of the Rust backend on one series, alternating."""
     torch.set_num_threads(1)
@@ -967,6 +1029,8 @@ def breakdown(args):
         multivariate_breakdown(show)
     if {"online_normal", "online_poisson"} & set(args.workloads):
         scalar_breakdown(show)
+    if "viterbi" in args.workloads:
+        viterbi_breakdown(show)
     if not {"online", "update", "update_many"} & set(args.workloads):
         return
     prior = ("student_t", *prior)

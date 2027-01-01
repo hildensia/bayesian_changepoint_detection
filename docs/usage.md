@@ -86,8 +86,8 @@ returns the most probable run length after each.
 
 ## Rust backend (experimental)
 
-Both online detectors can run in a compiled extension module instead of
-PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
+Both online detectors and `viterbi_changepoints` can run in a compiled
+extension module instead of PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
 neither backend falls back to the other. The offline functions take
 [the same argument](#on-the-rust-backend).
 
@@ -114,6 +114,19 @@ supports `bcpd.online_likelihoods.StudentT`,
 `bcpd.online_likelihoods.NormalKnownVariance`, `bcpd.online_likelihoods.Poisson`,
 and `bcpd.online_likelihoods.MultivariateT`. Any other likelihood raises
 `ValueError`.
+
+`viterbi_changepoints` takes `backend="rust"` too, with the same likelihoods:
+
+```python
+_, starts_rust = bcpd.viterbi_changepoints(data, hazard, prior(), backend="rust")
+print(starts_rust)  # tensor([ 50, 100])
+```
+
+Rust keeps the scores of the paths in float64, and PyTorch in float32. On the
+benchmark series both return the same path, and Rust took
+[1/27 of the time of PyTorch on 1,000 points and 1/9 on 5,000](performance.md#rust-backend-against-pytorch).
+The [API reference](api/detectors.md#bayesian_changepoint_detection.bayesian_models.viterbi_changepoints)
+lists the differences.
 
 The hazard can be any function. Rust reads `partial(bcpd.constant_hazard, lam)`
 as the number `lam`. It calls any other hazard function in Python, on all the

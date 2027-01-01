@@ -1279,6 +1279,8 @@ def viterbi_changepoints(
     hazard_function: Callable[[torch.Tensor], torch.Tensor],
     likelihood_model: OnlineLikelihood,
     device: Optional[Union[str, torch.device]] = None,
+    *,
+    backend: str = "torch",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Most probable run-length path (Viterbi / max-product) under the BOCPD model.
@@ -1300,6 +1302,12 @@ def viterbi_changepoints(
         Fresh online likelihood model (it is consumed by this call).
     device : str, torch.device, or None, optional
         Device to place tensors on; defaults to the likelihood's device.
+    backend : {"torch", "rust"}, optional
+        ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
+        (experimental) runs it in the extension module ``_native``, on the
+        CPU, for the ``StudentT``, ``NormalKnownVariance``, ``Poisson`` or
+        ``MultivariateT`` of ``online_likelihoods`` and any hazard function.
+        See Notes.
 
     Returns
     -------
@@ -1340,13 +1348,47 @@ def viterbi_changepoints(
     O(T^2) total, like the forward pass). Versions 1.0.x summed over ``r``
     in the second line, which is neither the forward pass nor Viterbi, and
     looped over ``r`` in Python.
+
+    **What differs with** ``backend="rust"``. The return values have the same
+    types, dtypes and shapes. On both backends a tie goes to the smallest
+    run length. On the benchmark series of 1,000 and 5,000 points the two
+    return the same path with every likelihood. Otherwise:
+
+    - The scores and the statistics of the likelihood are float64. Torch
+      keeps both in float32, so its path can differ from the best one where
+      two paths are closer than the rounding of its scores.
+    - Rust subtracts the largest log density of each observation from all
+      of them, which changes no maximum. Torch adds the densities as they
+      are. If they are large, its float32 scores lose the logarithm of the
+      hazard: the growth of a run ties with its end, and the path ends with
+      a changepoint at index ``T``. ``NormalKnownVariance`` with unit
+      variances does that for data 1e5 away from the prior mean.
+    - An observation that no run length can score raises ``ValueError``:
+      every log density is ``-inf``, or one is NaN. Torch returns a path
+      with a changepoint at every index from that observation on. With
+      ``StudentT`` and ``beta=0.1`` that is a distance to the mean of about
+      1e19 on Torch, where the float64 statistics of Rust still score it.
+    - Rust keeps one predecessor per observation, in ``O(T)`` memory. Torch
+      fills two tables of ``(T + 1)^2`` entries, 12 bytes per entry.
+    - The prior, the hazard function, the likelihood and the device are
+      read and checked as ``online_changepoint_detection`` does with
+      ``backend="rust"``, whose Notes list the cases. In short: an invalid
+      prior, a hazard outside ``[0, 1]`` or NaN, another likelihood or
+      device raise ``ValueError`` before any observation, a missing
+      extension raises ``ImportError``, and ``likelihood_model`` is not
+      updated. For a hazard outside ``[0, 1]`` Torch returns a path.
     """
     # Same device policy as online_changepoint_detection: the model's device
     # is authoritative when none is given, and the model (prior tensors
     # included), the data and the tables all move to that one device.
+    check_backend(backend)
     if device is None and hasattr(likelihood_model, "device"):
         device = likelihood_model.device
     device = get_device(device)
+    if backend == "rust":
+        model = parse_model(hazard_function, likelihood_model, device)
+        data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
+        return _rust_backend.viterbi_changepoints(data, model)
     # Validate before touching the caller's model, so a rejected input
     # leaves it where it was.
     data = ensure_tensor(data, device=device)

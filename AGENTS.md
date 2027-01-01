@@ -110,7 +110,7 @@ Two things that surprise people:
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`), protocols in its README; `backend="rust"` against Torch (`rust_backend.py`), protocol in its docstring; results in `benchmarks/results/` |
 | `examples/` | Runnable scripts and notebooks |
-| `libbcpd/` | Cargo workspace: `bcpd`, an experimental Rust core of the online detector and of the offline recursions, and `bcpd-python`, its Python bindings, which the root `pyproject.toml` builds into the extension module `_native` behind `backend="rust"`. Checks, fixtures and differences from Torch in `libbcpd/README.md` |
+| `libbcpd/` | Cargo workspace: `bcpd`, an experimental Rust core of the online detector, of `viterbi_changepoints` and of the offline recursions, and `bcpd-python`, its Python bindings, which the root `pyproject.toml` builds into the extension module `_native` behind `backend="rust"`. Checks, fixtures and differences from Torch in `libbcpd/README.md` |
 | `docs/`, `mkdocs.yml` | Documentation site. Each topic lives on one page here, and `README.md` stays a short front page that links to it. `docs/index.md` and `docs/citing.md` include the README's `intro`, `features`, `quickstart` and `citation` sections through `<!-- --8<-- [start:name] -->` markers, so keep those markers intact |
 
 ## Things that are easy to get wrong
@@ -194,7 +194,9 @@ power of two, and the same bound sends a column back to the log-space sum.
 The offline tests that take the `backend` fixture run on both backends, so
 a change to the offline mathematics has to hold in both.
 (`viterbi_changepoints` keeps its score table `V` in log space and takes a
-max where the forward pass sums.) Check which
+max where the forward pass sums. Behind `backend="rust"` it is
+`libbcpd/core/src/viterbi.rs`, with one column of `V` in float64 and the
+tie-breaking of `torch.argmax`, the smallest run length.) Check which
 convention a function uses before editing it.
 
 **Hazard functions return probabilities.** `constant_hazard(lam, r)` returns

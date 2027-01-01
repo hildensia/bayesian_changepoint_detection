@@ -51,6 +51,10 @@ of segment log likelihoods is stored under `loglik.<a>` (the segments
 `data[a:b]` for `b = a + 1 .. n`), the log prior mass of the segment lengths
 `1 .. n` under `log_prior`, and a row of the changepoint table under
 `pcp.<j>`.
+
+The fixtures of `viterbi_changepoints` have `viterbi` in their name. The most
+probable sequence of run lengths is stored under `run_lengths`, one per
+prefix of the series, and its log probability under `log_probability`.
 """
 
 import itertools
@@ -1200,6 +1204,94 @@ def offline_column_fixtures():
         write(f"math_offline_columns_{model}", {**entries, **loglik_entries(n, loglik)})
 
 
+# ---------------------------------------------------------------------------
+# The most probable run-length path
+# ---------------------------------------------------------------------------
+
+
+def enumerate_map_run_lengths(x, prior, hazard, log_marginal=log_marginal):
+    """The most probable sequence of run lengths, its log probability, and
+    the gap to the second one, over all segmentations.
+
+    A segmentation is a choice of end or no end after each observation, the
+    last one included, as in `enumerate_run_length_posterior`. Its
+    probability is the product of the transition probabilities and of the
+    marginal likelihood of each segment. Exponential in `len(x)`.
+    """
+    scored = []
+    for ends in itertools.product([False, True], repeat=len(x)):
+        log_p, start, run_lengths = 0.0, 0, [0]
+        for i, end in enumerate(ends):
+            h = hazard(i - start)
+            log_p += math.log(h) if end else math.log1p(-h)
+            if end:
+                log_p += log_marginal(x[start : i + 1], prior)
+                start = i + 1
+            run_lengths.append(i + 1 - start)
+        log_p += log_marginal(x[start:], prior)
+        scored.append((log_p, run_lengths))
+    scored.sort(key=lambda entry: entry[0], reverse=True)
+    (best, run_lengths), (second, _) = scored[:2]
+    return run_lengths, best, best - second
+
+
+def viterbi_fixtures():
+    rng = np.random.default_rng(31)
+    # 10 observations in three regimes: 2^10 segmentations.
+    levels = np.concatenate(
+        [rng.normal(0.3, 0.5, 4), rng.normal(5.0, 0.5, 3), rng.normal(-2.0, 0.5, 3)]
+    )
+    counts = np.concatenate(
+        [rng.poisson(2.0, 4), rng.poisson(40.0, 3), rng.poisson(9.0, 3)]
+    ).astype(float)
+    vectors = np.concatenate(
+        [rng.normal(0.3, 0.5, (4, 2)), rng.normal(5.0, 0.5, (3, 2))]
+        + [rng.normal(-2.0, 0.5, (3, 2))]
+    )
+    mv_prior = tuple(
+        part if np.ndim(part) == 0 else part[(slice(2),) * np.ndim(part)]
+        for part in MV_ODD_PRIOR
+    )
+    cases = (
+        ("student_t", levels, ODD_PRIOR, prior_entries, log_marginal),
+        (
+            "normal",
+            levels,
+            NORMAL_ODD_PRIOR,
+            lambda prior: dict(zip(("variance", "mu", "prior_variance"), prior)),
+            normal_log_marginal,
+        ),
+        (
+            "poisson",
+            counts,
+            POISSON_ODD_PRIOR,
+            lambda prior: dict(zip(("alpha", "beta"), prior)),
+            poisson_log_marginal,
+        ),
+        ("mv", vectors, mv_prior, mv_prior_entries, mv_exact_log_marginal),
+    )
+    for model, x, prior, entries_of, marginal in cases:
+        for label, hazard in (
+            ("constant", lambda r: 0.25),
+            ("varying", lambda r: 1.0 / (r + 2)),
+            # Above 1/2: the path ends with a changepoint after the last
+            # observation.
+            ("frequent", lambda r: 0.75),
+        ):
+            run_lengths, best, gap = enumerate_map_run_lengths(
+                x, prior, hazard, marginal
+            )
+            # A tie that rounding could turn would make the fixture fragile.
+            assert gap > 1e-3, (model, label, gap)
+            entries = {
+                **entries_of(prior),
+                "data": x.ravel(),
+                "run_lengths": np.array(run_lengths),
+                "log_probability": best,
+            }
+            write(f"math_viterbi_{model}_{label}", entries)
+
+
 def main():
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for stale in FIXTURES.glob("*.txt"):
@@ -1215,6 +1307,7 @@ def main():
     offline_scalar_fixtures()
     offline_xuan_murphy_fixtures()
     offline_column_fixtures()
+    viterbi_fixtures()
     files = sorted(FIXTURES.glob("*.txt"))
     total = sum(f.stat().st_size for f in files)
     print(f"wrote {len(files)} fixtures, {total / 1024:.0f} KiB, to {FIXTURES}")

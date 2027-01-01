@@ -110,6 +110,17 @@ table of its values, measured the same way
 | Streaming `update`, 10,000 points, `max_run_length=1000` | 5.70 s | 0.434 s | 13.1 |
 | Streaming `update_many`, the same series | 5.78 s | 0.350 s | 16.2 |
 
+`viterbi_changepoints` with the online `StudentT` and a constant hazard,
+measured the same way
+([report](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-viterbi.md)).
+Its memory grows by 286 MiB during the call on Torch at 5,000 points, and by
+0.1 MiB on Rust:
+
+| Workload | Torch | Rust | Speedup |
+|---|---|---|---|
+| MAP segmentation, 1,000 points | 398 ms | 14.6 ms | 27.5 |
+| MAP segmentation, 5,000 points | 3.30 s | 0.358 s | 9.3 |
+
 The offline `NormalKnownVariance` and `Poisson`, measured the same way:
 
 | Model | Workload | PyTorch | Rust | Speedup |

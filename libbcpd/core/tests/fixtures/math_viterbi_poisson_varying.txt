@@ -1,0 +1,6 @@
+# math_viterbi_poisson_varying: written by libbcpd/tools/make_fixtures.py, do not edit
+alpha 1.5
+beta 0.4
+data 3.0 1.0 1.0 0.0 40.0 42.0 32.0 11.0 7.0 8.0
+run_lengths 0 0 1 2 0 1 2 0 1 2 3
+log_probability -42.789936249123436
