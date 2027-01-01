@@ -484,9 +484,9 @@ def offline_changepoint_detection(
     1.6e-12. With ``MultivariateT`` the two numbers are 1.4e-11, on 1,000
     points of 5 dimensions, and 1.3e-9. With ``NormalKnownVariance`` they
     are 1.9e-11, on 2,000 points, and 1.1e-8, at log values near -2e7. With
-    ``Poisson`` the first is 2.9e-11, on 2,000 counts. With ``IndependentFeaturesLikelihood`` and
-    ``FullCovarianceLikelihood`` they are 6.8e-11, on 1,000 points of 5
-    dimensions, and 4.2e-11. Otherwise:
+    ``Poisson`` the first is 2.9e-11, on 2,000 counts. With
+    ``IndependentFeaturesLikelihood`` and ``FullCovarianceLikelihood`` they
+    are 6.8e-11, on 1,000 points of 5 dimensions, and 4.2e-11. Otherwise:
 
     - Every length takes the row products, where Torch takes them from 400
       observations.

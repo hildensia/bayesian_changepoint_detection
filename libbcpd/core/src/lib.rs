@@ -43,9 +43,9 @@
 //!   segment length, and a row accumulates the mean and the scatter of its
 //!   segments from its first observation on. For
 //!   [`SegmentMultivariateT`], whose series holds `dims` values per
-//!   observation, it is the centered data, the Cholesky factor of the prior
+//!   observation, it is the data, the Cholesky factor of the prior
 //!   scale matrix, and the same table. For [`SegmentNormalKnownVariance`] it
-//!   is the data and two constants by segment length, with the same row. For
+//!   is the data and three constants by segment length, with the same row. For
 //!   [`SegmentPoisson`] it is the prefix sums of the counts and of the
 //!   logarithms of their factorials. [`PerDimension`] holds one of these
 //!   three models per dimension of a series and sums their rows. For

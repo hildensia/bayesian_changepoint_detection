@@ -904,6 +904,19 @@ fn invalid_input_is_rejected() {
     );
     assert_eq!(new(&[1e200, -1e200]), Error::ScatterOverflow);
 
+    // The scatter of this series is finite, though the square of the
+    // distance between its two observations is not.
+    let wide = [0.0, 1.5e154];
+    let mut row = [0.0; 2];
+    SegmentStudentT::new(&wide, 1.0, 1.0, 1.0, 0.0)
+        .unwrap()
+        .log_marginals(0, &mut row);
+    assert!(row.iter().all(|value| value.is_finite()), "{row:?}");
+    SegmentNormalKnownVariance::new(&wide, 1.0, 0.0, 1.0)
+        .unwrap()
+        .log_marginals(0, &mut row);
+    assert!(row.iter().all(|value| value.is_finite()), "{row:?}");
+
     assert!(matches!(
         LengthPrior::from_log_mass(&[-1.0, f64::NAN]),
         Err(Error::InvalidLengthPrior { length: 2, .. })

@@ -830,8 +830,8 @@ def offline_math_fixtures():
                 ]
             write(f"math_offline_exact_{offset:.0e}_{label}".replace("+", ""), entries)
 
-    # A regime at 1e8 next to one at 0, as in
-    # tests/test_offline_distant_regimes.py. A scatter taken as a difference
+    # A regime at 1e8 next to one at 0, the shape of the series of
+    # tests/test_offline_distant_regimes.py with other draws. A scatter taken as a difference
     # of prefix sums loses every digit of the noise here.
     for label, noise in DISTANT_REGIMES.items():
         data = distant_regimes(noise)

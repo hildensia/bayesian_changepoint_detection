@@ -124,7 +124,7 @@ def test_normal_known_variance(offset, prior_at_data):
 @pytest.mark.parametrize("offset", OFFSETS)
 @pytest.mark.parametrize("prior_at_data", [False, True], ids=["mu0=0", "mu0=data"])
 def test_normal_known_variance_on_both_backends(offset, prior_at_data, backend):
-    # Measured, relative: 8.9e-16 on both backends.
+    # Measured, relative: 2.1e-16 on both backends.
     data = series(offset, seed=6)
     mu0 = offset if prior_at_data else 0.0
     P = segment_table(data, off.NormalKnownVariance(device="cpu", mu0=mu0), backend)

@@ -259,7 +259,7 @@ All notable changes to this project are documented here. The format follows
   relative to its first observation, and the scatter is a sum of
   non-negative terms (Welford's update). The formulas do not change. On
   those series the classes are now within 4.5e-13 nats, and
-  `NormalKnownVariance`, whose values are near 1e16 there, within 4.2e-16
+  `NormalKnownVariance`, whose values are near 1e16 there, within 6.5e-16
   of the value. The exception is a `MultivariateT` segment that holds both
   regimes: its scale matrix has a condition number near 1e16, and its log
   likelihood is within 1.1e-6 nats, which is 1.3e-9 of the value.

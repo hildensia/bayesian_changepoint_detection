@@ -91,7 +91,9 @@ impl RowMoments {
         let from_mean = y - self.mean;
         self.sum += y;
         self.mean = self.sum * inverse;
-        self.scatter += before * inverse * (from_mean * from_mean);
+        // Weighted before it is squared: the square alone can overflow
+        // where the scatter does not.
+        self.scatter += (before * inverse * from_mean) * from_mean;
     }
 }
 
