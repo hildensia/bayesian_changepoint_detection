@@ -63,8 +63,9 @@ const TABLE_RELATIVE: f64 = 1e-10;
 /// entries below `exp(-745)`. Measured: 4.5e-13.
 const DEEP: f64 = 1e-9;
 /// Log values against the Torch backend on a series with level shifts of
-/// 300 standard deviations. Both sides lose digits in the prefix sums of
-/// such a series: against exact sums each is off by up to 1.6e-8 in `P`.
+/// 300 standard deviations. The fixture is from Torch 1.3.1. Both sides
+/// lost digits in the prefix sums of such a series: against exact sums each
+/// was off by up to 1.6e-8 in `P`, and the crate still is.
 /// Measured: 5.6e-9.
 const TORCH: f64 = 1e-7;
 

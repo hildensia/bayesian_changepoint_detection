@@ -44,8 +44,7 @@ All notable changes to this project are documented here. The format follows
   up to 1e10, with an enumeration of all segmentations and with Torch. Rust
   takes the scatter of a segment relative to its first observation: next to
   a noisy regime at 1e8 its segment log likelihoods stay within 4.5e-13 nats
-  of exact arithmetic, where those of Torch are off by 19 to 130 nats. Torch
-  results do not change. "On the Rust backend" in `docs/usage.md` lists the
+  of exact arithmetic. Torch results do not change. "On the Rust backend" in `docs/usage.md` lists the
   differences, and
   `benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md`
   has the timings.
@@ -63,9 +62,9 @@ All notable changes to this project are documented here. The format follows
   with the chain rule of `scipy` predictives, with exact arithmetic at
   offsets up to 1e10, with an enumeration of all segmentations and with
   Torch. Rust rejects counts that sum to 2^53 or more and priors that are not
-  finite, and with a large `alpha0` its Poisson marginal does not lose the
-  digits that the Torch one loses (9.5e-13 against 3.0e-9 nats at
-  `alpha0 = 1e6`). Torch results do not change. "On the Rust backend" in
+  finite, and with a large `alpha0` its Poisson marginal takes the
+  differences of large terms without their cancellation (within 9.5e-13 nats
+  of 60-digit arithmetic at `alpha0 = 1e6`). Torch results do not change. "On the Rust backend" in
   `docs/usage.md` lists the differences, and
   `benchmarks/results/2026-12-31-intel-i5-5257u-rust-backend-offline-scalar.md`
   has the timings.
@@ -232,6 +231,43 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The offline Normal likelihoods of the Torch backend lost digits in a
+  segment far from the mean of the series. `StudentT`,
+  `NormalKnownVariance`, `MultivariateT`, `IndependentFeaturesLikelihood`
+  and `FullCovarianceLikelihood` took the scatter of a segment as a
+  difference of prefix sums of the data minus that mean, and the difference
+  cancels there. With a noisy regime near 1e8 next to one near 0, their
+  segment log likelihoods were off by up to 0.65, 14, 51, 61 and 130 nats
+  against exact rational arithmetic. They now take the mean and the scatter
+  of the segments with one start from cumulative sums over that row,
+  relative to its first observation, and the scatter is a sum of
+  non-negative terms (Welford's update). The formulas do not change. On
+  those series the classes are now within 4.5e-13 nats, and
+  `NormalKnownVariance`, whose values are near 1e16 there, within 4.2e-16
+  of the value. The exception is a `MultivariateT` segment that holds both
+  regimes: its scale matrix has a condition number near 1e16, and its log
+  likelihood is within 1.1e-6 nats, which is 1.3e-9 of the value.
+  `MultivariateT` factors a row with QR decompositions where the Cholesky
+  factor of the summed scatter has lost digits, which takes about 3 times as
+  long for that row. On the benchmark series and the 31 series of TCPD,
+  marginal changepoint probabilities move by at most 6.5e-13 and no detected
+  changepoint moves. `pdf(data, t, s)` of these classes now costs
+  `O(s - t)`, where it cost `O(1)`. The detectors call `pdf_rows`, whose
+  cost per row does not change. `MultivariateT` raises `ValueError` for a
+  `Psi0` that is not positive definite, where it returned a number without
+  meaning, and `pdf` of the five classes raises `ValueError` for a segment
+  that ends past the data. The Rust `StudentT` and `NormalKnownVariance`
+  still take prefix sums and are off by up to 0.65 and 12 nats on those
+  series (`tests/test_offline_distant_regimes.py`).
+- The offline `Poisson` of the Torch backend lost digits with a large
+  `alpha0`: 3.0e-9 nats at `alpha0 = 1e6`. It now takes
+  `lgamma(alpha0 + S) - lgamma(alpha0)` and
+  `alpha0 log(beta0) - (alpha0 + S) log(beta0 + n)` without their
+  cancellation, as the Rust backend does, and is within 9.7e-13 nats of
+  60-digit arithmetic there. Other values move by rounding.
+- The docstring of `offline_likelihoods.IndependentFeaturesLikelihood` said
+  that the features have unknown means. The model is zero-mean, as its
+  formula always was.
 - `negative_binomial_hazard(k, p, r)` with `p = 1` and `k >= 3` depended on
   the other run lengths of the call. With `p = 1` every segment has length
   `k`, so the hazard is 0 at a run length below `k - 1` and 1 at `k - 1`. A

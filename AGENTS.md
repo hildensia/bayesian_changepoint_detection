@@ -207,14 +207,22 @@ way rather than rely on the docstring.
 across O(n²) terms. Do not silently downcast. Before #50 the offline
 recursion ran in float32; with #50 it runs in float64 and, because MPS does
 not support float64, falls back to CPU there. Any new float64 path needs
-the same fallback. Offline prefix sums are taken on data minus its mean
-(`_CumsumLikelihood._shift`) and a model that needs the raw location adds
-the shift back as `mean + (shift - mu0)`; rank-one terms in determinants go
-through `_logdet_plus_rank_one`. `tests/test_offline_large_offsets.py`
-checks every offline likelihood against exact rational arithmetic at
-offsets up to 1e10; a new offline likelihood belongs there too. The Rust
-offline backend is float64 as well, with the same centered prefix sums
-(`libbcpd/core/src/segment.rs`). Its `Poisson` takes the sums of the raw
+the same fallback. The offline Normal models take the mean and the scatter
+of the segments with one start from cumulative sums over that row, relative
+to its first observation (`_CumsumLikelihood._row_moments`). The scatter is
+a sum of non-negative terms, never a difference of prefix sums, which
+cancels in a segment far from the mean of the series. A model that needs
+the raw location adds the first observation back as
+`mean + (first - mu0)`; rank-one terms in determinants go through
+`_logdet_plus_rank_one`. `tests/test_offline_large_offsets.py` checks every
+offline likelihood against exact rational arithmetic at offsets up to 1e10,
+and `tests/test_offline_distant_regimes.py` with a regime near 1e8 next to
+one near 0; a new offline likelihood belongs in both. The Rust offline
+backend is float64 as well. Its `StudentT` and `NormalKnownVariance` still
+take prefix sums of the data minus its mean (`libbcpd/core/src/segment.rs`)
+and lose digits in a regime far from that mean, which
+`tests/test_offline_distant_regimes.py` marks as expected failures. Its
+`Poisson` takes the sums of the raw
 counts, as the Python class does, and rejects counts that sum to 2^53 or
 more, so the sums are exact. Its `MultivariateT` takes no prefix sums:
 a row holds the Cholesky factor of the scale matrix and adds one term of

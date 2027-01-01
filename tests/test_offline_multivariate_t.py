@@ -134,3 +134,33 @@ def test_marginals_equal_the_column_sums_of_the_table(backend):
     log_marginals = offline_changepoint_marginals(data, prior, model, backend=backend)
     assert torch.allclose(log_marginals.exp(), Pcp.exp().sum(0), rtol=1e-9, atol=1e-13)
     assert int(log_marginals.argmax()) == n // 2 - 1
+
+
+@pytest.mark.behavior
+def test_a_psi0_that_is_not_positive_definite_is_rejected():
+    # Up to 1.3.1 the class returned a number without meaning here.
+    data = torch.randn(10, 2, dtype=torch.float64)
+    indefinite = torch.tensor([[1.0, 2.0], [2.0, 1.0]])
+    for psi0 in (indefinite, torch.zeros(2, 2)):
+        model = off.MultivariateT(Psi0=psi0)
+        with pytest.raises(ValueError, match="Psi0 must be symmetric and positive"):
+            model.pdf_rows(data, 0)
+        with pytest.raises(ValueError, match="Psi0 must be symmetric and positive"):
+            model.pdf(data, 0, 5)
+
+
+@pytest.mark.behavior
+@pytest.mark.parametrize(
+    "model",
+    [
+        off.StudentT,
+        off.NormalKnownVariance,
+        off.MultivariateT,
+        off.IndependentFeaturesLikelihood,
+        off.FullCovarianceLikelihood,
+    ],
+)
+def test_a_segment_that_ends_past_the_data_is_rejected(model):
+    data = torch.randn(10, 2, dtype=torch.float64)
+    with pytest.raises(ValueError, match="past the 10 observations"):
+        model().pdf(data, 2, 15)
