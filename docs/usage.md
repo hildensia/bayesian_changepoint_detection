@@ -135,7 +135,7 @@ also accept run lengths beyond the ones the stream reaches, up to the end of the
 table.
 
 On a 2-core Intel laptop with one thread, the Rust backend took
-[1/5 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
+[1/6 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
 depending on the likelihood and the series length.
 
 The backends differ in these ways. The
