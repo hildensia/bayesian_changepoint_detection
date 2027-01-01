@@ -303,7 +303,7 @@ def test_an_accelerator_is_rejected(run):
 
 @pytest.mark.behavior
 def test_an_unknown_backend_is_rejected():
-    for bad in ("numpy", "auto", None):
+    for bad in ("numpy", "automatic", None):
         with pytest.raises(ValueError, match="'torch', 'rust'"):
             online_changepoint_detection(
                 torch.zeros(5),

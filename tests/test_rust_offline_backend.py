@@ -475,7 +475,7 @@ def test_an_accelerator_is_rejected(run):
 @pytest.mark.behavior
 def test_an_unknown_backend_is_rejected():
     for function in (offline_changepoint_detection, offline_changepoint_marginals):
-        for bad in ("auto", "numpy", None):
+        for bad in ("automatic", "numpy", None):
             with pytest.raises(ValueError, match="backend must be one of"):
                 function(torch.zeros(5), PRIORS["const"](5), student_t(), backend=bad)
 

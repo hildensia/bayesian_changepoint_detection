@@ -101,7 +101,7 @@ Two things that surprise people:
 | `bayesian_changepoint_detection/streaming.py` | `OnlineChangepointDetector`, the online recursion one observation at a time |
 | `bayesian_changepoint_detection/offline_likelihoods.py` | Segment likelihoods for the offline algorithm |
 | `bayesian_changepoint_detection/online_likelihoods.py` | Predictive likelihoods for the online algorithm |
-| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"`, online and offline: maps the hazard or the prior and the likelihood to numbers, and calls the extension module `_native` |
+| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"` and `backend="auto"`, online and offline: decides which backend runs a call, maps the hazard or the prior and the likelihood to numbers, and calls the extension module `_native` |
 | `bayesian_changepoint_detection/priors.py` | Segment-length priors (offline) |
 | `bayesian_changepoint_detection/hazard_functions.py` | Hazard functions (online) |
 | `bayesian_changepoint_detection/device.py` | Device selection and tensor coercion |
@@ -198,6 +198,16 @@ max where the forward pass sums. Behind `backend="rust"` it is
 `libbcpd/core/src/viterbi.rs`, with one column of `V` in float64 and the
 tie-breaking of `torch.argmax`, the smallest run length.) Check which
 convention a function uses before editing it.
+
+**`backend="rust"` and `backend="auto"` share one decision.**
+`_rust_backend.rust_call` decides which backend runs a call, from the
+arguments and before any computation. A parse function raises
+`_rust_backend.Unsupported` for a call that the extension cannot take:
+`"rust"` raises it, and `"auto"` runs Torch. Any other error is about
+invalid input and reaches the caller on both. A new limit of the extension
+raises `Unsupported` in a parse function. Do not catch an error of the
+extension to run Torch instead. The default backend is `"torch"`.
+`tests/test_rust_auto_backend.py` pins each case.
 
 **Hazard functions return probabilities.** `constant_hazard(lam, r)` returns
 `1 / lam` and raises `ValueError` for `lam < 1` or NaN (up to 1.1.0 it

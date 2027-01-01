@@ -88,8 +88,9 @@ returns the most probable run length after each.
 
 Both online detectors and `viterbi_changepoints` can run in a compiled
 extension module instead of PyTorch. Ask for it with `backend="rust"`. The default is `backend="torch"`, and
-neither backend falls back to the other. The offline functions take
-[the same argument](#on-the-rust-backend).
+neither backend falls back to the other.
+[`backend="auto"`](#let-the-library-choose-the-backend) chooses between them.
+The offline functions take [the same argument](#on-the-rust-backend).
 
 The first release with the module is 1.4.0. Until it is on PyPI,
 [install from source](installation.md#install-from-source).
@@ -184,6 +185,54 @@ divided by `beta`, overflows float32 for every run length. With `beta=0.1` that
 distance is about 1e19, and a smaller `beta` lowers it. The other is `lam=inf`
 once the stream is longer than `max_run_length`.
 
+### Let the library choose the backend
+
+`backend="auto"` runs a call on Rust if the extension is installed and supports
+the call, and on PyTorch otherwise. Every function and class that takes
+`backend` accepts it, the offline functions included.
+
+```python
+def student_t():
+    return bcpd.online_likelihoods.StudentT(alpha=0.1, beta=0.01, kappa=1, mu=0)
+
+
+R_auto, _ = bcpd.online_changepoint_detection(data, hazard, student_t(), backend="auto")
+print(bcpd.resolve_backend(data, student_t()))  # rust, or torch without the extension
+
+detector = bcpd.OnlineChangepointDetector(hazard, student_t(), backend="auto")
+print(detector.backend)  # the same answer
+```
+
+`"auto"` runs PyTorch in these cases:
+
+- The extension is not installed.
+- The likelihood is a subclass of a library class, or your own class.
+- The device is not the CPU.
+- An offline call has a finite `truncate`, data that require a gradient, or data
+  of shape `[T, 0]`.
+- An offline prior has a shape that only PyTorch takes: an `mu0` with one value
+  per dimension for `StudentT` or `NormalKnownVariance`, or a `mu0` or `Psi0`
+  that `MultivariateT` would broadcast, or a `Psi0` that is not symmetric.
+
+The library chooses from the arguments, before it computes anything.
+`bcpd.resolve_backend(data, likelihood)` returns the choice for a call to one of
+the four functions, and takes `truncate` and `device` if the call has them. A
+detector has the choice in `detector.backend`.
+
+`"auto"` does not run PyTorch after Rust has rejected an input. A hazard outside
+`[0, 1]` or an invalid prior raises `ValueError`, as with `backend="rust"`.
+
+The return values have the same types, dtypes, and shapes on both backends. The
+numbers and some behavior differ, as the lists on this page say. So these can
+change when the extension is installed or removed:
+
+- The numbers, by rounding.
+- The errors for invalid input, which Rust checks more strictly.
+- Whether the call updates the likelihood. PyTorch does, and Rust only reads it.
+- Whether you can pickle a streaming detector. On Rust you cannot.
+
+Pass `backend="torch"` or `backend="rust"` when you need one of them.
+
 ## Offline detection
 
 The offline detector uses the data on both sides of each position.
@@ -219,7 +268,8 @@ print(torch.allclose(log_marginals.exp(), probs, atol=1e-9))  # True
 ### On the Rust backend
 
 Both offline functions take `backend="rust"` (experimental).
-[Rust backend](#rust-backend-experimental) says which install has it.
+[Rust backend](#rust-backend-experimental) says which install has it. They take
+[`backend="auto"`](#let-the-library-choose-the-backend) too.
 
 ```python
 likelihood = bcpd.offline_likelihoods.StudentT()

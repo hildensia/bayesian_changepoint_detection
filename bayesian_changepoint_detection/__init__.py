@@ -29,6 +29,7 @@ from .bayesian_models import (
     offline_changepoint_detection,
     offline_changepoint_marginals,
     online_changepoint_detection,
+    resolve_backend,
     viterbi_changepoints,
 )
 from .device import ensure_tensor, get_device, get_device_info, to_tensor
@@ -50,6 +51,7 @@ __all__ = [
     "get_map_changepoints",
     "compute_run_length_posterior",
     "viterbi_changepoints",
+    "resolve_backend",
     "OnlineChangepointDetector",
     "segment_statistics",
     "SegmentStatistics",
