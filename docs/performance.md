@@ -86,8 +86,7 @@ The offline `MultivariateT` on 5 dimensions, measured the same way:
 | Offline marginals, 500 points | 427 ms | 46.6 ms | 9.2 |
 | Offline marginals, 1,000 points | 1.16 s | 0.175 s | 6.6 |
 
-The online `NormalKnownVariance` and `Poisson`, measured the same way on the
-code after that:
+The online `NormalKnownVariance` and `Poisson`, measured the same way:
 
 | Model | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|---|
@@ -111,8 +110,7 @@ table of its values, measured the same way
 | Streaming `update`, 10,000 points, `max_run_length=1000` | 5.70 s | 0.434 s | 13.1 |
 | Streaming `update_many`, the same series | 5.78 s | 0.350 s | 16.2 |
 
-The offline `NormalKnownVariance` and `Poisson`, measured the same way on the
-code after that:
+The offline `NormalKnownVariance` and `Poisson`, measured the same way:
 
 | Model | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|---|
@@ -127,7 +125,7 @@ code after that:
 
 The offline `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood` on
 5 dimensions, and the offline `StudentT`, `NormalKnownVariance` and `Poisson` on
-5 dimensions, measured the same way on the code after that:
+5 dimensions, measured the same way:
 
 | Model | Workload | Torch | Rust | Speedup |
 |---|---|---|---|---|
