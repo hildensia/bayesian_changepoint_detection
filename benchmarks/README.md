@@ -114,6 +114,7 @@ Result files are in [`results/`](results/).
 | [`2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md`](results/2026-12-31-intel-i5-5257u-rust-backend-offline-dimensions.md) | The same for the offline `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`, and for `StudentT`, `NormalKnownVariance` and `Poisson`, all on 5 dimensions |
 | [`2026-12-31-intel-i5-5257u-rust-backend-hazard.md`](results/2026-12-31-intel-i5-5257u-rust-backend-hazard.md) | The same for the online `StudentT` with `negative_binomial_hazard` |
 | [`2026-12-31-intel-i5-5257u-rust-backend-viterbi.md`](results/2026-12-31-intel-i5-5257u-rust-backend-viterbi.md) | The same for `viterbi_changepoints` with the online `StudentT` |
+| [`2026-12-31-intel-i5-5257u-rust-backend-online.md`](results/2026-12-31-intel-i5-5257u-rust-backend-online.md) | The online `StudentT` again, after the PyTorch recursion moved to log space. It replaces the online timings of 2026-12-29 |
 | [`2026-11-05-titan-xp-cuda.md`](results/2026-11-05-titan-xp-cuda.md) | The CUDA table in [`docs/devices.md`](../docs/devices.md) |
 
 ## Profiling

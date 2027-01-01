@@ -86,7 +86,6 @@ import numpy as np
 import torch
 
 import bayesian_changepoint_detection as bcpd
-from bayesian_changepoint_detection import _native as native
 from bayesian_changepoint_detection import (
     bayesian_models,
     hazard_functions,
@@ -94,6 +93,9 @@ from bayesian_changepoint_detection import (
     online_likelihoods,
     priors,
 )
+
+# The worker of version 0.4 runs this file too, and that version has no extension.
+native = getattr(bcpd, "_native", None)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -261,17 +263,20 @@ def _negative_binomial(mean):
 HAZARDS = {"_nb": _negative_binomial}
 
 
-# Suffix of an offline workload -> its likelihood class.
+# Suffix of an offline workload -> its likelihood class. Version 0.4 lacks most.
 OFFLINE_MODELS = {
-    "": offline_likelihoods.StudentT,
-    "_mv": offline_likelihoods.MultivariateT,
-    "_normal": offline_likelihoods.NormalKnownVariance,
-    "_poisson": offline_likelihoods.Poisson,
-    "_independent": offline_likelihoods.IndependentFeaturesLikelihood,
-    "_full": offline_likelihoods.FullCovarianceLikelihood,
-    "_normal_columns": offline_likelihoods.NormalKnownVariance,
-    "_poisson_columns": offline_likelihoods.Poisson,
-    "_columns": offline_likelihoods.StudentT,
+    suffix: getattr(offline_likelihoods, name, None)
+    for suffix, name in {
+        "": "StudentT",
+        "_mv": "MultivariateT",
+        "_normal": "NormalKnownVariance",
+        "_poisson": "Poisson",
+        "_independent": "IndependentFeaturesLikelihood",
+        "_full": "FullCovarianceLikelihood",
+        "_normal_columns": "NormalKnownVariance",
+        "_poisson_columns": "Poisson",
+        "_columns": "StudentT",
+    }.items()
 }
 
 
@@ -500,6 +505,8 @@ def _wait_until_quiet(cores, seconds=5):
 
 
 def _environment():
+    if native is None:
+        sys.exit("the extension is not installed (libbcpd/README.md)")
     if native.BUILD_PROFILE != "release":
         sys.exit("the extension was built without optimization (libbcpd/README.md)")
     return {

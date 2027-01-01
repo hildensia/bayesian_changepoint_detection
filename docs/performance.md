@@ -57,22 +57,18 @@ the code after 1.3.1, with the two backends alternating in new processes:
 
 | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|
-| Online, 1,000 points | 323 ms | 21.4 ms | 15.0 |
-| Online, 5,000 points | 2.50 s | 0.472 s | 5.3 |
-| Streaming `update`, 50,000 points, `max_run_length=1000` | 20.5 s | 2.13 s | 9.6 |
-| Streaming `update_many`, the same series | 19.8 s | 1.78 s | 11.2 |
+| Online, 1,000 points | 396 ms | 22.3 ms | 17.7 |
+| Online, 5,000 points | 3.30 s | 0.512 s | 6.6 |
+| Streaming `update`, 50,000 points, `max_run_length=1000` | 25.2 s | 2.22 s | 11.3 |
+| Streaming `update_many`, the same series | 24.5 s | 1.83 s | 13.4 |
 | Offline table, 1,000 points | 641 ms | 92.3 ms | 6.9 |
 | Offline table, 2,000 points | 1.80 s | 0.382 s | 4.8 |
 | Offline marginals, 1,000 points | 271 ms | 42.1 ms | 6.4 |
 | Offline marginals, 4,000 points | 1.78 s | 0.553 s | 3.2 |
 
-The four online and streaming rows predate the move of the PyTorch recursion to
-log space, which made PyTorch 15 to 27% slower (see the [changelog](changelog.md)).
-They understate the speedup and await a new run. The same holds for the PyTorch
-latency below.
+The four online and streaming rows come from a later run than the offline rows.
 
-The online `MultivariateT` on 5 dimensions, measured the same way on the code
-after that:
+The online `MultivariateT` on 5 dimensions, measured the same way:
 
 | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|
@@ -90,8 +86,7 @@ The offline `MultivariateT` on 5 dimensions, measured the same way:
 | Offline marginals, 500 points | 427 ms | 46.6 ms | 9.2 |
 | Offline marginals, 1,000 points | 1.16 s | 0.175 s | 6.6 |
 
-The online `NormalKnownVariance` and `Poisson`, measured the same way on the
-code after that:
+The online `NormalKnownVariance` and `Poisson`, measured the same way:
 
 | Model | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|---|
@@ -126,8 +121,7 @@ Its memory grows by 286 MiB during the call on Torch at 5,000 points, and by
 | MAP segmentation, 1,000 points | 398 ms | 14.6 ms | 27.5 |
 | MAP segmentation, 5,000 points | 3.30 s | 0.358 s | 9.3 |
 
-The offline `NormalKnownVariance` and `Poisson`, measured the same way on the
-code after that:
+The offline `NormalKnownVariance` and `Poisson`, measured the same way:
 
 | Model | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|---|
@@ -142,7 +136,7 @@ code after that:
 
 The offline `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood` on
 5 dimensions, and the offline `StudentT`, `NormalKnownVariance` and `Poisson` on
-5 dimensions, measured the same way on the code after that:
+5 dimensions, measured the same way:
 
 | Model | Workload | Torch | Rust | Speedup |
 |---|---|---|---|---|
@@ -168,11 +162,11 @@ The speedup is the median of the ratios within each round.
 - **Detections.** Both backends report the same changepoints in every run.
 - **Precision.** The online and streaming state is float32 on both backends,
   and the offline functions are float64 on both.
-- **Latency.** One streaming `update` takes 40 µs at the median and 64 µs at
-  the 99th percentile on Rust, against 396 µs and 726 µs on PyTorch.
+- **Latency.** One streaming `update` takes 42 µs at the median and 64 µs at
+  the 99th percentile on Rust, against 486 µs and 844 µs on PyTorch.
 - **Memory.** The offline table at 2,000 points peaks at 322 MiB on Rust and
-  464 MiB on PyTorch. The online and streaming peaks are within 6 MiB of each
-  other, except `update_many` (245 MiB on Rust, 272 MiB on PyTorch).
+  464 MiB on PyTorch. The online and streaming peaks are within 7 MiB of each
+  other, except `update_many` (245 MiB on Rust, 274 MiB on PyTorch).
 - **Import.** The package still imports PyTorch. It loads in 3.5 s without the
   extension and 3.6 s with it, and the ranges overlap.
 

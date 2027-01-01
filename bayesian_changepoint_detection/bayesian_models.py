@@ -1036,10 +1036,9 @@ def online_changepoint_detection(
       ``0 .. T - 1``, and the recursion runs on the table of its values,
       rounded to float32 as in Torch. Torch calls it before every
       observation, so the backends agree only if its value at a run length
-      depends on nothing else. With ``negative_binomial_hazard`` the
-      probabilities differ by 9.8e-6 on a benchmark series of 1,000
-      points. Its value depends on the call only with ``p = 1`` and
-      ``k >= 3``, and the backends differ there.
+      depends on nothing else. ``negative_binomial_hazard`` is such a
+      function, and with it the probabilities differ by 9.8e-6 on a
+      benchmark series of 1,000 points.
     - A hazard outside ``[0, 1]`` or NaN raises ``ValueError`` that names
       the run length, before any observation. So does a hazard function
       that returns neither one value nor one per run length.
