@@ -10,7 +10,7 @@ pub(crate) const LN_2PI: f64 = 1.837_877_066_409_345_3;
 ///
 /// The offline recursions ask for all segments with one start at a time, so
 /// an implementation prepares what it needs from the series once, such as
-/// prefix sums or a centered copy, and fills a row per call.
+/// prefix sums or a copy, and fills a row per call.
 pub trait SegmentLikelihood {
     /// The number of observations `n` of the series.
     fn observations(&self) -> usize;
@@ -24,40 +24,75 @@ pub trait SegmentLikelihood {
     fn log_marginals(&self, start: usize, out: &mut [f64]);
 }
 
-/// The mean of `data`, and the prefix sums of `y` and of `y^2`, where `y` is
-/// the data minus that mean: entry `k` covers the first `k` observations.
-///
-/// The scatter of a segment is a difference of two entries. On centered
-/// data it is not lost to cancellation when the whole series is far from 0.
-/// It is in a segment far from the mean of the series, for example a regime
-/// near `1e8` next to one near 0. The Python classes take the scatter
-/// relative to the first observation of the segment
-/// (`_CumsumLikelihood._row_moments`) and keep it there.
+/// Checks a univariate series for the models that take the moments of a
+/// segment from [`RowMoments`].
 ///
 /// # Errors
 ///
 /// [`Error::EmptyData`], [`Error::NonFiniteObservation`], and
-/// [`Error::ScatterOverflow`] if the sum of the squares is not finite.
-pub(crate) fn centered_prefix_sums(data: &[f64]) -> Result<(f64, Vec<[f64; 2]>), Error> {
+/// [`Error::ScatterOverflow`] if the sum of the squared distances to the
+/// mean of the series is not finite. That sum bounds the scatter of every
+/// segment.
+pub(crate) fn check_series(data: &[f64]) -> Result<(), Error> {
     if data.is_empty() {
         return Err(Error::EmptyData);
     }
     if let Some(index) = data.iter().position(|x| !x.is_finite()) {
         return Err(Error::NonFiniteObservation { index });
     }
-    let shift = data.iter().sum::<f64>() / data.len() as f64;
-    let mut prefix = Vec::with_capacity(data.len() + 1);
-    let mut sums = [0.0, 0.0];
-    prefix.push(sums);
-    for x in data {
-        let y = x - shift;
-        sums = [sums[0] + y, sums[1] + y * y];
-        prefix.push(sums);
-    }
-    if !sums[1].is_finite() {
+    let mean = data.iter().sum::<f64>() / data.len() as f64;
+    let scatter: f64 = data.iter().map(|x| (x - mean) * (x - mean)).sum();
+    if !scatter.is_finite() {
         return Err(Error::ScatterOverflow);
     }
-    Ok((shift, prefix))
+    Ok(())
+}
+
+/// The mean and the scatter of the segments of a univariate series with one
+/// start, in the order of their lengths.
+///
+/// Observations are relative to the first one of the row. So a segment
+/// keeps its precision when the series is far from 0, and when the segment
+/// is far from the mean of the series, for example a regime near `1e8` next
+/// to one near 0. The scatter grows by one non-negative term per
+/// observation (Welford's update) and is never a difference of sums. The
+/// Python classes take the same moments along a row
+/// (`_CumsumLikelihood._row_moments`).
+pub(crate) struct RowMoments {
+    first: f64,
+    /// The number of observations so far.
+    pub(crate) length: f64,
+    /// The sum of the observations minus `first`.
+    sum: f64,
+    /// The mean of the observations minus `first`.
+    pub(crate) mean: f64,
+    /// The sum of the squared distances of the observations to their mean.
+    pub(crate) scatter: f64,
+}
+
+impl RowMoments {
+    pub(crate) fn new(first: f64) -> Self {
+        Self {
+            first,
+            length: 0.0,
+            sum: 0.0,
+            mean: 0.0,
+            scatter: 0.0,
+        }
+    }
+
+    /// Adds the next observation of the row. The first one is `first`.
+    /// `inverse` is 1 over the new length: the caller may hold a table of
+    /// it, and a division here bounds the speed of the loop.
+    pub(crate) fn push(&mut self, x: f64, inverse: f64) {
+        let before = self.length;
+        self.length += 1.0;
+        let y = x - self.first;
+        let from_mean = y - self.mean;
+        self.sum += y;
+        self.mean = self.sum * inverse;
+        self.scatter += before * inverse * (from_mean * from_mean);
+    }
 }
 
 /// Normal data with unknown mean and precision under a Normal-Gamma prior:
@@ -79,21 +114,19 @@ pub(crate) fn centered_prefix_sums(data: &[f64]) -> Result<(f64, Vec<[f64; 2]>),
 /// ```
 ///
 /// Every term but `alpha_m ln(beta_m)` depends on `m` only, so the model
-/// keeps their sum in a table by length. `xbar` and `ss` come from prefix
-/// sums of the data minus their mean: the within-segment scatter is then
-/// not lost to cancellation when the whole series is far from 0.
+/// keeps their sum in a table by length. `xbar` and `ss` come from
+/// `RowMoments`, relative to the first observation of the segment, and the
+/// distance to `mu` is `(xbar - first) + (first - mu)`.
 #[derive(Debug, Clone)]
 pub struct SegmentStudentT {
     alpha: f64,
     beta: f64,
     kappa: f64,
-    /// The mean of the data minus the prior mean `mu`.
-    shift_minus_mu: f64,
-    /// `prefix[k]` holds the sums of `y` and of `y^2` over the first `k`
-    /// observations, where `y` is the data minus their mean.
-    prefix: Vec<[f64; 2]>,
-    /// `by_length[m]` is the part of `ln p` that depends on `m` only.
-    by_length: Vec<f64>,
+    mu: f64,
+    data: Vec<f64>,
+    /// `by_length[m]` is the part of `ln p` that depends on `m` only, and
+    /// `1 / m`.
+    by_length: Vec<(f64, f64)>,
 }
 
 impl SegmentStudentT {
@@ -120,21 +153,24 @@ impl SegmentStudentT {
                 value: mu,
             });
         }
-        let (shift, prefix) = centered_prefix_sums(data)?;
+        check_series(data)?;
         let n = data.len();
         let fixed = alpha * beta.ln() - libm::lgamma(alpha) + 0.5 * kappa.ln();
         let by_length = (0..=n)
             .map(|m| {
                 let m = m as f64;
-                libm::lgamma(alpha + 0.5 * m) + fixed - 0.5 * (kappa + m).ln() - 0.5 * m * LN_2PI
+                let constant = libm::lgamma(alpha + 0.5 * m) + fixed
+                    - 0.5 * (kappa + m).ln()
+                    - 0.5 * m * LN_2PI;
+                (constant, 1.0 / m)
             })
             .collect();
         Ok(Self {
             alpha,
             beta,
             kappa,
-            shift_minus_mu: shift - mu,
-            prefix,
+            mu,
+            data: data.to_vec(),
             by_length,
         })
     }
@@ -142,24 +178,24 @@ impl SegmentStudentT {
 
 impl SegmentLikelihood for SegmentStudentT {
     fn observations(&self) -> usize {
-        self.prefix.len() - 1
+        self.data.len()
     }
 
     fn log_marginals(&self, start: usize, out: &mut [f64]) {
         debug_assert_eq!(out.len(), self.observations() - start);
-        let [before, before_squares] = self.prefix[start];
-        let ends = &self.prefix[start + 1..];
+        let row = &self.data[start..];
+        let Some(&first) = row.first() else {
+            return;
+        };
+        let first_minus_mu = first - self.mu;
+        let mut moments = RowMoments::new(first);
         let constants = &self.by_length[1..];
-        for (j, ((slot, end), constant)) in out.iter_mut().zip(ends).zip(constants).enumerate() {
-            let m = (j + 1) as f64;
-            let sum = end[0] - before;
-            let mean = sum / m;
-            // Rounding can leave a negative difference of a few units in
-            // the last place.
-            let scatter = (end[1] - before_squares - sum * sum / m).max(0.0);
-            let deviation = mean + self.shift_minus_mu;
+        for ((slot, x), (constant, inverse)) in out.iter_mut().zip(row).zip(constants) {
+            moments.push(*x, *inverse);
+            let m = moments.length;
+            let deviation = moments.mean + first_minus_mu;
             let beta = self.beta
-                + 0.5 * scatter
+                + 0.5 * moments.scatter
                 + self.kappa * m * (deviation * deviation) / (2.0 * (self.kappa + m));
             *slot = constant - (self.alpha + 0.5 * m) * beta.ln();
         }

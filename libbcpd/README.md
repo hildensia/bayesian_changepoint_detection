@@ -218,11 +218,16 @@ The offline functions match in these ways:
 - The sum over segment ends is exact. There is no `truncate`.
 - The same entries are finite, including those below `exp(-745)`, and a suffix
   with zero evidence gives `-inf` and never NaN.
-- Data near `1e10` keep their marginal likelihoods. `SegmentStudentT` and
-  `SegmentNormalKnownVariance` take prefix sums on the data minus their mean,
-  and `SegmentMultivariateT` takes every observation minus the first one of
-  its row. A regime far from the mean of the series is under "What differs
-  from the Python detectors".
+- Data near `1e10` keep their marginal likelihoods, and so does a regime far
+  from the mean of the series. `SegmentStudentT`,
+  `SegmentNormalKnownVariance` and `SegmentMultivariateT` take every
+  observation minus the first one of its row. The first two accumulate the
+  scatter of a segment as one non-negative term per observation, as the
+  Python classes do. On the series of
+  `tests/test_offline_distant_regimes.py` with a noisy regime at `1e8` next
+  to one at 0, over every segment, `SegmentStudentT` is within 4.5e-13 nats
+  of exact arithmetic and `SegmentNormalKnownVariance` within 4.9e-16 of the
+  value. The Python classes are within 3.4e-13 nats and 6.5e-16.
 - `SegmentPoisson` takes prefix sums of the raw counts and of the logarithms
   of their factorials, as the Python class does, and the factorials are part
   of the value. Both take `lgamma(alpha + S) - lgamma(alpha)` and
@@ -372,15 +377,6 @@ classes in these ways:
   and rounds the sums.
 - Both backends reject a value that is negative or has a fractional part. The
   error of the crate, `Error::NotACount`, names its position.
-- `SegmentStudentT` and `SegmentNormalKnownVariance` take the scatter of a
-  segment as a difference of prefix sums of the data minus the mean of the
-  series. The difference cancels in a segment far from that mean. The Python
-  classes take the scatter relative to the first observation of the segment,
-  as `SegmentIndependentFeatures` does. On the series of
-  `tests/test_offline_distant_regimes.py` with a noisy regime at `1e8` next
-  to one at 0, the crate is off by up to 0.65 nats (`SegmentStudentT`) and
-  12 nats (`SegmentNormalKnownVariance`) against exact arithmetic. The
-  Python classes are within 1.1e-13 nats and within 4.2e-16 of the value.
 - `SegmentPoisson` takes `lgamma(alpha + S) - lgamma(alpha)` from the
   `log_rising` of the online `Poisson`, which multiplies the factors for a
   count up to 16. The Python class takes the difference of two `lgamma`
@@ -496,7 +492,7 @@ The offline recursions are `f64` only:
 
 | Reference | Kind | Largest difference |
 | --- | --- | --- |
-| Chain rule of `scipy.stats.t` predictives, segment log marginals | independent math | 2.8e-14 |
+| Chain rule of `scipy.stats.t` predictives, segment log marginals | independent math | 1.4e-14 |
 | Exact rational sums at offsets up to `1e10`, segment log marginals | independent math | 3.0e-15 relative |
 | Enumeration of all segmentations, Student-t, three priors | independent math | 3.6e-15 |
 | Chain rule of `scipy.stats.multivariate_t` predictives, segment log marginals | independent math | 4.3e-14 |
@@ -504,8 +500,9 @@ The offline recursions are `f64` only:
 | Exact rational arithmetic, a regime at `1e8` next to one at 0, multivariate | independent math | 9.1e-11 relative |
 | Enumeration of all segmentations, multivariate Student-t, three priors | independent math | 7.1e-15 |
 | `SegmentStudentT` with the same prior, 1 dimension | one formula, two paths | 2.1e-14 |
-| Chain rule of `scipy.stats.norm` predictives, Normal with known variance | independent math | 2.8e-14 |
-| Exact rational sums at offsets up to `1e10`, Normal with known variance | independent math | 8.9e-16 relative |
+| Chain rule of `scipy.stats.norm` predictives, Normal with known variance | independent math | 4.3e-14 |
+| Exact rational sums at offsets up to `1e10`, Normal with known variance | independent math | 4.1e-16 relative |
+| Exact rational sums, a regime at `1e8` next to one at 0, Student-t and Normal with known variance | independent math | 2.4e-14 relative |
 | Chain rule of `scipy.stats.nbinom` predictives, Poisson | independent math | 2.0e-13 |
 | 60-digit arithmetic, Poisson counts at offsets up to `1e10` | independent math | 4.0e-12 relative |
 | 60-digit arithmetic, Poisson with `alpha = 1e6` | independent math | 9.1e-13 |
@@ -517,14 +514,10 @@ The offline recursions are `f64` only:
 | `SegmentIndependentFeatures` on 1 dimension against `SegmentFullCovariance` | one formula, two paths | 7.1e-15 |
 | Enumeration on tabulated likelihoods, six sets of constants | independent math | 2.5e-14 relative |
 | Enumeration in log space, entries below `exp(-745)` | independent math | 4.5e-13 |
-| Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 5.6e-9 |
+| Torch tables, level shifts of 300 standard deviations | pins Torch (float64) | 1.8e-12 |
 
-The Torch tables of the last row in the committed fixture are from version
-1.3.1, whose prefix sums lost digits on that series as those of the crate do.
-`make_fixtures.py` now writes them from a Torch that does not. Against exact sums, the
-segment log likelihoods of both were off by up to 1.6e-8 over a sample of the
-table (every 7th start, every 11th end). The Python class is now within
-2.3e-12.
+On the rows of the last fixture that also hold exact sums, the segment log
+likelihoods of the crate and of Torch are both within 1.8e-12 of them.
 The tables of the other five models are compared with Torch in the Python
 suite only (`tests/test_rust_offline_backend.py`).
 

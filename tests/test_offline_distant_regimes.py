@@ -63,12 +63,6 @@ MODELS = {
 }
 
 
-# The Rust models of these two take the scatter of a segment as the Torch
-# classes did up to 1.3.1, and are off by up to 0.65 and 12 nats on the
-# series of ``distant_regimes``.
-RUST_PREFIX_SUMS = {"student_t", "normal_known_variance"}
-
-
 def segment_table(data, model, backend):
     """``P`` of the detector: ``P[t, s - 1]`` is the log marginal likelihood
     of ``data[t:s]``."""
@@ -100,20 +94,11 @@ DISTANT_SEGMENTS = [
 
 @pytest.mark.parametrize("noise", [0.0, 1e-3, 1.0])
 @pytest.mark.parametrize("model", MODELS)
-def test_a_regime_near_1e8_next_to_one_near_0(model, noise, backend, request):
-    # Measured, relative to the value: at most 1.9e-14 on Torch, and 3.5e-15
-    # on Rust for the models that are not expected to fail. MultivariateT
-    # has its own bound in the test below.
+def test_a_regime_near_1e8_next_to_one_near_0(model, noise, backend):
+    # Measured, relative to the value: at most 1.9e-14 on both backends.
+    # MultivariateT has its own bound in the test below.
     if model == "multivariate_t":
         pytest.skip("test_multivariate_t_across_distant_regimes")
-    if backend == "rust" and model in RUST_PREFIX_SUMS and noise > 0:
-        request.applymarker(
-            pytest.mark.xfail(
-                strict=True,
-                reason="the Rust model still takes the scatter from prefix "
-                "sums of the data minus the mean of the series",
-            )
-        )
     likelihood, reference, dims = MODELS[model]
     data = distant_regimes(noise, dims)
     P = segment_table(data, likelihood(), backend)
@@ -158,10 +143,9 @@ LEVEL_SEGMENTS = [(0, 20), (20, 40), (40, 60), (23, 37), (0, 60), (15, 45), (39,
 @pytest.mark.parametrize("model", MODELS)
 def test_level_shifts_of_hundreds_of_standard_deviations(model, backend):
     # Measured, relative to the value: at most 3.5e-15 on both backends but
-    # for two cases. MultivariateT on Torch is at 9.0e-13 (3.2e-11 nats),
-    # where the Cholesky factor of a segment across a shift has lost digits
-    # and not enough of them for the slower factorization. StudentT and
-    # NormalKnownVariance on Rust are at 3.2e-13, from their prefix sums.
+    # for MultivariateT on Torch. It is at 9.0e-13 (3.2e-11 nats), where the
+    # Cholesky factor of a segment across a shift has lost digits and not
+    # enough of them for the slower factorization.
     likelihood, reference, dims = MODELS[model]
     data = level_shifts(dims)
     P = segment_table(data, likelihood(), backend)
