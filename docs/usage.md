@@ -129,14 +129,13 @@ run lengths at once, and runs the recursion on the table of its values:
 PyTorch calls the function before every observation. The two backends agree for
 a function whose value at a run length depends on nothing else. A function that
 depends on the number of run lengths in the call, or on when it is called, gives
-other results on Rust. `bcpd.negative_binomial_hazard` is such a function only
-with `p = 1` and `k >= 3`, where a short call returns 1 at run lengths below
-`k - 1`. With any other parameters the backends agree. The function must also
-accept run lengths beyond the ones the stream reaches, up to the end of the
+other results on Rust. The value of `bcpd.negative_binomial_hazard` at a run
+length depends on nothing else, so the backends agree with it. The function must
+also accept run lengths beyond the ones the stream reaches, up to the end of the
 table.
 
 On a 2-core Intel laptop with one thread, the Rust backend took
-[1/5 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
+[1/6 to 1/21 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
 depending on the likelihood and the series length.
 
 The backends differ in these ways. The
