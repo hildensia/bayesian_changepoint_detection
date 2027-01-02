@@ -299,7 +299,7 @@ segment length. A subclass of a likelihood or a device other than the CPU raises
 `ValueError`.
 
 On a 2-core Intel laptop with one thread, the Rust backend took
-[1/2 to 1/14 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
+[1/1.6 to 1/14 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
 depending on the function, the likelihood, and the series length.
 
 The backends differ in these ways:

@@ -24,7 +24,9 @@ its entry below.
     and TCPD series. See "Changed".
   - Offline results change on series with a segment far from the mean of
     the series, and with `Poisson` at a large `alpha0`. Both were losses of
-    precision in 1.3.1. See "Fixed".
+    precision in 1.3.1. Other offline results change by rounding, by at
+    most 6.5e-13 in the marginal probabilities of the benchmark and TCPD
+    series, so they are not bitwise those of 1.3.1. See "Fixed".
   - `negative_binomial_hazard` returns other values with `p = 1` and
     `k >= 3`, and with a large `k`. See "Fixed".
 - New errors:
@@ -39,8 +41,11 @@ its entry below.
     platform without a wheel, `pip` builds the sdist, which needs a Rust
     toolchain. See "Changed".
   - `numpy>=1.21` is a dependency.
-- The online detectors are slower on the Torch backend, by 6% to 28% in
-  the cases measured. See "Changed".
+- Two calls are slower on the Torch backend:
+  - The online detectors, by 6% to 28% in the cases of "1.4.0 against
+    1.3.1" in `docs/performance.md`. See "Changed".
+  - `pdf(data, t, s)` of five offline likelihoods, which costs `O(s - t)`
+    where it cost `O(1)`. The detectors do not call it. See "Fixed".
 
 ### Added
 
@@ -52,7 +57,8 @@ its entry below.
   results the argument does not change, and neither backend falls back to
   the other. The return values have the types, dtypes and shapes of the
   Torch ones. "Rust backend" and "On the Rust backend" in `docs/usage.md`
-  list every difference between the backends. (#133, #135, #139, #140,
+  and the `backend` Notes of each function list the differences between
+  the backends. (#133, #135, #139, #140,
   #141, #147, #151, #152, #155, #158)
   - Likelihoods. Online and for `viterbi_changepoints`, the four classes
     of `online_likelihoods`: `StudentT`, `NormalKnownVariance`, `Poisson`
@@ -93,7 +99,7 @@ its entry below.
     streaming detector on Rust cannot be pickled or deep-copied.
   - Speed. On an Intel i5-5257U with one thread, Rust took 1/6 to 1/21 of
     the time of Torch online, 1/9 to 1/27 for `viterbi_changepoints`, and
-    1/2 to 1/14 offline. The runs are from 2026-12-29 to 2026-12-31, on
+    1/1.6 to 1/14 offline. The runs are from 2026-12-29 to 2026-12-31, on
     commits before this release, and `docs/performance.md` has the tables.
 - `backend="auto"` on the same five. It runs Rust if the extension is
   installed and supports the call, and Torch otherwise: for a subclass of
@@ -143,8 +149,10 @@ its entry below.
     `SegmentFullCovariance` (Xuan and Murphy 2007, sections 3.1 and 3.2),
     and `PerDimension`.
   - The tests compare each model with `scipy`, with an enumeration of all
-    segmentations, with exact rational arithmetic at offsets up to 1e10,
-    and with the Torch detectors.
+    segmentations and with the Torch detectors. At offsets up to 1e10,
+    they compare the offline models and the online `MultivariateT` with
+    exact rational arithmetic, and the other online models with a float64
+    recursion.
 - `benchmarks/rust_backend.py` times the two backends in alternating
   processes, for every likelihood, online and offline, for
   `viterbi_changepoints` and for a negative binomial hazard. `--workloads`
