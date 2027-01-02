@@ -38,6 +38,7 @@ print(bcpd.get_map_changepoints(R).cpu())
 - The offline detector needs float64, which MPS does not have. If you select
   MPS, it warns and runs on the CPU.
 - `backend="rust"` raises `ValueError` for a device other than the CPU.
+  `backend="auto"` runs PyTorch there.
 - If CUDA fails with "no kernel image is available", install
   [the wheel for your card](installation.md#use-a-cuda-gpu).
 

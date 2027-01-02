@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `backend="auto"` on `online_changepoint_detection`, `viterbi_changepoints`,
+  `offline_changepoint_detection`, `offline_changepoint_marginals` and
+  `OnlineChangepointDetector`. It runs Rust if the extension is installed and
+  supports the call, and Torch otherwise: for a subclass of a likelihood, a
+  device other than the CPU, a finite `truncate`, offline data or likelihood
+  parameters that require a gradient, and a likelihood parameter of a shape
+  that only Torch takes. The library chooses
+  from the arguments, before it computes anything. An error that Rust raises
+  for invalid input reaches the caller, and Torch does not run after it. The
+  default is still `"torch"`, and `"torch"` and `"rust"` return what they did.
+  Results with `"auto"` can differ between an install with the extension and
+  one without, as the `backend` Notes of each function list.
+- `resolve_backend(data, likelihood_model, truncate, device)` returns the
+  backend that `"auto"` chooses for a call, `"rust"` or `"torch"`. The
+  attribute `backend` of an `OnlineChangepointDetector` created with `"auto"`
+  holds the same answer.
+- `backend="rust"` on the offline functions raises `ValueError` for a
+  likelihood parameter that requires a gradient, as it does for such data.
+  It read the value and returned a result without a gradient before.
 - `bcpd` is a second import name of the Python package. `import bcpd` gives
   the package `bayesian_changepoint_detection` itself, and `bcpd.<submodule>`
   is the same module object as `bayesian_changepoint_detection.<submodule>`.

@@ -8,15 +8,21 @@ callables, and knows the models listed here. ``parse_model`` (online) and
 into those numbers, and reject what has no counterpart in Rust. A hazard that
 is not ``partial(constant_hazard, lam)`` stays a callable, and
 ``_hazard_table`` evaluates it over the run lengths that the recursion reads.
-``bayesian_models`` evaluates the prior function and rejects a finite
-``truncate``.
+``bayesian_models`` evaluates the prior function.
+
+``rust_call`` decides which backend runs a call, for ``backend="rust"`` and
+for ``backend="auto"``. The parse functions raise ``Unsupported`` for a call
+that the extension cannot take. ``"rust"`` lets that error reach the caller
+and ``"auto"`` runs Torch. Any other error is about invalid input, and
+reaches the caller on both.
 """
 
 import contextlib
 import functools
+import math
 import sys
 import threading
-from typing import Callable, NamedTuple, Optional, Union
+from typing import Callable, NamedTuple, Optional, TypeVar, Union
 
 import torch
 
@@ -32,7 +38,15 @@ try:
 except ImportError as error:
     _native, _native_error = None, error
 
-BACKENDS = ("torch", "rust")
+BACKENDS = ("torch", "rust", "auto")
+
+Parsed = TypeVar("Parsed")
+
+
+class Unsupported(ValueError):
+    """A call that the extension cannot take: the likelihood, the shape of
+    its parameters, the device or an argument has no counterpart in Rust.
+    ``backend="rust"`` raises it and ``backend="auto"`` runs Torch."""
 
 
 # Run lengths in the first table of hazards of a streaming detector. The
@@ -51,20 +65,32 @@ class RustModel(NamedTuple):
     dims: int
 
 
+def _floats(*parameters) -> tuple[float, ...]:
+    """The prior parameters of a scalar likelihood as floats. Torch
+    broadcasts a tensor or an array that holds a value per dimension, and
+    the extension takes one value for every dimension."""
+    for parameter in parameters:
+        if math.prod(getattr(parameter, "shape", ())) != 1:
+            raise Unsupported(
+                "only one element tensors can be converted to Python scalars"
+            )
+    return tuple(map(float, parameters))
+
+
 def _student_t(model: online_likelihoods.StudentT) -> tuple[tuple, int]:
     prior = (model.alpha0, model.beta0, model.kappa0, model.mu0)
-    return ("student_t", *map(float, prior)), 1
+    return ("student_t", *_floats(*prior)), 1
 
 
 def _normal_known_variance(
     model: online_likelihoods.NormalKnownVariance,
 ) -> tuple[tuple, int]:
     prior = (model.variance, model.mu0, model.prior_variance)
-    return ("normal_known_variance", *map(float, prior)), 1
+    return ("normal_known_variance", *_floats(*prior)), 1
 
 
 def _poisson(model: online_likelihoods.Poisson) -> tuple[tuple, int]:
-    return ("poisson", float(model.alpha0), float(model.beta0)), 1
+    return ("poisson", *_floats(model.alpha0, model.beta0)), 1
 
 
 def _multivariate_t(model: online_likelihoods.MultivariateT) -> tuple[tuple, int]:
@@ -93,18 +119,18 @@ def _offline_student_t(
     model: offline_likelihoods.StudentT, data: torch.Tensor
 ) -> tuple:
     prior = (model.alpha0, model.beta0, model.kappa0, model.mu0)
-    return ("student_t", *map(float, prior))
+    return ("student_t", *_floats(*prior))
 
 
 def _offline_normal_known_variance(
     model: offline_likelihoods.NormalKnownVariance, data: torch.Tensor
 ) -> tuple:
     prior = (model.variance, model.mu0, model.prior_variance)
-    return ("normal_known_variance", *map(float, prior))
+    return ("normal_known_variance", *_floats(*prior))
 
 
 def _offline_poisson(model: offline_likelihoods.Poisson, data: torch.Tensor) -> tuple:
-    return ("poisson", float(model.alpha0), float(model.beta0))
+    return ("poisson", *_floats(model.alpha0, model.beta0))
 
 
 def _offline_multivariate_t(
@@ -118,12 +144,12 @@ def _offline_multivariate_t(
     # Torch broadcasts both. A shape that it would broadcast to another model
     # is rejected here.
     if mu0.dim() > 1 or mu0.numel() not in (1, dims):
-        raise ValueError(
+        raise Unsupported(
             f"mu0 must hold {dims} values for data of shape {list(data.shape)}, "
             f"got shape {list(mu0.shape)}"
         )
     if psi0.shape != (dims, dims):
-        raise ValueError(
+        raise Unsupported(
             f"Psi0 must have shape [{dims}, {dims}] for data of shape "
             f"{list(data.shape)}, got {list(psi0.shape)}"
         )
@@ -133,7 +159,7 @@ def _offline_multivariate_t(
     diagonal = psi0.diagonal().abs()
     tolerance = _SYMMETRY * torch.sqrt(torch.outer(diagonal, diagonal))
     if not bool(((psi0 - psi0.T).abs() <= tolerance).all()):
-        raise ValueError('backend="rust" needs a finite and symmetric Psi0')
+        raise Unsupported('backend="rust" needs a finite and symmetric Psi0')
     return (
         "multivariate_t",
         float(dof0),
@@ -179,6 +205,28 @@ def check_backend(backend: str) -> None:
         raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
 
 
+def rust_call(
+    backend: str, parse: Callable[..., Parsed], *arguments
+) -> Optional[Parsed]:
+    """``parse(*arguments)`` if the extension runs the call, and None if
+    Torch does.
+
+    ``parse`` reads the arguments of the call and raises ``Unsupported`` for
+    what the extension cannot take. ``"rust"`` raises that error, and raises
+    ``ImportError`` later, from ``_load_extension``, if the extension is
+    missing. ``"auto"`` returns None in both cases. ``backend`` has passed
+    ``check_backend``.
+    """
+    if backend == "torch" or (backend == "auto" and _native is None):
+        return None
+    try:
+        return parse(*arguments)
+    except Unsupported:
+        if backend == "rust":
+            raise
+        return None
+
+
 def parse_model(
     hazard_function: Callable[[torch.Tensor], torch.Tensor],
     likelihood_model: online_likelihoods.BaseLikelihood,
@@ -186,18 +234,32 @@ def parse_model(
 ) -> RustModel:
     """The arguments of a detector as a ``RustModel``.
 
-    Raises ``ValueError`` for a likelihood or a device that the extension
-    does not support, and for a likelihood that has seen data. The extension
-    checks the values of the numbers.
+    Raises what ``parse_online_likelihood`` raises, and what the Torch
+    recursion raises for a hazard that it cannot call. The extension checks
+    the values of the numbers.
+    """
+    likelihood, dims = parse_online_likelihood(likelihood_model, device)
+    return RustModel(_read_hazard(hazard_function), likelihood, dims)
+
+
+def parse_online_likelihood(
+    likelihood_model: online_likelihoods.BaseLikelihood, device: torch.device
+) -> tuple[tuple, int]:
+    """The likelihood of a detector as the tuple the extension takes, and
+    the number of values of an observation.
+
+    Raises ``Unsupported`` for a likelihood or a device that the extension
+    does not support, and ``ValueError`` for a likelihood that has seen data,
+    which no backend can run.
     """
     if device.type != "cpu":
-        raise ValueError(f'backend="rust" runs on the CPU only, got device {device}')
+        raise Unsupported(f'backend="rust" runs on the CPU only, got device {device}')
     kind = type(likelihood_model)
     if kind not in _ONLINE_LIKELIHOODS:
         supported = ", ".join(
             f"online_likelihoods.{model.__name__}" for model in _ONLINE_LIKELIHOODS
         )
-        raise ValueError(
+        raise Unsupported(
             f'backend="rust" supports {supported}, got '
             f"{kind.__module__}.{kind.__qualname__}"
         )
@@ -206,8 +268,7 @@ def parse_model(
             "the likelihood has already seen observations; create a new "
             f"{kind.__name__} for each run"
         )
-    likelihood, dims = _ONLINE_LIKELIHOODS[kind](likelihood_model)
-    return RustModel(_read_hazard(hazard_function), likelihood, dims)
+    return _ONLINE_LIKELIHOODS[kind](likelihood_model)
 
 
 def _has_seen_observations(likelihood_model: online_likelihoods.BaseLikelihood) -> bool:
@@ -219,28 +280,36 @@ def _has_seen_observations(likelihood_model: online_likelihoods.BaseLikelihood) 
 
 
 def parse_offline_model(
-    likelihood_model: offline_likelihoods.BaseLikelihood, device: torch.device
+    likelihood_model: offline_likelihoods.BaseLikelihood,
+    device: torch.device,
+    truncate: float = -math.inf,
 ) -> Callable[[torch.Tensor], tuple]:
     """The function that reads the likelihood of an offline function for
     validated data, as the tuple the extension takes. The data come second
     because the defaults of ``MultivariateT`` depend on their shape, and they
     are validated on ``device`` only once this has accepted it.
 
-    Raises ``ValueError`` for a likelihood or a device that the extension
-    does not support. ``device`` is the one the caller asked for, before the
-    fallback of MPS to the CPU. The returned function raises ``ValueError``
-    for data without a value per observation and for prior parameters of a
-    shape the likelihood does not take.
+    Raises ``Unsupported`` for a finite ``truncate`` and for a likelihood or
+    a device that the extension does not support. ``device`` is the one the
+    caller asked for, before the fallback of MPS to the CPU. The returned
+    function raises ``Unsupported`` for data or a prior parameter that
+    require a gradient, for data without a value per observation and for prior parameters of a shape
+    the likelihood does not take.
     The extension checks the values of the numbers.
     """
+    if math.isfinite(truncate):
+        raise Unsupported(
+            'backend="rust" computes the exact sum; leave truncate at its '
+            "default (-inf)"
+        )
     if device.type != "cpu":
-        raise ValueError(f'backend="rust" runs on the CPU only, got device {device}')
+        raise Unsupported(f'backend="rust" runs on the CPU only, got device {device}')
     kind = type(likelihood_model)
     if kind not in _OFFLINE_LIKELIHOODS:
         supported = ", ".join(
             f"offline_likelihoods.{model.__name__}" for model in _OFFLINE_LIKELIHOODS
         )
-        raise ValueError(
+        raise Unsupported(
             f'backend="rust" supports {supported}, got '
             f"{kind.__module__}.{kind.__qualname__}"
         )
@@ -257,9 +326,17 @@ def _read_offline_model(
     # Torch sums over the dimensions, and gives such data a log likelihood
     # of 0.
     if data.dim() == 2 and data.shape[1] == 0:
-        raise ValueError(
+        raise Unsupported(
             f"data must hold at least one value per observation, got shape "
             f"{list(data.shape)}"
+        )
+    parameters = vars(likelihood_model).values()
+    if data.requires_grad or any(
+        isinstance(value, torch.Tensor) and value.requires_grad for value in parameters
+    ):
+        raise Unsupported(
+            'backend="rust" does not compute gradients; detach the data or use '
+            'backend="torch"'
         )
     return read(likelihood_model, data)
 
@@ -387,11 +464,6 @@ def _offline_rows(data: torch.Tensor):
     """Validated data of an offline function as a float64 NumPy array of
     shape ``[T, dims]``, which shares memory with ``data`` when that is
     float64."""
-    if data.requires_grad:
-        raise ValueError(
-            'backend="rust" does not compute gradients; detach the data or use '
-            'backend="torch"'
-        )
     return data.reshape(len(data), -1).to(torch.float64).numpy(force=True)
 
 

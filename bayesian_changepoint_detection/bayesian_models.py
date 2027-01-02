@@ -12,7 +12,13 @@ from typing import Callable, Optional, Union
 import torch
 
 from . import _rust_backend
-from ._rust_backend import check_backend, parse_model, parse_offline_model
+from ._rust_backend import (
+    check_backend,
+    parse_model,
+    parse_offline_model,
+    parse_online_likelihood,
+    rust_call,
+)
 from .device import ensure_tensor, get_device
 from .offline_likelihoods import BaseLikelihood as OfflineLikelihood
 from .online_likelihoods import BaseLikelihood as OnlineLikelihood
@@ -291,22 +297,78 @@ def _requested_device(
     return get_device(device)
 
 
-def _rust_offline_inputs(
+def _parse_offline_call(
     data: torch.Tensor,
-    prior_function: Callable[[int], float],
     likelihood_model,
     device: Optional[Union[str, torch.device]],
-) -> tuple[torch.Tensor, torch.Tensor, tuple]:
-    """The arguments of an offline function for ``backend="rust"``: the
-    validated data, the log prior mass of the lengths ``1 .. T - 1`` and the
-    likelihood. Raises what the Torch backend raises for bad data or a bad
-    prior, and ``ValueError`` for what the extension does not support."""
+    truncate: float = float("-inf"),
+) -> tuple[torch.Tensor, tuple]:
+    """The validated data and the likelihood of an offline function, as the
+    extension takes them. Raises what the Torch backend raises for bad data,
+    and ``_rust_backend.Unsupported`` for a call the extension cannot take."""
     device = _requested_device(device, likelihood_model)
-    read_likelihood = parse_offline_model(likelihood_model, device)
+    read_likelihood = parse_offline_model(likelihood_model, device, truncate)
     data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
+    return data, read_likelihood(data)
+
+
+def _rust_log_prior(
+    prior_function: Callable[[int], float], data: torch.Tensor
+) -> torch.Tensor:
+    """The log prior mass of the lengths ``1 .. T - 1``, as the extension
+    takes it. Raises what the Torch backend raises for a bad prior."""
     n = data.shape[0]
-    g, _ = _log_length_prior(prior_function, n, device)
-    return data, g[1:n], read_likelihood(data)
+    g, _ = _log_length_prior(prior_function, n, data.device)
+    return g[1:n]
+
+
+def resolve_backend(
+    data: torch.Tensor,
+    likelihood_model: Union[OfflineLikelihood, OnlineLikelihood],
+    truncate: float = float("-inf"),
+    device: Optional[Union[str, torch.device]] = None,
+) -> str:
+    """
+    The backend that ``backend="auto"`` runs a call on.
+
+    Pass the ``data``, the ``likelihood_model`` and, if the call has them,
+    the ``truncate`` and the ``device`` of a call to
+    ``offline_changepoint_detection``, ``offline_changepoint_marginals``,
+    ``online_changepoint_detection`` or ``viterbi_changepoints``. The answer
+    does not depend on the prior or the hazard function. An
+    ``OnlineChangepointDetector`` has the answer in its ``backend``
+    attribute.
+
+    Returns
+    -------
+    str
+        ``"rust"`` if the extension module is installed and supports the
+        call, and ``"torch"`` otherwise. The Notes of each function list
+        what the extension supports.
+
+    Raises
+    ------
+    ValueError
+        For data that every backend rejects, as the call would.
+
+    Examples
+    --------
+    >>> import torch
+    >>> import bayesian_changepoint_detection as bcpd
+    >>> class Mine(bcpd.offline_likelihoods.StudentT):
+    ...     pass
+    >>> bcpd.resolve_backend(torch.zeros(5), Mine())
+    'torch'
+    """
+    requested = _requested_device(device, likelihood_model)
+    _validate_data(ensure_tensor(data, device=requested), likelihood_model)
+    if isinstance(likelihood_model, OnlineLikelihood):
+        call = rust_call("auto", parse_online_likelihood, likelihood_model, requested)
+    else:
+        call = rust_call(
+            "auto", _parse_offline_call, data, likelihood_model, device, truncate
+        )
+    return "torch" if call is None else "rust"
 
 
 def _offline_device(
@@ -400,11 +462,13 @@ def offline_changepoint_detection(
         Device to place tensors on; defaults to the likelihood's device
         (the CPU unless the likelihood was built elsewhere). MPS has no
         float64, so it falls back to the CPU with a warning.
-    backend : {"torch", "rust"}, optional
+    backend : {"torch", "rust", "auto"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
         ``_native``, on the CPU, for every class of
-        ``offline_likelihoods``, with any ``prior_function``. See Notes.
+        ``offline_likelihoods``, with any ``prior_function``. ``"auto"``
+        runs Rust if the extension is installed and supports the call, and
+        Torch otherwise. See Notes.
 
     Returns
     -------
@@ -537,10 +601,23 @@ def offline_changepoint_detection(
       models that sum over dimensions give them a log likelihood of 0.
     - ``likelihood_model`` is read and not updated: no statistics are cached
       on it.
-    - A finite ``truncate``, data that require a gradient, a subclass of a
+    - A finite ``truncate``, data or a parameter of the likelihood that
+      require a gradient, a subclass of a
       likelihood and any device but the CPU raise ``ValueError``. An MPS
       request is not moved to the CPU. A missing extension raises
       ``ImportError``. Nothing falls back to Torch.
+
+    **What** ``backend="auto"`` **runs.** Torch, if the extension is
+    missing or cannot take the call: in the cases of the last item above,
+    for a parameter of the likelihood that requires a gradient or has a
+    shape that only Torch broadcasts, for a ``Psi0`` that is not finite and
+    symmetric, and for data of shape ``[T, 0]``. Rust for every other call. The choice reads the arguments,
+    before the prior function is called, and ``resolve_backend`` returns it.
+    Every other error in the list above reaches the caller: Torch does not
+    run after Rust has rejected an input. The return values have the same
+    types, dtypes and shapes on both backends. Their numbers and the errors
+    for invalid input differ as the list above says, so they can change
+    when the extension is installed or removed.
 
     References
     ----------
@@ -549,14 +626,13 @@ def offline_changepoint_detection(
     """
     check_backend(backend)
     legacy_truncation = math.isfinite(truncate)
-    if backend == "rust":
-        if legacy_truncation:
-            raise ValueError(
-                'backend="rust" computes the exact sum; leave truncate at its '
-                "default (-inf)"
-            )
+    call = rust_call(
+        backend, _parse_offline_call, data, likelihood_model, device, truncate
+    )
+    if call is not None:
+        rows, likelihood = call
         return _rust_backend.offline_changepoint_detection(
-            *_rust_offline_inputs(data, prior_function, likelihood_model, device)
+            rows, _rust_log_prior(prior_function, rows), likelihood
         )
     device = _offline_device(device, likelihood_model)
     data = ensure_tensor(data, device=device)
@@ -715,11 +791,13 @@ def offline_changepoint_marginals(
         Device to place tensors on; defaults to the likelihood's device
         (the CPU unless the likelihood was built elsewhere). MPS has no
         float64, so it falls back to the CPU with a warning.
-    backend : {"torch", "rust"}, optional
+    backend : {"torch", "rust", "auto"}, optional
         ``"torch"`` (default) runs the two passes on Torch tensors.
         ``"rust"`` (experimental) runs them in the extension module
         ``_native``, under the conditions and with the
-        differences that ``offline_changepoint_detection`` lists. See Notes.
+        differences that ``offline_changepoint_detection`` lists. ``"auto"``
+        runs Rust if the extension is installed and supports the call, and
+        Torch otherwise, as that function describes. See Notes.
 
     Returns
     -------
@@ -825,9 +903,11 @@ def offline_changepoint_marginals(
     changepoint problems. Statistics and Computing, 16(2), 203-213.
     """
     check_backend(backend)
-    if backend == "rust":
+    call = rust_call(backend, _parse_offline_call, data, likelihood_model, device)
+    if call is not None:
+        rows, likelihood = call
         return _rust_backend.offline_changepoint_marginals(
-            *_rust_offline_inputs(data, prior_function, likelihood_model, device)
+            rows, _rust_log_prior(prior_function, rows), likelihood
         )
     device = _offline_device(device, likelihood_model)
     data = ensure_tensor(data, device=device)
@@ -919,12 +999,14 @@ def online_changepoint_detection(
         Online likelihood model that maintains sufficient statistics.
     device : str, torch.device, or None, optional
         Device to place tensors on.
-    backend : {"torch", "rust"}, optional
+    backend : {"torch", "rust", "auto"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module
         ``_native``, on the CPU, for the ``StudentT``,
         ``NormalKnownVariance``, ``Poisson`` or ``MultivariateT`` of
-        ``online_likelihoods`` and any hazard function. See Notes.
+        ``online_likelihoods`` and any hazard function. ``"auto"`` runs
+        Rust if the extension is installed and supports the call, and Torch
+        otherwise. See Notes.
 
     Returns
     -------
@@ -1032,6 +1114,16 @@ def online_changepoint_detection(
     - Any other likelihood or device raises ``ValueError``, and a
       missing extension raises ``ImportError``. Neither falls back to Torch.
 
+    **What** ``backend="auto"`` **runs.** Torch, if the extension is
+    missing, for a subclass of a likelihood and for any device but the CPU.
+    Rust for every other call. The choice reads the arguments before any
+    observation, and ``resolve_backend`` returns it. Every other error in
+    the list above reaches the caller: Torch does not run after Rust has
+    rejected an input. The return values have the same types, dtypes and
+    shapes on both backends. Their numbers, the errors for invalid input
+    and whether ``likelihood_model`` is updated differ as the list above
+    says, so they can change when the extension is installed or removed.
+
     References
     ----------
     Adams, R. P., & MacKay, D. J. (2007). Bayesian online changepoint detection.
@@ -1044,8 +1136,8 @@ def online_changepoint_detection(
     if device is None and hasattr(likelihood_model, "device"):
         device = likelihood_model.device
     device = get_device(device)
-    if backend == "rust":
-        model = parse_model(hazard_function, likelihood_model, device)
+    model = rust_call(backend, parse_model, hazard_function, likelihood_model, device)
+    if model is not None:
         data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
         return _rust_backend.online_changepoint_detection(data, model)
     # Validate before touching the caller's model, so a rejected input
@@ -1292,12 +1384,14 @@ def viterbi_changepoints(
         Fresh online likelihood model (it is consumed by this call).
     device : str, torch.device, or None, optional
         Device to place tensors on; defaults to the likelihood's device.
-    backend : {"torch", "rust"}, optional
+    backend : {"torch", "rust", "auto"}, optional
         ``"torch"`` (default) runs the recursion on Torch tensors. ``"rust"``
         (experimental) runs it in the extension module ``_native``, on the
         CPU, for the ``StudentT``, ``NormalKnownVariance``, ``Poisson`` or
         ``MultivariateT`` of ``online_likelihoods`` and any hazard function.
-        See Notes.
+        ``"auto"`` runs Rust if the extension is installed and supports the
+        call, and Torch otherwise, as ``online_changepoint_detection``
+        describes. See Notes.
 
     Returns
     -------
@@ -1375,8 +1469,8 @@ def viterbi_changepoints(
     if device is None and hasattr(likelihood_model, "device"):
         device = likelihood_model.device
     device = get_device(device)
-    if backend == "rust":
-        model = parse_model(hazard_function, likelihood_model, device)
+    model = rust_call(backend, parse_model, hazard_function, likelihood_model, device)
+    if model is not None:
         data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
         return _rust_backend.viterbi_changepoints(data, model)
     # Validate before touching the caller's model, so a rejected input

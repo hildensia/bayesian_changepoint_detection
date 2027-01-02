@@ -15,7 +15,8 @@ neither is published on crates.io.
   models of Xuan and Murphy (2007) whose prior scale comes from the segment.
 - `bcpd-python` wraps `bcpd` for Python, with PyO3 and rust-numpy. Maturin
   builds it into `bayesian_changepoint_detection._native`, the extension
-  module behind `backend="rust"`.
+  module behind `backend="rust"`. `backend="auto"` runs a call in the
+  module if the module supports the call, and in Torch otherwise.
 
 Another Rust project can depend on `bcpd` directly. Its one dependency is
 `libm`, for the log-gamma function that `std` does not have.

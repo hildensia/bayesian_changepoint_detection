@@ -14,7 +14,7 @@ from typing import Callable, Optional, Union
 
 import torch
 
-from ._rust_backend import RustDetector, check_backend, parse_model
+from ._rust_backend import RustDetector, check_backend, parse_model, rust_call
 from .bayesian_models import _log_run_length_update, _validate_data
 from .device import ensure_tensor, get_device
 from .online_likelihoods import BaseLikelihood as OnlineLikelihood
@@ -67,22 +67,29 @@ class OnlineChangepointDetector:
         exact, and memory grows by one entry per observation.
     device : str, torch.device, or None, optional
         Device for the computation; defaults to the likelihood's device.
-    backend : {"torch", "rust"}, optional
+    backend : {"torch", "rust", "auto"}, optional
         ``"torch"`` (default), or ``"rust"`` (experimental) for the extension
         module ``_native``. ``"rust"`` supports the same models as in
         ``online_changepoint_detection``, and the Notes there list how the
-        two backends differ. The detector then reads the prior and
-        ``partial(constant_hazard, lam)`` once, when it is created, so an
-        invalid ``lam`` raises there and not at the first update. It calls
+        two backends differ. ``"auto"`` chooses Rust if the extension is
+        installed and supports the model, and Torch otherwise. The choice
+        is made once, when the detector is created, and the attribute
+        ``backend`` holds it as ``"rust"`` or ``"torch"``. It does not
+        depend on the hazard function, so a function that fails on the run
+        lengths ``0 .. 1023`` raises on Rust where Torch runs a shorter
+        stream. A detector on
+        Rust reads the prior and ``partial(constant_hazard, lam)`` once,
+        when it is created, so an invalid ``lam`` raises there and not at
+        the first update. It calls
         any other hazard function on the run lengths ``0 .. 1023`` when it
         is created, and again on at least twice as many, always from 0,
         when the stream reaches the end of that table. With
         ``max_run_length`` the table ends there. A value outside ``[0, 1]``
         raises ``ValueError`` at the update that reads it, or at creation
-        if it is within ``max_run_length`` and the first 1,024 run lengths. The detector
-        cannot be pickled or deep-copied. While one thread is in ``update``
-        or ``update_many``, any use of the detector from another thread
-        raises ``RuntimeError``.
+        if it is within ``max_run_length`` and the first 1,024 run lengths. On Rust
+        the detector cannot be pickled or deep-copied, and while one thread
+        is in ``update`` or ``update_many``, any use of the detector from
+        another thread raises ``RuntimeError``.
 
     Examples
     --------
@@ -138,10 +145,13 @@ class OnlineChangepointDetector:
         self.hazard_function = hazard_function
         self.likelihood_model = likelihood_model
         self.max_run_length = max_run_length
-        self.backend = backend
         self._state: Union[_TorchState, RustDetector]
-        if backend == "rust":
-            model = parse_model(hazard_function, likelihood_model, self.device)
+        model = rust_call(
+            backend, parse_model, hazard_function, likelihood_model, self.device
+        )
+        # The backend that runs the detector. "auto" is resolved here.
+        self.backend = "torch" if model is None else "rust"
+        if model is not None:
             self._state = RustDetector(model, max_run_length)
             return
         if hasattr(likelihood_model, "to"):
