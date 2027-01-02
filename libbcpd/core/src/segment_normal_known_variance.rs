@@ -1,11 +1,13 @@
 //! Normal-Normal marginal likelihood of a segment, with a known variance.
 
 use crate::error::Error;
-use crate::segment::{centered_prefix_sums, SegmentLikelihood, LN_2PI};
+use crate::segment::{check_series, RowMoments, SegmentLikelihood, LN_2PI};
 
 /// Constants of one segment length `m`.
 #[derive(Debug, Clone, Copy)]
 struct LengthConstants {
+    /// `1 / m`.
+    inverse: f64,
     /// `c_m = variance + m prior_variance`.
     c: f64,
     /// `-(m ln(2 pi) + (m - 1) ln(variance) + ln(c_m)) / 2`.
@@ -29,22 +31,19 @@ struct LengthConstants {
 ///        - ss / (2 variance) - m (xbar - mu)^2 / (2 c_m)
 /// ```
 ///
-/// `xbar` and `ss` come from prefix sums of the data minus their mean, and
-/// the distance to `mu` is `(xbar - shift) + (shift - mu)`. So a series near
-/// `1e10` keeps the precision of one near 0. The Python class takes both
-/// relative to the first observation of the segment, which also keeps a
-/// segment far from the mean of the series.
+/// `xbar` and `ss` come from `RowMoments`, relative to the first observation
+/// of the segment, and the distance to `mu` is
+/// `(xbar - first) + (first - mu)`. So a series near `1e10` keeps the
+/// precision of one near 0, and so does a segment far from the mean of the
+/// series. The Python class takes the same moments.
 ///
 /// The terms that depend on `m` only are in a table by length, computed
 /// once. The Python class computes them for every segment.
 #[derive(Debug, Clone)]
 pub struct SegmentNormalKnownVariance {
     variance: f64,
-    /// The mean of the data minus the prior mean `mu`.
-    shift_minus_mu: f64,
-    /// `prefix[k]` holds the sums of `y` and of `y^2` over the first `k`
-    /// observations, where `y` is the data minus their mean.
-    prefix: Vec<[f64; 2]>,
+    mu: f64,
+    data: Vec<f64>,
     /// Indexed by segment length.
     by_length: Vec<LengthConstants>,
 }
@@ -76,7 +75,7 @@ impl SegmentNormalKnownVariance {
                 value: mu,
             });
         }
-        let (shift, prefix) = centered_prefix_sums(data)?;
+        check_series(data)?;
         let n = data.len();
         if !(variance + n as f64 * prior_variance).is_finite() {
             return Err(Error::InvalidPrior {
@@ -90,6 +89,7 @@ impl SegmentNormalKnownVariance {
                 let m = m as f64;
                 let c = variance + m * prior_variance;
                 LengthConstants {
+                    inverse: 1.0 / m,
                     c,
                     log_norm: -0.5 * (m * LN_2PI + (m - 1.0) * log_variance + c.ln()),
                 }
@@ -97,8 +97,8 @@ impl SegmentNormalKnownVariance {
             .collect();
         Ok(Self {
             variance,
-            shift_minus_mu: shift - mu,
-            prefix,
+            mu,
+            data: data.to_vec(),
             by_length,
         })
     }
@@ -106,23 +106,23 @@ impl SegmentNormalKnownVariance {
 
 impl SegmentLikelihood for SegmentNormalKnownVariance {
     fn observations(&self) -> usize {
-        self.prefix.len() - 1
+        self.data.len()
     }
 
     fn log_marginals(&self, start: usize, out: &mut [f64]) {
         debug_assert_eq!(out.len(), self.observations() - start);
-        let [before, before_squares] = self.prefix[start];
-        let ends = &self.prefix[start + 1..];
+        let row = &self.data[start..];
+        let Some(&first) = row.first() else {
+            return;
+        };
+        let first_minus_mu = first - self.mu;
+        let mut moments = RowMoments::new(first);
         let constants = &self.by_length[1..];
-        for (j, ((slot, end), constant)) in out.iter_mut().zip(ends).zip(constants).enumerate() {
-            let m = (j + 1) as f64;
-            let sum = end[0] - before;
-            let mean = sum / m;
-            // Rounding can leave a negative difference of a few units in
-            // the last place.
-            let scatter = (end[1] - before_squares - sum * mean).max(0.0);
-            let deviation = mean + self.shift_minus_mu;
-            let quadratic = scatter / self.variance + m * (deviation * deviation) / constant.c;
+        for ((slot, x), constant) in out.iter_mut().zip(row).zip(constants) {
+            moments.push(*x, constant.inverse);
+            let deviation = moments.mean + first_minus_mu;
+            let quadratic = moments.scatter / self.variance
+                + moments.length * (deviation * deviation) / constant.c;
             *slot = constant.log_norm - 0.5 * quadratic;
         }
     }

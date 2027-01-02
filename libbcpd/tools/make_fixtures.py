@@ -785,6 +785,18 @@ def loglik_entries(n, loglik):
     }
 
 
+# The noise of the series of `distant_regimes`, by fixture name.
+DISTANT_REGIMES = {"constant": 0.0, "quiet": 1e-3, "noisy": 1.0}
+
+
+def distant_regimes(noise):
+    """20 observations near 0, then 20 near 1e8, as a list."""
+    generator = torch.Generator().manual_seed(3)
+    data = noise * torch.randn(40, generator=generator, dtype=torch.float64)
+    data[20:] += 1e8
+    return data.tolist()
+
+
 def offline_math_fixtures():
     # Segment marginal likelihoods by the chain rule of `scipy.stats.t`
     # one-step predictives, which shares no formula with the closed form.
@@ -817,6 +829,20 @@ def offline_math_fixtures():
                     for b in range(a + 1, len(data) + 1)
                 ]
             write(f"math_offline_exact_{offset:.0e}_{label}".replace("+", ""), entries)
+
+    # A regime at 1e8 next to one at 0, the shape of the series of
+    # tests/test_offline_distant_regimes.py with other draws. A scatter taken as a difference
+    # of prefix sums loses every digit of the noise here.
+    for label, noise in DISTANT_REGIMES.items():
+        data = distant_regimes(noise)
+        entries = {**prior_entries((1.0, 1.0, 1.0, 0.0)), "data": data}
+        entries["starts"] = [0, 15, 20, 39]
+        for a in entries["starts"]:
+            entries[f"loglik.{a}"] = [
+                _exact_marginals.student_t(data[a:b], 1.0, 1.0, 1.0, 0.0)
+                for b in range(a + 1, len(data) + 1)
+            ]
+        write(f"math_offline_exact_regimes_{label}", entries)
 
     # The whole posterior by enumeration of all segmentations of 9 points
     # around a change, with scipy chain-rule likelihoods.
@@ -907,8 +933,7 @@ def offline_torch_fixtures():
     entries.update({f"loglik.{a}": P[a, a:].numpy() for a in starts})
     entries.update({f"pcp.{j}": Pcp[j].numpy() for j in rows})
     # The marginal likelihoods of the same segments from exact sums, to tell
-    # which side a difference comes from: the prefix sums of the crate lose
-    # digits here.
+    # which side a difference comes from.
     values = data.tolist()
     for a in starts[1:]:
         entries[f"exact.{a}"] = [
@@ -1047,8 +1072,8 @@ def offline_scalar_fixtures():
             entries.update({f"pcp.{j}": row for j, row in enumerate(table)})
             write(f"math_offline_{model}_enumeration_{prior_name}", entries)
 
-    def exact_rows(data, names, prior, exact):
-        entries = {**dict(zip(names, prior)), "data": data, "starts": [0, 10, 55]}
+    def exact_rows(data, names, prior, exact, starts=(0, 10, 55)):
+        entries = {**dict(zip(names, prior)), "data": data, "starts": list(starts)}
         for a in entries["starts"]:
             entries[f"loglik.{a}"] = [
                 exact(data[a:b], *prior) for b in range(a + 1, len(data) + 1)
@@ -1069,6 +1094,17 @@ def offline_scalar_fixtures():
             )
             name = f"math_offline_normal_exact_{offset:.0e}_{label}".replace("+", "")
             write(name, entries)
+
+    # A regime at 1e8 next to one at 0.
+    for label, noise in DISTANT_REGIMES.items():
+        entries = exact_rows(
+            distant_regimes(noise),
+            names,
+            (1.0, 0.0, 1.0),
+            _exact_marginals.normal_known_variance,
+            starts=(0, 15, 20, 39),
+        )
+        write(f"math_offline_normal_exact_regimes_{label}", entries)
 
     # The Poisson ones are from 60-digit arithmetic.
     generator = torch.Generator().manual_seed(7)

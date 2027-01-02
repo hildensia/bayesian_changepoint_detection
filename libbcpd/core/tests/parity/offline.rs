@@ -21,18 +21,19 @@ use crate::fixture::{check, Fixture};
 
 /// Segment log marginals against the chain rule of `scipy.stats.t`, or of
 /// `scipy.stats.multivariate_t` for the multivariate model. Measured:
-/// 2.8e-14 and 4.3e-14. With `scipy.stats.norm` for the Normal model with
-/// known variance and `scipy.stats.nbinom` for the Poisson model: 2.8e-14
+/// 1.4e-14 and 4.3e-14. With `scipy.stats.norm` for the Normal model with
+/// known variance and `scipy.stats.nbinom` for the Poisson model: 4.3e-14
 /// and 2.0e-13. For the two models of Xuan and Murphy: 4.3e-14. For a
 /// scalar model on 3 dimensions: 2.3e-13.
 const SEGMENTS: f64 = 1e-11;
 /// Segment log marginals against exact sums at offsets up to 1e10, relative
 /// to the size of the value: the bound of
 /// `tests/test_offline_large_offsets.py`. Measured: 3.0e-15, 5.1e-15 for
-/// the multivariate model, and 8.9e-16 for the Normal model with known
+/// the multivariate model, and 4.1e-16 for the Normal model with known
 /// variance. For the two models of Xuan and Murphy, which also have
 /// dimensions at 1e8, -1e8 and 5 and a regime at 1e8 next to one at 0:
-/// 7.4e-15.
+/// 7.4e-15. For the Student-t model and the Normal one with a regime at 1e8
+/// next to one at 0: 2.4e-14.
 const EXACT_RELATIVE: f64 = 1e-12;
 /// Probabilities and log evidence against the enumeration, with the
 /// Student-t likelihood. Measured: 3.6e-15, 7.1e-15 with the multivariate
@@ -63,11 +64,10 @@ const TABLE_RELATIVE: f64 = 1e-10;
 /// entries below `exp(-745)`. Measured: 4.5e-13.
 const DEEP: f64 = 1e-9;
 /// Log values against the Torch backend on a series with level shifts of
-/// 300 standard deviations. The fixture is from Torch 1.3.1. Both sides
-/// lost digits in the prefix sums of such a series: against exact sums each
-/// was off by up to 1.6e-8 in `P`, and the crate still is.
-/// Measured: 5.6e-9.
-const TORCH: f64 = 1e-7;
+/// 300 standard deviations. Measured: 1.8e-12, and each side is within
+/// 1.8e-12 of exact sums in `P`. With the scatter as a difference of prefix
+/// sums, as in Torch up to 1.3.1, a side was off by up to 1.6e-8 there.
+const TORCH: f64 = 1e-10;
 
 /// The sets of constants of `tests/test_offline_transition_rows.py`. With
 /// the last four, a nine-point table has several blocks per row, entries
@@ -430,6 +430,22 @@ fn normal_segment_marginals_match_exact_sums_far_from_zero() {
     }
     check(
         "Normal segment marginals against exact sums, relative",
+        worst,
+        EXACT_RELATIVE,
+    );
+}
+
+#[test]
+fn student_t_and_normal_segment_marginals_match_exact_sums_across_regimes() {
+    let mut worst = 0.0_f64;
+    for noise in ["constant", "quiet", "noisy"] {
+        let name = format!("math_offline_exact_regimes_{noise}");
+        worst = worst.max(exact_relative_error(&name, student_t));
+        let name = format!("math_offline_normal_exact_regimes_{noise}");
+        worst = worst.max(exact_relative_error(&name, normal_known_variance));
+    }
+    check(
+        "Student-t and Normal segment marginals across regimes, relative",
         worst,
         EXACT_RELATIVE,
     );
@@ -810,7 +826,7 @@ fn tables_agree_with_torch_on_level_shifts() {
     worst = worst.max(log_error(&marginals, fixture.values("marginals")));
     check("Torch tables on level shifts", worst, TORCH);
 
-    // Which side the difference comes from: both against exact sums.
+    // Both sides against exact sums.
     let (mut crate_error, mut torch_error) = (0.0_f64, 0.0_f64);
     for a in fixture.indices("starts").into_iter().skip(1) {
         crate_error = crate_error.max(row_error(&model, &fixture, "exact", a, |_| 1.0));
@@ -887,6 +903,19 @@ fn invalid_input_is_rejected() {
         Error::NonFiniteObservation { index: 1 }
     );
     assert_eq!(new(&[1e200, -1e200]), Error::ScatterOverflow);
+
+    // The scatter of this series is finite, though the square of the
+    // distance between its two observations is not.
+    let wide = [0.0, 1.5e154];
+    let mut row = [0.0; 2];
+    SegmentStudentT::new(&wide, 1.0, 1.0, 1.0, 0.0)
+        .unwrap()
+        .log_marginals(0, &mut row);
+    assert!(row.iter().all(|value| value.is_finite()), "{row:?}");
+    SegmentNormalKnownVariance::new(&wide, 1.0, 0.0, 1.0)
+        .unwrap()
+        .log_marginals(0, &mut row);
+    assert!(row.iter().all(|value| value.is_finite()), "{row:?}");
 
     assert!(matches!(
         LengthPrior::from_log_mass(&[-1.0, f64::NAN]),
