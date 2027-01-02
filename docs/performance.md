@@ -27,6 +27,28 @@ the original NumPy code, and 1.0.0 is the first PyTorch release.
 The 1.2.2 column comes from a later run, so compare it with the others only
 roughly.
 
+### 1.4.0 against 1.3.1
+
+Version 1.4.0 runs the online recursion on log probabilities, which fixes
+[wrong results on series with very small densities](https://github.com/hildensia/bayesian_changepoint_detection/blob/master/CHANGELOG.md)
+and costs time. One run on an Intel i5-5257U with 2 threads and PyTorch 2.16
+times both versions on the PyTorch backend:
+
+| Workload | 1.4.0 | 1.3.1 |
+|---|---|---|
+| Offline `StudentT`, 1,000 points | 0.58 s | 0.57 s |
+| Offline `StudentT`, 2,000 points | 1.6 s | 1.6 s |
+| Offline `MultivariateT`, 5-D, 1,000 points | 1.3 s | 1.4 s |
+| Offline marginals, `StudentT`, 2,000 points | 0.68 s | 0.71 s |
+| Online `StudentT`, 1,000 points | 0.41 s | 0.34 s |
+| Online `StudentT`, 5,000 points | 3.4 s | 2.6 s |
+| Online `MultivariateT`, 5-D, 1,000 points | 0.81 s | 0.77 s |
+| Streaming, 50,000 points, `max_run_length=1000` | 25 s | 22 s |
+
+The online and streaming calls take 6% to 28% longer in 1.4.0. The offline
+times differ by less than the noise of the run. Detections are the same in
+both versions.
+
 ### 1.3.1 against 1.3.0
 
 Version 1.3.0 changes nothing that affects the timings above. Version 1.3.1
@@ -52,8 +74,11 @@ says what limits each detector.
 and `Poisson` detectors, online and offline, in a compiled extension. Offline
 it also runs `IndependentFeaturesLikelihood` and `FullCovarianceLikelihood`. It is
 experimental, and [Usage](usage.md#rust-backend-experimental) describes it.
-Medians of 7 runs on an Intel i5-5257U with 1 thread, on
-the code after 1.3.1, with the two backends alternating in new processes:
+Medians of 7 runs on an Intel i5-5257U with 1 thread, with the two backends
+alternating in new processes. The runs are from 2026-12-29 to 2026-12-31, on
+commits of `master` between 1.3.1 and 1.4.0. The reports in
+[`benchmarks/results/`](https://github.com/hildensia/bayesian_changepoint_detection/tree/master/benchmarks/results)
+name their commits:
 
 | Workload | PyTorch | Rust | Speedup |
 |---|---|---|---|
