@@ -39,12 +39,13 @@
 //! - **Segment likelihood.** `P[a, t]`, the log marginal likelihood of
 //!   `data[a..=t]` as one segment, from a [`SegmentLikelihood`]. It fills
 //!   one row at a time, all segments with the same start. For
-//!   [`SegmentStudentT`] the state is two prefix sums of the centered data
-//!   and a table of constants by segment length. For
+//!   [`SegmentStudentT`] the state is the data and a table of constants by
+//!   segment length, and a row accumulates the mean and the scatter of its
+//!   segments from its first observation on. For
 //!   [`SegmentMultivariateT`], whose series holds `dims` values per
-//!   observation, it is the centered data, the Cholesky factor of the prior
+//!   observation, it is the data, the Cholesky factor of the prior
 //!   scale matrix, and the same table. For [`SegmentNormalKnownVariance`] it
-//!   is the two prefix sums and two constants by segment length. For
+//!   is the data and three constants by segment length, with the same row. For
 //!   [`SegmentPoisson`] it is the prefix sums of the counts and of the
 //!   logarithms of their factorials. [`PerDimension`] holds one of these
 //!   three models per dimension of a series and sums their rows. For

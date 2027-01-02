@@ -230,11 +230,9 @@ the raw location adds the first observation back as
 offline likelihood against exact rational arithmetic at offsets up to 1e10,
 and `tests/test_offline_distant_regimes.py` with a regime near 1e8 next to
 one near 0; a new offline likelihood belongs in both. The Rust offline
-backend is float64 as well. Its `StudentT` and `NormalKnownVariance` still
-take prefix sums of the data minus its mean (`libbcpd/core/src/segment.rs`)
-and lose digits in a regime far from that mean, which
-`tests/test_offline_distant_regimes.py` marks as expected failures. Its
-`Poisson` takes the sums of the raw
+backend is float64 as well. Its `StudentT` and `NormalKnownVariance` take
+the same moments along a row (`RowMoments` in
+`libbcpd/core/src/segment.rs`). Its `Poisson` takes the sums of the raw
 counts, as the Python class does, and rejects counts that sum to 2^53 or
 more, so the sums are exact. Its `MultivariateT` takes no prefix sums:
 a row holds the Cholesky factor of the scale matrix and adds one term of

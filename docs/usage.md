@@ -303,21 +303,17 @@ depending on the function, the likelihood, and the series length.
 
 The backends differ in these ways:
 
-- Log values differ by rounding. The largest difference is 2.6e-11 on a
+- Log values differ by rounding. The largest difference is 2.5e-11 on a
   benchmark series of 2,000 points, where the log evidence is -2,883. The same
   entries of the table are finite on both backends, including those below
   `exp(-745)`, the smallest float64.
 - On a series with level shifts of 300 standard deviations, the log values differ
-  by 6.8e-8. For `StudentT` and `NormalKnownVariance`, Rust takes the scatter of
-  a segment as a difference of prefix sums of the data minus the mean of the
-  series, which loses digits in a segment far from that mean. PyTorch takes the
-  scatter relative to the first observation of the segment. Against exact sums,
-  the `StudentT` segment log likelihoods of Rust are off by up to 1.6e-8 there,
-  and those of PyTorch by up to 2.3e-12.
-- On three series with a regime at 1e8 next to one at 0, the segment log
-  likelihoods of Rust are off by up to 0.65 nats with `StudentT` and 12 nats
-  with `NormalKnownVariance`. Those of PyTorch are within 1.1e-13 nats and
-  within 4.2e-16 of their value.
+  by 1.6e-12. For `StudentT` and `NormalKnownVariance`, both backends take the
+  scatter of a segment relative to its first observation, so a segment far from
+  the mean of the series keeps its digits.
+- On two series with a noisy regime at 1e8 next to one at 0, the `StudentT`
+  segment log likelihoods of both backends are within 4.5e-13 nats of exact
+  arithmetic. Those of `NormalKnownVariance` are within 6.5e-16 of their value.
 - For `StudentT`, Rust rejects a prior with `alpha0`, `beta0`, or `kappa0` that
   is not positive and finite, or with a `mu0` that is not finite. It also rejects a
   prior function that returns NaN, and a series whose squared distances to its
@@ -325,7 +321,7 @@ The backends differ in these ways:
   input it raises `ValueError: math domain error` or returns NaN, `inf`, or
   `-inf`, which reads as a probability of 0.
 - With `MultivariateT`, the first two differences are 1.4e-11, on 1,000 points
-  of 5 dimensions, and 1.3e-9. Neither backend takes prefix sums for this model.
+  of 5 dimensions, and 1.3e-9.
 - With `MultivariateT`, a segment that holds a regime at 1e8 and one at 0 has a
   scale matrix of condition number near 1e16. On three such series, the log
   likelihoods of those segments are off by at most 8.5e-8 nats on Rust, which is
@@ -336,8 +332,9 @@ The backends differ in these ways:
   is not symmetric. It takes a `mu0` of one
   value or of `dims` values and a `Psi0` of shape `[dims, dims]`, where PyTorch
   broadcasts other shapes.
-- With `NormalKnownVariance` the first two differences are 2.0e-11, on 2,000
-  points, and 4.5e-8. With `Poisson` the first is 2.9e-11, on 2,000 counts.
+- With `NormalKnownVariance` the first two differences are 1.9e-11, on 2,000
+  points, and 1.1e-8, at log values near -2e7. With `Poisson` the first is
+  2.9e-11, on 2,000 counts.
 - For `NormalKnownVariance`, Rust rejects a `variance` or a `prior_variance` that
   is infinite, a `prior_variance` whose product with the number of observations
   is infinite, and a `mu0` that is not finite. PyTorch accepts them and returns
