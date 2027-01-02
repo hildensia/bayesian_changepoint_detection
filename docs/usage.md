@@ -92,7 +92,8 @@ neither backend falls back to the other.
 [`backend="auto"`](#let-the-library-choose-the-backend) chooses between them.
 The offline functions take [the same argument](#on-the-rust-backend).
 
-The first release with the module is 1.4.0. Until it is on PyPI,
+The first release with the module is 1.4.0. Its wheels on PyPI contain the
+module. On a platform without a wheel,
 [install from source](installation.md#install-from-source).
 
 ```python
@@ -298,7 +299,7 @@ segment length. A subclass of a likelihood or a device other than the CPU raises
 `ValueError`.
 
 On a 2-core Intel laptop with one thread, the Rust backend took
-[1/2 to 1/14 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
+[1/1.6 to 1/14 of the time of PyTorch](performance.md#rust-backend-against-pytorch),
 depending on the function, the likelihood, and the series length.
 
 The backends differ in these ways:

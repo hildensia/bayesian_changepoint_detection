@@ -102,8 +102,8 @@ detector you used, Adams & MacKay (2007) or Fearnhead (2006).
   title   = {Bayesian Changepoint Detection: A PyTorch Implementation},
   author  = {Kulick, Johannes and Carisimo, Esteban},
   url     = {https://github.com/hildensia/bayesian_changepoint_detection},
-  year    = {2026},
-  version = {1.3.1}
+  year    = {2027},
+  version = {1.4.0}
 }
 ```
 

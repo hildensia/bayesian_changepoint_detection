@@ -104,6 +104,7 @@ Result files are in [`results/`](results/).
 | `2026-09-23-apple-m1-cpu.json` | The older versions in that table |
 | `2026-12-18-intel-i5-5257u-cpu.json` | The same suite on the 1.3.0 code, on an Intel i5-5257U. The code is `master` at 4151159 with the version bump uncommitted, hence `-dirty` |
 | `2026-12-20-intel-i5-5257u-cpu.json` | The 1.3.1 code against `v1.3.0` in one run on that Intel machine |
+| `2027-01-02-intel-i5-5257u-cpu.json` | The 1.4.0 code against `v1.3.1` in one run on that Intel machine, with 2 threads |
 | `2026-12-29-intel-i5-5257u-cpu-1-thread.json`, `2026-12-29-intel-i5-5257u-cpu-default-threads.json` | A newer run of the 1.3.1 code on that machine, with 1 and 2 threads. It is the baseline for the Rust backend |
 | [`2026-12-29-intel-i5-5257u-profile.md`](results/2026-12-29-intel-i5-5257u-profile.md) | What limits each workload in that baseline |
 | [`2026-12-29-intel-i5-5257u-rust-backend.md`](results/2026-12-29-intel-i5-5257u-rust-backend.md), [`2026-12-29-intel-i5-5257u-rust-backend-offline.md`](results/2026-12-29-intel-i5-5257u-rust-backend-offline.md) | `backend="rust"` against `backend="torch"`, online and offline, with `rust_backend.py` |
