@@ -92,7 +92,8 @@ neither backend falls back to the other.
 [`backend="auto"`](#let-the-library-choose-the-backend) chooses between them.
 The offline functions take [the same argument](#on-the-rust-backend).
 
-The first release with the module is 1.4.0. Until it is on PyPI,
+The first release with the module is 1.4.0. Its wheels on PyPI contain the
+module. On a platform without a wheel,
 [install from source](installation.md#install-from-source).
 
 ```python

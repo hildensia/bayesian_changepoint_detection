@@ -5,7 +5,7 @@ members = ["core", "python"]
 [workspace.package]
 # Also the version of the Python distribution: the root pyproject.toml
 # declares it dynamic, and Maturin reads it from the crate bcpd-python.
-version = "1.3.1"
+version = "1.4.0"
 edition = "2021"
 # The rust-msrv job of .github/workflows/ci.yml tests bcpd and compiles
 # bcpd-python with this toolchain.

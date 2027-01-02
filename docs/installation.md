@@ -16,8 +16,8 @@ The example scripts and notebooks also need the `plot` extra:
 
 ## Install from source
 
-After 1.3.1 the package has a compiled Rust module that runs `backend="rust"`.
-From 1.4.0, PyPI has a wheel with the module for these platforms:
+From 1.4.0 the package has a compiled Rust module that runs `backend="rust"`.
+PyPI has a wheel with the module for these platforms:
 
 - Linux on x86-64 and ARM64, with glibc 2.17 or later
 - macOS on ARM64
