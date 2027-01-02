@@ -11,12 +11,13 @@ observation are bounded as well.
 
 # The public path of these names. The code is in torch/streaming.py.
 from ._public import publish
-from .torch.streaming import (
-    OnlineChangepointDetector,
-)
+from .torch.streaming import OnlineChangepointDetector, _TorchState
 
 __all__ = [
     "OnlineChangepointDetector",
 ]
 
 publish(globals())
+# A pickled detector holds a `_TorchState`, so its pickle names this module
+# too.
+_TorchState.__module__ = __name__

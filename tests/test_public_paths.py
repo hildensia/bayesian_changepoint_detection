@@ -104,7 +104,9 @@ def test_pickles_of_instances_name_the_public_path():
     hazard = partial(bcpd.constant_hazard, 250)
     likelihood = bcpd.online_likelihoods.StudentT(device="cpu")
     statistics = bcpd.segment_statistics(torch.arange(6.0), [3])
-    for value in (hazard, likelihood, statistics):
+    detector = bcpd.OnlineChangepointDetector(hazard, likelihood)
+    detector.update(0.1)
+    for value in (hazard, likelihood, statistics, detector):
         payload = pickle.dumps(value)
         assert b".torch" not in payload
         assert type(pickle.loads(payload)) is type(value)

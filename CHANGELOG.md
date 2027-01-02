@@ -213,9 +213,10 @@ All notable changes to this project are documented here. The format follows
   `generate_data`) import their names from it, so every documented import
   path, object, result, pickle and message stays as it was. Three things
   that were never documented differ. A name with a leading underscore is now
-  in `bayesian_changepoint_detection.torch.<module>`. `from <public module>
-  import *` gives the names in the new `__all__` of the module, and no
-  longer the modules that it imported, such as `torch`. `inspect.getsource`
+  in `bayesian_changepoint_detection.torch.<module>`. A public
+  module holds the names in its new `__all__`, and no longer the names that
+  the old file imported, such as `torch`, `Optional` or `get_device` in
+  `online_likelihoods`. `inspect.getsource`
   does not find a public class, because the class names the public module
   and its code is in the subpackage.
 - The examples in `README.md`, `docs/`, the docstrings and `examples/` import
