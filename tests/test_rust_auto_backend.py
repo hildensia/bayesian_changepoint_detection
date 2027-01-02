@@ -28,6 +28,7 @@ from bayesian_changepoint_detection import (
     resolve_backend,
     viterbi_changepoints,
 )
+from bayesian_changepoint_detection.torch import _rust_adapter
 from benchmarks.workloads import make_data
 from tests._backends import needs_rust
 
@@ -124,13 +125,13 @@ def test_auto_runs_rust_for_a_call_that_rust_supports(name):
 def test_auto_calls_the_extension_for_the_best_path(monkeypatch):
     # Both backends return the same path, so the results cannot show it.
     calls = []
-    run_in_rust = _rust_backend.viterbi_changepoints
+    run_in_rust = _rust_adapter.viterbi_changepoints
 
     def spy(data, model):
         calls.append(model)
         return run_in_rust(data, model)
 
-    monkeypatch.setattr(_rust_backend, "viterbi_changepoints", spy)
+    monkeypatch.setattr(_rust_adapter, "viterbi_changepoints", spy)
     ONLINE["viterbi"](
         SERIES, partial(online_likelihoods.StudentT, device="cpu"), "auto"
     )

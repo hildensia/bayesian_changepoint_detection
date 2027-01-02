@@ -206,6 +206,19 @@ All notable changes to this project are documented here. The format follows
   version of the tag, and uploads them. A manual run with `target=none`
   builds and checks the files and uploads nothing, and `none` is now the
   default target.
+- Internal: the code that imports PyTorch moved to the subpackage
+  `bayesian_changepoint_detection/torch/`. The public modules
+  (`bayesian_models`, `streaming`, `segments`, `offline_likelihoods`,
+  `online_likelihoods`, `priors`, `hazard_functions`, `device` and
+  `generate_data`) import their names from it, so every documented import
+  path, object, result, pickle and message stays as it was. Three things
+  that were never documented differ. A name with a leading underscore is now
+  in `bayesian_changepoint_detection.torch.<module>`. A public
+  module holds the names in its new `__all__`, and no longer the names that
+  the old file imported, such as `torch`, `Optional` or `get_device` in
+  `online_likelihoods`. `inspect.getsource`
+  does not find a public class, because the class names the public module
+  and its code is in the subpackage.
 - The examples in `README.md`, `docs/`, the docstrings and `examples/` import
   the library as `import bayesian_changepoint_detection as bcpd` and call
   `bcpd.online_changepoint_detection`, `bcpd.online_likelihoods.StudentT` and

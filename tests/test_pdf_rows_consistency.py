@@ -224,7 +224,7 @@ def test_statistics_cache_is_invalidated_when_model_device_changes():
 
 def test_impossible_entries_stay_minus_inf_in_changepoint_matrix():
     """-inf log probabilities must not be clamped to finite extrema."""
-    from bayesian_changepoint_detection.bayesian_models import _nan_to_neg_inf
+    from bayesian_changepoint_detection.torch.bayesian_models import _nan_to_neg_inf
 
     x = torch.tensor([0.0, float("nan"), float("-inf"), float("inf")])
     y = _nan_to_neg_inf(x)

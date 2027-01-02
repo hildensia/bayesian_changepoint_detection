@@ -96,16 +96,19 @@ Two things that surprise people:
 
 | Path | Contents |
 | --- | --- |
-| `bayesian_changepoint_detection/bayesian_models.py` | Both detection algorithms |
-| `bayesian_changepoint_detection/segments.py` | `segment_statistics`: per-segment summaries and the direction of each change |
-| `bayesian_changepoint_detection/streaming.py` | `OnlineChangepointDetector`, the online recursion one observation at a time |
-| `bayesian_changepoint_detection/offline_likelihoods.py` | Segment likelihoods for the offline algorithm |
-| `bayesian_changepoint_detection/online_likelihoods.py` | Predictive likelihoods for the online algorithm |
-| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"` and `backend="auto"`, online and offline: decides which backend runs a call, maps the hazard or the prior and the likelihood to numbers, and calls the extension module `_native` |
-| `bayesian_changepoint_detection/priors.py` | Segment-length priors (offline) |
-| `bayesian_changepoint_detection/hazard_functions.py` | Hazard functions (online) |
-| `bayesian_changepoint_detection/device.py` | Device selection and tensor coercion |
-| `bayesian_changepoint_detection/generate_data.py` | Synthetic series for tests and examples |
+| `bayesian_changepoint_detection/torch/bayesian_models.py` | Both detection algorithms |
+| `bayesian_changepoint_detection/torch/segments.py` | `segment_statistics`: per-segment summaries and the direction of each change |
+| `bayesian_changepoint_detection/torch/streaming.py` | `OnlineChangepointDetector`, the online recursion one observation at a time |
+| `bayesian_changepoint_detection/torch/offline_likelihoods.py` | Segment likelihoods for the offline algorithm |
+| `bayesian_changepoint_detection/torch/online_likelihoods.py` | Predictive likelihoods for the online algorithm |
+| `bayesian_changepoint_detection/_rust_backend.py` | `backend="rust"` and `backend="auto"`, online and offline: loads the extension module `_native` and decides which backend runs a call. It does not import PyTorch |
+| `bayesian_changepoint_detection/torch/_rust_adapter.py` | Maps the hazard or the prior and the likelihood of a call to numbers, and calls the extension on tensors |
+| `bayesian_changepoint_detection/<module>.py`, for each module of `torch/` without a leading underscore | The public path of that module: it imports the public names from `torch/<module>.py`, lists them in `__all__`, and holds no code |
+| `bayesian_changepoint_detection/_public.py` | `publish`, which sets `__module__` of the names a public module exports to the public path |
+| `bayesian_changepoint_detection/torch/priors.py` | Segment-length priors (offline) |
+| `bayesian_changepoint_detection/torch/hazard_functions.py` | Hazard functions (online) |
+| `bayesian_changepoint_detection/torch/device.py` | Device selection and tensor coercion |
+| `bayesian_changepoint_detection/torch/generate_data.py` | Synthetic series for tests and examples |
 | `bcpd/__init__.py` | `bcpd`, the second import name of the package since 1.4.0: a finder that resolves `bcpd.<submodule>` to the module of the long name. It holds no library code |
 | `tests/` | Test suite |
 | `benchmarks/` | Timings across released versions (`performance.py`) and detection quality on TCPD (`tcpd.py`), protocols in its README; `backend="rust"` against Torch (`rust_backend.py`), protocol in its docstring; results in `benchmarks/results/` |
@@ -129,6 +132,21 @@ uses the alias too, as in `partial(bcpd.constant_hazard, 250)`. Runtime
 messages do not use the alias: a caller may not have defined it. Examples do
 not write `import bcpd` before 2.0, because they must also run on 1.3.1, which
 has no such package.
+
+**Every module that imports PyTorch is in `bayesian_changepoint_detection/torch/`.**
+No module outside that subpackage has `import torch`
+(`tests/test_public_paths.py` checks it). In the subpackage `import torch` is
+an absolute import, so it gives PyTorch. A Python process started inside the
+directory `bayesian_changepoint_detection/` finds the subpackage first: run
+commands from the repository root. Callers, docs and examples import from
+the public path, `bayesian_changepoint_detection.<module>`, and that path
+does not change. To add a public name, define it in `torch/<module>.py`, then
+add it to the import and to `__all__` of the public module. `publish` sets
+its `__module__` to the public path, so a pickle and a `repr` name that
+path, and `inspect.getsource` cannot find a public class. A private name
+exists only in `torch.<module>`: a test that reads or patches one imports
+`bayesian_changepoint_detection.torch.<module>`, because a patch on the
+public module does not reach the code.
 
 **The offline and online likelihood interfaces differ:**
 
@@ -175,13 +193,13 @@ probabilities (about `exp(-103)`) must not zero a run length
 probabilities and it did. Their Rust counterpart in `libbcpd/core`, behind
 `backend="rust"`, is in log space as well. It takes
 `partial(constant_hazard, lam)` as a number and any other hazard function as
-a table of its values, which `_rust_backend._hazard_table` evaluates over
+a table of its values, which `_rust_adapter._hazard_table` evaluates over
 the run lengths that the recursion reads
 (`tests/test_rust_hazards.py`). It has the online `StudentT`,
 `NormalKnownVariance`, `Poisson` and `MultivariateT`; a new online likelihood
 there implements the trait
 `Likelihood`, and gets a variant of `Model` (`libbcpd/python/src/lib.rs`) and
-a row in `_ONLINE_LIKELIHOODS` (`_rust_backend.py`). It has every offline
+a row in `_ONLINE_LIKELIHOODS` (`torch/_rust_adapter.py`). It has every offline
 likelihood too. `PerDimension` sums `StudentT`, `NormalKnownVariance` and
 `Poisson` over the dimensions of `[T, D]` data, as the Torch classes do. A
 new offline likelihood there

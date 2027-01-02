@@ -2,7 +2,7 @@
 ``backend="rust"`` with a hazard that is not ``partial(constant_hazard, lam)``.
 
 The extension takes such a hazard as a table of its values, which
-``_rust_backend._hazard_table`` evaluates in Python. The ``math`` tests
+``_rust_adapter._hazard_table`` evaluates in Python. The ``math`` tests
 compare the detectors with a float64 NumPy recursion written from Adams &
 MacKay (2007), algorithm 1, with the predictive of ``scipy.stats.t`` and a
 hazard computed with ``scipy.stats.nbinom`` or by hand. The ``behavior`` tests
@@ -26,6 +26,7 @@ from bayesian_changepoint_detection import (
     online_changepoint_detection,
     online_likelihoods,
 )
+from bayesian_changepoint_detection.torch import _rust_adapter
 from benchmarks.workloads import make_data
 from tests._backends import needs_rust
 
@@ -231,7 +232,7 @@ def test_the_table_grows_to_what_the_batch_detector_reads(bound, chunk, monkeypa
     hazard_function, _ = HAZARDS["logistic"]
     data = torch.tensor(series())
     whole = streaming(hazard_function, max_run_length=bound)
-    monkeypatch.setattr(_rust_backend, "_HAZARD_BLOCK", 4)
+    monkeypatch.setattr(_rust_adapter, "_HAZARD_BLOCK", 4)
     grown = streaming(hazard_function, max_run_length=bound)
     for start in range(0, len(data), chunk):
         block = data[start : start + chunk]
@@ -408,7 +409,7 @@ def test_the_extension_reads_one_value_as_a_table():
 @pytest.mark.behavior
 def test_a_second_thread_cannot_extend_the_table(monkeypatch):
     # Both threads would append the values of the same run lengths.
-    monkeypatch.setattr(_rust_backend, "_HAZARD_BLOCK", 4)
+    monkeypatch.setattr(_rust_adapter, "_HAZARD_BLOCK", 4)
     inside, release = threading.Event(), threading.Event()
 
     def slow(r):

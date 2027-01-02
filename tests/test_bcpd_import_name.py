@@ -21,12 +21,19 @@ from bcpd.priors import const_prior
 pytestmark = pytest.mark.behavior
 
 LONG_NAME = "bayesian_changepoint_detection"
-SUBMODULES = sorted(
-    module.name[len(LONG_NAME) + 1 :]
+# The name of every submodule on disk, and whether it is a package.
+IS_PACKAGE = {
+    module.name[len(LONG_NAME) + 1 :]: module.ispkg
     for module in pkgutil.walk_packages(
         bayesian_changepoint_detection.__path__, LONG_NAME + "."
     )
-)
+}
+SUBMODULES = sorted(IS_PACKAGE)
+PUBLIC_SUBMODULES = [
+    name
+    for name in SUBMODULES
+    if not any(part.startswith("_") for part in name.split("."))
+]
 
 
 def test_bcpd_is_the_package():
@@ -52,14 +59,17 @@ def test_every_submodule_on_disk_has_one_module_object(submodule):
     assert module.__name__ == f"{LONG_NAME}.{submodule}"
 
 
-@pytest.mark.parametrize(
-    "submodule", [name for name in SUBMODULES if not name.startswith("_")]
-)
+@pytest.mark.parametrize("submodule", PUBLIC_SUBMODULES)
 def test_every_public_submodule_has_a_type_stub(submodule):
-    """A type checker reads ``bcpd/<submodule>.pyi``: the alias is dynamic."""
+    """A type checker reads ``bcpd/<submodule>.pyi``, or
+    ``bcpd/<submodule>/__init__.pyi`` for a package: the alias is dynamic."""
     # `bcpd` is the package itself, so ask for the file of the alias.
-    alias = PathFinder.find_spec("bcpd").origin
-    stub = Path(alias).with_name(f"{submodule}.pyi")
+    alias = Path(PathFinder.find_spec("bcpd").origin).parent
+    stub = alias.joinpath(*submodule.split("."))
+    if IS_PACKAGE[submodule]:
+        stub = stub / "__init__.pyi"
+    else:
+        stub = stub.with_suffix(".pyi")
     assert stub.read_text() == f"from {LONG_NAME}.{submodule} import *\n"
 
 

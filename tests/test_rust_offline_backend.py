@@ -33,6 +33,7 @@ from bayesian_changepoint_detection.priors import (
     geometric_prior,
     negative_binomial_prior,
 )
+from bayesian_changepoint_detection.torch import _rust_adapter
 from benchmarks.workloads import make_counts, make_data, offline_starts
 from tests._backends import needs_rust
 from tests.test_offline_transition_rows import _jumps
@@ -551,21 +552,21 @@ def test_observations_without_a_value_are_rejected(run):
 def test_the_prior_is_read_as_the_tuple_of_the_extension():
     # Runs without the extension: what it would receive.
     cpu = torch.device("cpu")
-    read = _rust_backend.parse_offline_model(student_t(mu0=2), cpu)
+    read = _rust_adapter.parse_offline_model(student_t(mu0=2), cpu)
     assert read(torch.zeros(4, 1)) == ("student_t", 1.0, 1.0, 1.0, 2.0)
-    read = _rust_backend.parse_offline_model(
+    read = _rust_adapter.parse_offline_model(
         normal_known_variance(variance=2, mu0=3, prior_variance=5), cpu
     )
     assert read(torch.zeros(4)) == ("normal_known_variance", 2.0, 3.0, 5.0)
-    read = _rust_backend.parse_offline_model(poisson(alpha0=2, beta0=3), cpu)
+    read = _rust_adapter.parse_offline_model(poisson(alpha0=2, beta0=3), cpu)
     assert read(torch.zeros(4, 1)) == ("poisson", 2.0, 3.0)
     # The same prior for every dimension.
     assert read(torch.zeros(4, 3)) == ("poisson", 2.0, 3.0)
-    read = _rust_backend.parse_offline_model(independent_features(), cpu)
+    read = _rust_adapter.parse_offline_model(independent_features(), cpu)
     assert read(torch.zeros(4, 3)) == ("independent_features",)
-    read = _rust_backend.parse_offline_model(full_covariance(), cpu)
+    read = _rust_adapter.parse_offline_model(full_covariance(), cpu)
     assert read(torch.zeros(4)) == ("full_covariance",)
-    read = _rust_backend.parse_offline_model(multivariate_t(), cpu)
+    read = _rust_adapter.parse_offline_model(multivariate_t(), cpu)
     assert read(torch.zeros(4, 2)) == (
         "multivariate_t",
         3.0,
@@ -574,7 +575,7 @@ def test_the_prior_is_read_as_the_tuple_of_the_extension():
         [3.0, 0.0, 0.0, 3.0],
     )
     assert read(torch.zeros(4)) == ("multivariate_t", 2.0, 1.0, [0.0], [2.0])
-    read = _rust_backend.parse_offline_model(
+    read = _rust_adapter.parse_offline_model(
         multivariate_t(dof0=4.5, kappa0=2, mu0=torch.tensor(0.5), Psi0=ODD_PSI0), cpu
     )
     assert read(torch.zeros(4, 3)) == (
