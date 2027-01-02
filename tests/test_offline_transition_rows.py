@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 import torch
 
-import bayesian_changepoint_detection.bayesian_models as bayesian_models
+import bayesian_changepoint_detection.torch.bayesian_models as bayesian_models
 from bayesian_changepoint_detection import offline_changepoint_detection
 from bayesian_changepoint_detection import offline_likelihoods as off
 from bayesian_changepoint_detection.priors import const_prior, geometric_prior

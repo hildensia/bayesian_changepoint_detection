@@ -14,7 +14,8 @@ from typing import Callable, Optional, Union
 
 import torch
 
-from ._rust_backend import RustDetector, check_backend, parse_model, rust_call
+from .._rust_backend import check_backend, rust_call
+from ._rust_adapter import RustDetector, parse_model
 from .bayesian_models import _log_run_length_update, _validate_data
 from .device import ensure_tensor, get_device
 from .online_likelihoods import BaseLikelihood as OnlineLikelihood

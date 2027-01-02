@@ -22,7 +22,7 @@ import pytest
 import torch
 from scipy.special import logsumexp
 
-import bayesian_changepoint_detection.bayesian_models as bayesian_models
+import bayesian_changepoint_detection.torch.bayesian_models as bayesian_models
 from bayesian_changepoint_detection import (
     const_prior,
     geometric_prior,

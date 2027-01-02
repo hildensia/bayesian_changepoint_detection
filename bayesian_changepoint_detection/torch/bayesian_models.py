@@ -11,14 +11,9 @@ from typing import Callable, Optional, Union
 
 import torch
 
-from . import _rust_backend
-from ._rust_backend import (
-    check_backend,
-    parse_model,
-    parse_offline_model,
-    parse_online_likelihood,
-    rust_call,
-)
+from .._rust_backend import check_backend, rust_call
+from . import _rust_adapter
+from ._rust_adapter import parse_model, parse_offline_model, parse_online_likelihood
 from .device import ensure_tensor, get_device
 from .offline_likelihoods import BaseLikelihood as OfflineLikelihood
 from .online_likelihoods import BaseLikelihood as OnlineLikelihood
@@ -631,7 +626,7 @@ def offline_changepoint_detection(
     )
     if call is not None:
         rows, likelihood = call
-        return _rust_backend.offline_changepoint_detection(
+        return _rust_adapter.offline_changepoint_detection(
             rows, _rust_log_prior(prior_function, rows), likelihood
         )
     device = _offline_device(device, likelihood_model)
@@ -906,7 +901,7 @@ def offline_changepoint_marginals(
     call = rust_call(backend, _parse_offline_call, data, likelihood_model, device)
     if call is not None:
         rows, likelihood = call
-        return _rust_backend.offline_changepoint_marginals(
+        return _rust_adapter.offline_changepoint_marginals(
             rows, _rust_log_prior(prior_function, rows), likelihood
         )
     device = _offline_device(device, likelihood_model)
@@ -1139,7 +1134,7 @@ def online_changepoint_detection(
     model = rust_call(backend, parse_model, hazard_function, likelihood_model, device)
     if model is not None:
         data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
-        return _rust_backend.online_changepoint_detection(data, model)
+        return _rust_adapter.online_changepoint_detection(data, model)
     # Validate before touching the caller's model, so a rejected input
     # leaves it where it was.
     data = ensure_tensor(data, device=device)
@@ -1472,7 +1467,7 @@ def viterbi_changepoints(
     model = rust_call(backend, parse_model, hazard_function, likelihood_model, device)
     if model is not None:
         data = _validate_data(ensure_tensor(data, device=device), likelihood_model)
-        return _rust_backend.viterbi_changepoints(data, model)
+        return _rust_adapter.viterbi_changepoints(data, model)
     # Validate before touching the caller's model, so a rejected input
     # leaves it where it was.
     data = ensure_tensor(data, device=device)

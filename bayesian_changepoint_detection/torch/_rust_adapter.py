@@ -1,20 +1,16 @@
 """
-The Rust backend of the detectors (experimental).
+The Torch arguments of a detector, as the extension takes them.
 
-``backend="rust"`` runs a recursion in ``_native``, the extension module of
-this package, built from ``libbcpd/python``. The extension takes numbers, not
-callables, and knows the models listed here. ``parse_model`` (online) and
-``parse_offline_model`` (offline) turn the likelihood, and online the hazard,
-into those numbers, and reject what has no counterpart in Rust. A hazard that
-is not ``partial(constant_hazard, lam)`` stays a callable, and
-``_hazard_table`` evaluates it over the run lengths that the recursion reads.
+``parse_model`` (online) and ``parse_offline_model`` (offline) turn the
+likelihood, and online the hazard, into the numbers that ``_native`` takes,
+and reject what has no counterpart in Rust. A hazard that is not
+``partial(constant_hazard, lam)`` stays a callable, and ``_hazard_table``
+evaluates it over the run lengths that the recursion reads.
 ``bayesian_models`` evaluates the prior function.
 
-``rust_call`` decides which backend runs a call, for ``backend="rust"`` and
-for ``backend="auto"``. The parse functions raise ``Unsupported`` for a call
-that the extension cannot take. ``"rust"`` lets that error reach the caller
-and ``"auto"`` runs Torch. Any other error is about invalid input, and
-reaches the caller on both.
+The other functions and ``RustDetector`` call the extension on tensors and
+return tensors. ``_rust_backend``, outside this subpackage, loads the
+extension and decides which backend runs a call.
 """
 
 import contextlib
@@ -22,32 +18,13 @@ import functools
 import math
 import sys
 import threading
-from typing import Callable, NamedTuple, Optional, TypeVar, Union
+from typing import Callable, NamedTuple, Optional, Union
 
 import torch
 
+from .._rust_backend import Unsupported, _load_extension
 from . import offline_likelihoods, online_likelihoods
 from .hazard_functions import constant_hazard
-
-# Every wheel and every install from the sdist has the module. A checkout
-# that was never built does not, and the Torch backend must still work there.
-# `_load_extension` raises with the error as the cause.
-_native_error = None
-try:
-    from . import _native
-except ImportError as error:
-    _native, _native_error = None, error
-
-BACKENDS = ("torch", "rust", "auto")
-
-Parsed = TypeVar("Parsed")
-
-
-class Unsupported(ValueError):
-    """A call that the extension cannot take: the likelihood, the shape of
-    its parameters, the device or an argument has no counterpart in Rust.
-    ``backend="rust"`` raises it and ``backend="auto"`` runs Torch."""
-
 
 # Run lengths in the first table of hazards of a streaming detector. The
 # table doubles when the stream reaches its end.
@@ -198,33 +175,6 @@ _OFFLINE_LIKELIHOODS = {
     offline_likelihoods.IndependentFeaturesLikelihood: _offline_independent_features,
     offline_likelihoods.FullCovarianceLikelihood: _offline_full_covariance,
 }
-
-
-def check_backend(backend: str) -> None:
-    if backend not in BACKENDS:
-        raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
-
-
-def rust_call(
-    backend: str, parse: Callable[..., Parsed], *arguments
-) -> Optional[Parsed]:
-    """``parse(*arguments)`` if the extension runs the call, and None if
-    Torch does.
-
-    ``parse`` reads the arguments of the call and raises ``Unsupported`` for
-    what the extension cannot take. ``"rust"`` raises that error, and raises
-    ``ImportError`` later, from ``_load_extension``, if the extension is
-    missing. ``"auto"`` returns None in both cases. ``backend`` has passed
-    ``check_backend``.
-    """
-    if backend == "torch" or (backend == "auto" and _native is None):
-        return None
-    try:
-        return parse(*arguments)
-    except Unsupported:
-        if backend == "rust":
-            raise
-        return None
 
 
 def parse_model(
@@ -387,17 +337,6 @@ def _hazard_table(hazard_function: Callable, start: int, stop: int):
             f"got shape {list(hazard.shape)} for {stop} run lengths"
         )
     return hazard.expand(stop)[start:].to(torch.float64).contiguous().numpy()
-
-
-def _load_extension():
-    if _native is None:
-        raise ImportError(
-            'backend="rust" needs the extension module '
-            f"{__package__}._native, which this copy of the package could not "
-            "import. An installed wheel has it. In a checkout of the "
-            "repository, build it with a Rust toolchain: pip install -e ."
-        ) from _native_error
-    return _native
 
 
 def _series(data: torch.Tensor):

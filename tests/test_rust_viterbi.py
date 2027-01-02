@@ -26,6 +26,7 @@ from bayesian_changepoint_detection import (
     online_likelihoods,
     viterbi_changepoints,
 )
+from bayesian_changepoint_detection.torch import _rust_adapter
 from benchmarks.workloads import make_counts, make_data
 from tests._backends import needs_rust
 from tests.test_online_large_offsets import three_segments
@@ -119,9 +120,9 @@ def log_probability(data, hazard_function, likelihood):
     """The log probability of the path, which the extension returns and the
     package does not."""
     data = torch.as_tensor(data)
-    model = _rust_backend.parse_model(hazard_function, likelihood, torch.device("cpu"))
-    rows = _rust_backend._rows(data, model.dims)
-    hazard = _rust_backend._series_hazard(model, len(rows))
+    model = _rust_adapter.parse_model(hazard_function, likelihood, torch.device("cpu"))
+    rows = _rust_adapter._rows(data, model.dims)
+    hazard = _rust_adapter._series_hazard(model, len(rows))
     return _rust_backend._load_extension().viterbi_changepoints(
         rows, hazard, model.likelihood
     )[1]

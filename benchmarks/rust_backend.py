@@ -779,7 +779,9 @@ def offline_breakdown(show):
                 ),
                 "table: the public function": lambda data=data: _offline("rust", data),
                 "the prior, one call per length": lambda n=n_obs, f=prior_function: (
-                    bayesian_models._log_length_prior(f, n, torch.device("cpu"))
+                    bcpd.torch.bayesian_models._log_length_prior(
+                        f, n, torch.device("cpu")
+                    )
                 ),
             },
         )
@@ -797,7 +799,7 @@ def offline_multivariate_breakdown(show):
 
     def kernel(dims):
         x = make_data(n_obs, dims=dims)[0].reshape(n_obs, dims)
-        likelihood = bcpd._rust_backend.parse_offline_model(
+        likelihood = bcpd.torch._rust_adapter.parse_offline_model(
             offline_likelihoods.MultivariateT(device="cpu"), torch.device("cpu")
         )(torch.as_tensor(x))
         return lambda: native.offline_changepoint_marginals(x, log_prior, likelihood)
@@ -896,7 +898,7 @@ def multivariate_breakdown(show):
     series[1] = series[1][:, None]
 
     def kernel(dims):
-        model = bcpd._rust_backend.parse_model(
+        model = bcpd.torch._rust_adapter.parse_model(
             partial(hazard_functions.constant_hazard, n_obs / 4),
             _multivariate_t(dims),
             torch.device("cpu"),
@@ -946,7 +948,7 @@ def scalar_breakdown(show):
         ("Poisson", "_poisson"),
     ):
         likelihood, series = MODELS[suffix]
-        model = bcpd._rust_backend.parse_model(
+        model = bcpd.torch._rust_adapter.parse_model(
             hazard, likelihood(), torch.device("cpu")
         )
         x = series(n_obs)[0][:, None]
